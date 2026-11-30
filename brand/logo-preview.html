@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>CachePal Logo</title>
+<style>
+  :root {
+    --accent: #e8720c;
+    --accent-hover: #cf620a;
+    --bg: #f5f5f7;
+    --surface: #ffffff;
+    --text: #1d1d1f;
+    --text-secondary: #6e6e73;
+    --border: rgba(0,0,0,0.08);
+    --radius-lg: 16px;
+    --shadow-card: 0 1px 2px rgba(0,0,0,.04), 0 4px 12px rgba(0,0,0,.04);
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: -apple-system, "SF Pro Text", "PingFang SC", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    min-height: 100vh;
+    display: flex; align-items: center; justify-content: center;
+    padding: 48px 24px;
+  }
+  .page { max-width: 960px; width: 100%; }
+  h1 { font-size: 20px; font-weight: 600; margin-bottom: 6px; }
+  .sub { color: var(--text-secondary); font-size: 14px; margin-bottom: 32px; }
+
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    gap: 20px;
+  }
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-card);
+    padding: 32px;
+    display: flex; flex-direction: column; align-items: center; gap: 16px;
+  }
+  .card h2 { font-size: 14px; font-weight: 600; }
+  .card p { font-size: 12px; color: var(--text-secondary); text-align: center; line-height: 1.6; }
+  .stage { width: 160px; height: 160px; display: grid; place-items: center; }
+
+  /* ── 图标本身（内联 SVG，方便动画） ─────────────────────────────── */
+  .mark { width: 120px; height: 120px; }
+  .mark.small { width: 64px; height: 64px; }
+  .mark.mono { width: 96px; height: 96px; }
+
+  /* 动效 1：清理扫过 —— 存储块逐条擦除 + 火花点亮，循环演示 */
+  .anim-sweep .block {
+    transform-origin: 256px 256px;
+    animation: sweep 3.2s cubic-bezier(.4,0,.2,1) infinite;
+  }
+  .anim-sweep .b2 { animation-delay: .12s; }
+  .anim-sweep .b3 { animation-delay: .24s; }
+  @keyframes sweep {
+    0%, 55%  { opacity: 1; transform: translateX(0); }
+    70%      { opacity: 0; transform: translateX(56px) scaleX(.4); }
+    76%      { opacity: 0; transform: translateX(-40px); }
+    88%, 100%{ opacity: 1; transform: translateX(0); }
+  }
+  .anim-sweep .spark {
+    opacity: 0;
+    animation: sparkpop 3.2s ease-out infinite;
+    transform-origin: 398px 256px;
+  }
+  @keyframes sparkpop {
+    0%, 62%  { opacity: 0; transform: scale(.2) rotate(-45deg); }
+    72%      { opacity: 1; transform: scale(1.25) rotate(0deg); }
+    80%      { opacity: 1; transform: scale(1); }
+    90%, 100%{ opacity: .9; transform: scale(1); }
+  }
+
+  /* 动效 2：扫描环 —— C 弧线轻微呼吸 + 块条渐隐（静态感更强，适合托盘） */
+  .anim-breathe .arc {
+    animation: breathe 2.4s ease-in-out infinite;
+    transform-origin: 256px 256px;
+  }
+  @keyframes breathe {
+    0%, 100% { transform: rotate(0deg); }
+    50%      { transform: rotate(6deg); }
+  }
+  .anim-breathe .b1 { animation: fade1 2.4s ease-in-out infinite; }
+  .anim-breathe .b2 { animation: fade1 2.4s ease-in-out .2s infinite; }
+  .anim-breathe .b3 { animation: fade1 2.4s ease-in-out .4s infinite; }
+  @keyframes fade1 { 0%,100% { opacity: 1; } 50% { opacity: .35; } }
+
+  @media (prefers-reduced-motion: reduce) {
+    .anim-sweep *, .anim-breathe * { animation: none !important; }
+  }
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>CachePal 品牌标识</h1>
+  <p class="sub">C 字连形 · 负空间层叠存储块 · 开口火花（清理完成）· 主色沿用 tokens.css 的暖琥珀 #e8720c</p>
+
+  <div class="grid">
+    <!-- 静态主图标 -->
+    <div class="card">
+      <div class="stage">
+        <svg class="mark" viewBox="0 0 512 512">
+          <defs>
+            <linearGradient id="g1" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#f59a3e"/><stop offset="1" stop-color="#e8720c"/>
+            </linearGradient>
+          </defs>
+          <rect width="512" height="512" rx="112" fill="url(#g1)"/>
+          <path d="M 346 363.3 A 140 140 0 1 1 346 148.7" fill="none" stroke="#fff" stroke-width="72" stroke-linecap="round"/>
+          <rect class="b1" x="181" y="196" width="150" height="28" rx="14" fill="#fff"/>
+          <rect class="b2" x="197" y="242" width="118" height="28" rx="14" fill="#fff" opacity=".62"/>
+          <rect class="b3" x="213" y="288" width="86" height="28" rx="14" fill="#fff" opacity=".32"/>
+          <path class="spark" d="M 398 226 C 402 246 406 250 426 256 C 406 262 402 266 398 286 C 394 266 390 262 370 256 C 390 250 394 246 398 226 Z" fill="#fff"/>
+        </svg>
+      </div>
+      <h2>静态主图标</h2>
+      <p>App icon / 关于页。C 内负空间是三条自上而下渐隐的存储块，右侧开口处一颗火花。</p>
+    </div>
+
+    <!-- 清理动效版 -->
+    <div class="card">
+      <div class="stage">
+        <svg class="mark anim-sweep" viewBox="0 0 512 512">
+          <rect width="512" height="512" rx="112" fill="url(#g1)"/>
+          <path d="M 346 363.3 A 140 140 0 1 1 346 148.7" fill="none" stroke="#fff" stroke-width="72" stroke-linecap="round"/>
+          <rect class="block b1" x="181" y="196" width="150" height="28" rx="14" fill="#fff"/>
+          <rect class="block b2" x="197" y="242" width="118" height="28" rx="14" fill="#fff" opacity=".62"/>
+          <rect class="block b3" x="213" y="288" width="86" height="28" rx="14" fill="#fff" opacity=".32"/>
+          <path class="spark" d="M 398 226 C 402 246 406 250 426 256 C 406 262 402 266 398 286 C 394 266 390 262 370 256 C 390 250 394 246 398 226 Z" fill="#fff"/>
+        </svg>
+      </div>
+      <h2>清理动效（扫描/清理中）</h2>
+      <p>存储块向右“刷走”后复位循环，清理完成瞬间火花弹出。适合扫描进度、清理完成的空状态插画。</p>
+    </div>
+
+    <!-- 呼吸微动效版 -->
+    <div class="card">
+      <div class="stage">
+        <svg class="mark anim-breathe" viewBox="0 0 512 512">
+          <rect width="512" height="512" rx="112" fill="url(#g1)"/>
+          <path class="arc" d="M 346 363.3 A 140 140 0 1 1 346 148.7" fill="none" stroke="#fff" stroke-width="72" stroke-linecap="round"/>
+          <rect class="b1" x="181" y="196" width="150" height="28" rx="14" fill="#fff"/>
+          <rect class="b2" x="197" y="242" width="118" height="28" rx="14" fill="#fff" opacity=".62"/>
+          <rect class="b3" x="213" y="288" width="86" height="28" rx="14" fill="#fff" opacity=".32"/>
+          <path d="M 398 226 C 402 246 406 250 426 256 C 406 262 402 266 398 286 C 394 266 390 262 370 256 C 390 250 394 246 398 226 Z" fill="#fff"/>
+        </svg>
+      </div>
+      <h2>呼吸微动效（空闲/托盘）</h2>
+      <p>C 弧轻微摆动 + 块条缓慢渐隐，克制、不抢注意力，适合常驻托盘或后台自动扫描状态。</p>
+    </div>
+
+    <!-- 单色 wordmark -->
+    <div class="card">
+      <div class="stage" style="flex-direction:row; gap:14px; display:flex; align-items:center;">
+        <svg class="mark small" viewBox="0 0 512 512">
+          <rect width="512" height="512" rx="112" fill="#e8720c"/>
+          <path d="M 346 363.3 A 140 140 0 1 1 346 148.7" fill="none" stroke="#fff" stroke-width="72" stroke-linecap="round"/>
+          <rect x="181" y="196" width="150" height="28" rx="14" fill="#fff"/>
+          <rect x="197" y="242" width="118" height="28" rx="14" fill="#fff" opacity=".62"/>
+          <rect x="213" y="288" width="86" height="28" rx="14" fill="#fff" opacity=".32"/>
+          <path d="M 398 226 C 402 246 406 250 426 256 C 406 262 402 266 398 286 C 394 266 390 262 370 256 C 390 250 394 246 398 226 Z" fill="#fff"/>
+        </svg>
+        <span style="font-size:28px; font-weight:700; letter-spacing:-0.02em;">Cache<span style="color:var(--accent)">Pal</span></span>
+      </div>
+      <h2>Wordmark 组合</h2>
+      <p>图标 + 字标横排，用于文档站、README、DMG 背景等场景。Pal 用品牌琥珀色点缀。</p>
+    </div>
+  </div>
+</div>
+</body>
+</html>

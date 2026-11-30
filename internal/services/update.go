@@ -182,7 +182,7 @@ func (s *UpdateService) Apply() string {
 	s.mu.Lock()
 	if s.st.State != "ready" || s.staged == "" {
 		s.mu.Unlock()
-		return "没有可安装的更新"
+		return trText(langOfSettings(s.Settings), "update.noPending")
 	}
 	staged := s.staged
 	s.mu.Unlock()
@@ -203,7 +203,7 @@ func (s *UpdateService) Apply() string {
 	}
 	if err := update.Relaunch(self); err != nil {
 		log.Println("update:", err)
-		return "新版本已安装，但无法自动启动，请手动打开 CachePal：" + err.Error()
+		return trText(langOfSettings(s.Settings), "update.installedNoStart", err.Error())
 	}
 	go func() {
 		time.Sleep(300 * time.Millisecond)

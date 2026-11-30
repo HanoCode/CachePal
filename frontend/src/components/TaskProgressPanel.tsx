@@ -1,14 +1,18 @@
-import { Check, X, SkipForward, Loader2 } from "lucide-react";
-import { useScanStore } from "@/stores/scanStore";
+import { t } from "@/lib/i18n";
+import { useEffect, useState } from "react";
+import { Check, X, SkipForward, Loader2, Search, Trash2, Minimize2, Maximize2 } from "lucide-react";
+import { useScanStore, type ScanProgress } from "@/stores/scanStore";
 import { useTaskStore, type CleanItemState } from "@/stores/taskStore";
+import { BrandMark } from "@/components/BrandMark";
+import { Button } from "@/components/Button";
 
 /**
  * Full-panel progress UI for scan and clean runs (§6). Rendered over the main
  * content as a card; driven entirely by real backend events.
  *
- * Scan: indeterminate shimmer bar + live rule name + done/total.
- * Clean: per-item rows with state icons (spinner → check/skip/x) and a
- * determinate bar; freed bytes count up as the backend reports them.
+ * Scan: point-grid + sweeping magnifier + indeterminate shimmer bar + live rule name + done/total.
+ * Clean: trash bin tipping over with falling sheets, per-item rows with state icons
+ * (spinner → check/skip/x) and a determinate bar; freed bytes count up as the backend reports them.
  */
 
 /** Animated indeterminate shimmer bar (scan). */
@@ -16,6 +20,56 @@ function ShimmerBar() {
   return (
     <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-2">
       <div className="shimmer h-full w-full rounded-full" />
+    </div>
+  );
+}
+
+/**
+ * 扫描特效：点阵网格 + 放大镜左右扫过，身后留一道强调色光带。
+ * 颜色全部使用 CSS 变量，明暗主题自动适配；减少动效时由全局规则压到几乎静止。
+ */
+function ScanFx() {
+  return (
+    <div
+      className="relative mb-3 h-24 overflow-hidden rounded-lg border border-border bg-surface-2/40"
+      aria-hidden="true"
+    >
+      <div className="scan-fx-dots absolute inset-0" />
+      <div className="scan-fx-beam absolute inset-y-0" />
+      <Search
+        size={28}
+        strokeWidth={2.25}
+        className="scan-fx-lens absolute top-1/2 -translate-y-1/2 text-accent"
+      />
+    </div>
+  );
+}
+
+/**
+ * 清理特效：垃圾桶向前倾倒，纸片从桶口掉落并淡出，循环播放。
+ * 动画错开延迟，使纸片连续地从桶口倒出。
+ */
+function TrashFx() {
+  return (
+    <div
+      className="relative mb-3 flex h-24 items-end justify-center overflow-hidden rounded-lg border border-border bg-surface-2/40"
+      aria-hidden="true"
+    >
+      <span
+        className="trash-fx-paper absolute bottom-12 left-1/2 h-3 w-2.5 rounded-sm bg-border-strong"
+        style={{ ["--dx" as string]: "-14px", animationDelay: "0.5s" }}
+      />
+      <span
+        className="trash-fx-paper absolute bottom-12 left-1/2 h-3 w-2.5 rounded-sm bg-border-strong"
+        style={{ ["--dx" as string]: "6px", animationDelay: "0.8s" }}
+      />
+      <span
+        className="trash-fx-paper absolute bottom-12 left-1/2 h-3 w-2.5 rounded-sm bg-border-strong"
+        style={{ ["--dx" as string]: "16px", animationDelay: "1.1s" }}
+      />
+      <div className="trash-fx-can relative mb-3 flex h-14 w-14 items-center justify-center text-accent">
+        <Trash2 size={40} strokeWidth={2} />
+      </div>
     </div>
   );
 }
@@ -30,43 +84,142 @@ function StateIcon({ state }: { state: CleanItemState }) {
   return <span className="h-3.5 w-3.5 rounded-full border border-border-strong" />;
 }
 
-export function ScanProgressPanel() {
-  const progress = useScanStore((s) => s.progress);
-  if (!progress) return null;
-  const pct =
-    progress.total > 0 ? Math.round((progress.done / progress.total) * 100) : 0;
+/** 数字逐位滚动：数值变化时该位重新播放入场动画，形成跳动效果。 */
+function RollingNumber({ value }: { value: number }) {
+  const text = String(value);
+  return (
+    <span className="tabular inline-flex">
+      {text.split("").map((ch, i) => (
+        <span key={`${i}-${ch}`} className="count-roll">
+          {ch}
+        </span>
+      ))}
+    </span>
+  );
+}
+
+/** 把秒数格式化为中文时长，如“45 秒”“2 分 05 秒”。 */
+function formatDuration(sec: number): string {
+  const s = Math.max(0, Math.round(sec));
+  if (s < 60) return t("{n} 秒", { n: s });
+  return t("{m} 分 {s} 秒", { m: Math.floor(s / 60), s: String(s % 60).padStart(2, "0") });
+}
+
+/**
+ * 扫描进度区：大号百分比逐位跳动，并显示已用时间与剩余时间。
+ * 剩余时间按“已耗时 ÷ 已完成规则数 × 剩余规则数”估算，样本太少时不给出数字。
+ */
+function ScanMeter({ progress, startedAt }: { progress: ScanProgress; startedAt: number | null }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 500);
+    return () => clearInterval(t);
+  }, []);
+
+  const { done, total } = progress;
+  const known = total > 0;
+  const pct = known ? Math.min(100, Math.round((done / total) * 100)) : 0;
+  const elapsed = startedAt ? Math.max(0, (now - startedAt) / 1000) : 0;
+
+  let remaining = t("计算剩余时间…");
+  if (known && done >= total) remaining = t("即将完成");
+  else if (known && done > 0) {
+    remaining = t("剩余约 {d}", { d: formatDuration(Math.max(1, (elapsed * (total - done)) / done)) });
+  }
 
   return (
-    <div className="card p-5">
-      <div className="mb-1 flex items-center justify-between">
-        <span className="flex items-center gap-2 text-md font-medium">
-          <Loader2 size={15} className="animate-spin text-accent" />
-          正在扫描缓存…
-        </span>
-        <span className="tabular text-xs text-text-muted">
-          {progress.done}/{progress.total || "…"}
-        </span>
+    <div className="rounded-xl border border-border bg-surface-2/50 p-4">
+      <div className="mb-3 flex items-end justify-between gap-4">
+        <div className="flex items-baseline gap-0.5 leading-none">
+          <span className="text-3xl font-semibold text-accent">
+            {known ? <RollingNumber value={pct} /> : "—"}
+          </span>
+          {known && <span className="text-md font-medium text-accent">%</span>}
+        </div>
+        <div className="tabular text-right text-xs text-text-muted">
+          <div>{t("已用")} {formatDuration(elapsed)}</div>
+          <div className="mt-0.5 font-medium text-text-secondary">{remaining}</div>
+        </div>
       </div>
-      <div className="mb-3 truncate text-sm text-text-secondary">{progress.current}</div>
-      {progress.total > 0 ? (
-        <>
+      {known ? (
+        <div
+          role="progressbar"
+          aria-valuenow={pct}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          className="h-2 w-full overflow-hidden rounded-full bg-surface"
+        >
           <div
-            role="progressbar"
-            aria-valuenow={pct}
-            aria-valuemin={0}
-            aria-valuemax={100}
-            className="h-1.5 w-full overflow-hidden rounded-full bg-surface-2"
+            className="relative h-full overflow-hidden rounded-full bg-accent transition-[width] duration-300 ease-out"
+            style={{ width: `${pct}%` }}
           >
-            <div
-              className="h-full rounded-full bg-accent transition-[width] duration-200 ease-out"
-              style={{ width: `${pct}%` }}
-            />
+            <div className="shimmer absolute inset-0" />
           </div>
-          <div className="mt-1.5 text-right text-2xs text-text-muted tabular">{pct}%</div>
-        </>
+        </div>
       ) : (
         <ShimmerBar />
       )}
+    </div>
+  );
+}
+
+export function ScanProgressPanel() {
+  const progress = useScanStore((s) => s.progress);
+  const startedAt = useScanStore((s) => s.startedAt);
+  const setBackground = useScanStore((s) => s.setBackground);
+  if (!progress) return null;
+
+  return (
+    <div className="card p-5">
+      <div className="mb-3 flex items-center justify-between gap-2">
+        <span className="flex items-center gap-2 text-md font-medium">
+          <BrandMark variant="sweep" size={24} />
+          {t("正在扫描缓存")}
+          <span className="flex text-accent" aria-hidden="true">
+            <span className="loading-dot">.</span>
+            <span className="loading-dot">.</span>
+            <span className="loading-dot">.</span>
+          </span>
+        </span>
+        <span className="tabular text-xs text-text-muted">
+          <RollingNumber value={progress.done} />/{progress.total || "…"}
+        </span>
+        <Button
+          variant="ghost"
+          size="sm"
+          icon={Minimize2}
+          onClick={() => setBackground(true)}
+          aria-label={t("后台运行")}
+        >
+          {t("后台运行")}
+        </Button>
+      </div>
+      <ScanFx />
+      <div className="mb-3 truncate text-sm text-text-secondary">{progress.current}</div>
+      <ScanMeter progress={progress} startedAt={startedAt} />
+    </div>
+  );
+}
+
+/** 收起进度面板后的紧凑条：提示扫描仍在后台进行，可随时展开。 */
+export function ScanBackgroundBar() {
+  const progress = useScanStore((s) => s.progress);
+  const setBackground = useScanStore((s) => s.setBackground);
+  if (!progress) return null;
+  const known = progress.total > 0;
+  const pct = known ? Math.min(100, Math.round((progress.done / progress.total) * 100)) : null;
+
+  return (
+    <div className="card flex items-center gap-3 p-3">
+      <Loader2 size={16} className="animate-spin text-accent" />
+      <span className="shrink-0 text-sm font-medium">{t("后台扫描中")}</span>
+      <span className="tabular truncate text-xs text-text-muted">
+        {pct === null ? progress.current : `${pct}% · ${progress.done}/${progress.total}`}
+      </span>
+      <div className="flex-1" />
+      <Button variant="secondary" size="sm" icon={Maximize2} onClick={() => setBackground(false)}>
+        {t("查看进度")}
+      </Button>
     </div>
   );
 }
@@ -81,13 +234,15 @@ export function CleanProgressPanel() {
     <div className="card p-5">
       <div className="mb-3 flex items-center justify-between">
         <span className="flex items-center gap-2 text-md font-medium">
-          <Loader2 size={15} className="animate-spin text-accent" />
-          正在清理… <span className="text-text-secondary">{currentLabel}</span>
+          <BrandMark variant="sweep" size={24} />
+          {t("正在清理…")} <span className="text-text-secondary">{currentLabel}</span>
         </span>
         <span className="tabular text-xs text-text-muted">
           {doneCount}/{total}
         </span>
       </div>
+
+      <TrashFx />
 
       <div
         role="progressbar"
@@ -122,13 +277,13 @@ export function CleanProgressPanel() {
               {it.name}
             </span>
             {it.state === "deleted" && (
-              <span className="text-2xs text-regenerable">已删除</span>
+              <span className="text-2xs text-regenerable">{t("已删除")}</span>
             )}
             {it.state === "skipped" && (
-              <span className="text-2xs text-text-muted">已跳过</span>
+              <span className="text-2xs text-text-muted">{t("已跳过")}</span>
             )}
             {it.state === "failed" && (
-              <span className="text-2xs text-destructive">失败</span>
+              <span className="text-2xs text-destructive">{t("失败")}</span>
             )}
           </div>
         ))}

@@ -1,4 +1,5 @@
 import type { SourceCategory } from "@/services/types";
+import { t } from "@/lib/i18n";
 
 /** 汇总页分类的展示名与排序（order 越小越靠前）。 */
 export const CATEGORY_META: Record<SourceCategory, { label: string; order: number }> = {
@@ -29,7 +30,17 @@ export const VENDOR_LABEL: Record<string, string> = {
 };
 
 /** 品牌 logo 地址表。logo 待从 worldvectorlogo 获取后按 vendor 填入。 */
-const LOGO_URLS: Record<string, string> = {};
+const LOGO_URLS: Record<string, string> = {
+  // Default示例 logos - 从 worldvectorlogo.com 获取后填入
+  // 格式: vendor: "https://cdn.worldvectorlogo.com/logo/svg_name.svg"
+  claude: "https://cdn.worldvectorlogo.com/logo/svg/claude.svg",
+  codex: "https://cdn.worldvectorlogo.com/logo/svg/codex.svg",
+  vscode: "https://cdn.worldvectorlogo.com/logo/svg/vscode.svg",
+  jetbrains: "https://cdn.worldvectorlogo.com/logo/svg/jetbrains.svg",
+  chrome: "https://cdn.worldvectorlogo.com/logo/svg/chrome.svg",
+  firefox: "https://cdn.worldvectorlogo.com/logo/svg/firefox.svg",
+  chromium: "https://cdn.worldvectorlogo.com/logo/chromium.svg",
+};
 
 /** 返回 vendor 对应的 logo 地址；没有则返回 null，界面回退为通用图标。 */
 export function getVendorLogo(vendor: string): string | null {
@@ -38,11 +49,11 @@ export function getVendorLogo(vendor: string): string | null {
 
 /** 品牌显示名，空 vendor 显示为“未归属”。 */
 export function vendorLabel(vendor: string): string {
-  if (!vendor) return "未归属";
+  if (!vendor) return t("未归属");
   return VENDOR_LABEL[vendor] ?? vendor;
 }
 
 /** 分类显示名。 */
 export function categoryLabel(c: SourceCategory): string {
-  return CATEGORY_META[c]?.label ?? "其他";
+  return t(CATEGORY_META[c]?.label ?? "其他");
 }

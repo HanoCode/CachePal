@@ -2,11 +2,12 @@ package services
 
 import (
 	"context"
-	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
@@ -36,6 +37,8 @@ type TaskService struct {
 	// guard 检测 agent 是否在运行，清理前否决归属规则。
 	guard    *guard.Guard
 	lastPlan *scan.Plan
+	// lastAutoScan 是定时清理上次扫描的时间，只由后台循环访问。
+	lastAutoScan time.Time
 	// taskRuns maps an undo token (task id) to the results of that clean run,
 	// so Undo can reverse exactly one run.
 	taskRuns map[string][]clean.Result
@@ -59,6 +62,7 @@ func (t *TaskService) ServiceStartup(ctx context.Context, _ application.ServiceO
 	t.guard.Start(ctx)
 	t.executor = clean.NewLocalWithVetoer(newPolicy(), bin, t.guard)
 	t.taskRuns = map[string][]clean.Result{}
+	go t.autoScanLoop(ctx)
 	return nil
 }
 
@@ -96,7 +100,7 @@ func (t *TaskService) loadRegistry() (*rule.Registry, error) {
 		}
 		partial, err := rule.LoadFile(filepath.Join(dir, e.Name()))
 		if err != nil {
-			t.emit(EventError, fmt.Sprintf("自定义规则 %s 解析失败: %v", e.Name(), err))
+			t.emit(EventError, trText(langOf(st), "err.customRule", e.Name(), err))
 			continue
 		}
 		mergeRegistry(reg, partial)
@@ -171,14 +175,16 @@ func (t *TaskService) emit(name string, payload interface{}) {
 // streaming a REAL per-rule progress tick as each measurement finishes (the
 // scanner runs rules 8-at-a-time; done/total is an atomic counter), then
 // returns the dashboard summary.
-func (t *TaskService) Scan() SummaryDTO {
+func (t *TaskService) Scan() (SummaryDTO, error) {
 	scannedAt := timeNow().Format("2006-01-02T15:04:05")
 
 	reg, err := t.loadRegistry()
 	if err != nil {
 		t.emit(EventError, err.Error())
-		return SummaryDTO{}
+		return SummaryDTO{}, err
 	}
+	reg = t.applySystemFilter(reg)
+	reg = t.applyCategoryScope(reg)
 	policy := newPolicy()
 	scanner := scan.New(reg, policy, homeDir()).WithProgress(func(done, total int, name string) {
 		t.emit(EventScanProgress, ScanProgressDTO{Current: name, Done: done, Total: total})
@@ -187,11 +193,15 @@ func (t *TaskService) Scan() SummaryDTO {
 	if st := t.settings(); st != nil && st.KeepRecentDays > 0 {
 		scanner = scanner.WithMinAge(st.KeepRecentDays)
 	}
+	// 扫描范围（ScanRoots）：空 = 全盘；设置后只扫描指定盘符或目录。
+	if st := t.settings(); st != nil {
+		scanner = scanner.WithScope(st.ScanRoots)
+	}
 
 	plan, err := scanner.Scan(t.ctx)
 	if err != nil {
 		t.emit(EventError, err.Error())
-		return SummaryDTO{}
+		return SummaryDTO{}, err
 	}
 
 	t.mu.Lock()
@@ -201,8 +211,14 @@ func (t *TaskService) Scan() SummaryDTO {
 	t.mu.Unlock()
 
 	summary := toSummary(plan, scannedAt)
+	summary.Disk.Label = localizeDiskLabel(summary.Disk.Label, langOfSettings(t.Settings))
+	// 成功扫描后覆写持久化结果，供下次启动恢复；写入失败只记录日志，不影响本次结果。
+	if err := saveLastScan(summary); err != nil {
+		log.Println("save last scan:", err)
+	}
+	t.notifyLowDisk(summary)
 	t.emit(EventScanDone, summary)
-	return summary
+	return summary, nil
 }
 
 // selectedCandidates 把勾选的键解析为候选。规则键整条清理；子项键只接受已登记的快照。
@@ -244,6 +260,11 @@ func (t *TaskService) Clean(ids []string) CleanResultDTO {
 
 	result := CleanResultDTO{TaskID: taskID}
 	if len(cands) == 0 {
+		// 持久化的结果只用于查看：本会话没有扫描快照（含身份校验），
+		// 不据此删除，提示用户重新扫描，避免静默无操作。
+		if len(ids) > 0 {
+			t.emit(EventError, trText(langOf(t.settings()), "err.rescanRequired"))
+		}
 		t.emit(EventCleanDone, result)
 		return result
 	}
@@ -329,6 +350,7 @@ func (t *TaskService) Clean(ids []string) CleanResultDTO {
 	t.mu.Unlock()
 
 	t.emit(EventCleanDone, result)
+	t.notifyCleanDone(result)
 	return result
 }
 

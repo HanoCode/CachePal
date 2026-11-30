@@ -1,0 +1,64 @@
+# 系统级缓存（需要管理员权限）。
+# 仅在设置「扫描系统级缓存」开启时参与扫描，默认关闭。
+# platforms 限定生效系统，Windows 与 macOS 的路径互不重叠。
+# 有意不纳入：Windows Prefetch（删除后影响启动速度）、
+# macOS /private/var/folders（正在使用的临时数据）。
+
+[[rules]]
+id = "sys-windows-temp"
+name = "Windows 系统临时目录"
+risk = "confirm"
+regenerable = true
+platforms = ["windows"]
+data_type = "temp"
+category = "system"
+kind = "temp"
+impact = "Windows 临时文件；正在使用的文件会被跳过，需要管理员权限"
+paths = ["C:/Windows/Temp"]
+mode = "contents"
+
+[[rules]]
+id = "sys-windows-update-download"
+name = "Windows 更新下载缓存"
+risk = "confirm"
+regenerable = true
+platforms = ["windows"]
+data_type = "cache"
+category = "system"
+kind = "other"
+impact = "Windows 更新下载缓存；删除后下次更新会重新下载，需要管理员权限"
+paths = ["C:/Windows/SoftwareDistribution/Download"]
+mode = "contents"
+
+[[rules]]
+id = "sys-windows-wer"
+name = "Windows 错误报告与崩溃转储"
+risk = "confirm"
+regenerable = true
+platforms = ["windows"]
+data_type = "log"
+category = "system"
+kind = "log"
+impact = "Windows 错误报告与崩溃转储；需要管理员权限"
+paths = ["C:/ProgramData/Microsoft/Windows/WER"]
+mode = "contents"
+
+[[rules]]
+id = "sys-macos-diagnostic-reports"
+name = "macOS 系统诊断报告"
+risk = "confirm"
+regenerable = true
+platforms = ["darwin"]
+data_type = "log"
+category = "system"
+kind = "log"
+impact = "系统崩溃与诊断报告；需要管理员权限"
+paths = ["/Library/Logs/DiagnosticReports"]
+mode = "contents"
+
+[[generic]]
+root = "/Library/Caches"
+category = "system"
+min_mb = 150
+risk = "confirm"
+impact = "系统级应用缓存；需要管理员权限，删除后应用首次启动可能变慢"

@@ -14,6 +14,7 @@ import type { CleanRecord } from "@/services/types";
 import { useScanStore } from "@/stores/scanStore";
 import { SizeText } from "@/components/SizeText";
 import { formatBytes, formatCount, formatScanTime } from "@/lib/format";
+import { t } from "@/lib/i18n";
 
 const STATUS_META: Record<CleanRecord["results"][number]["status"], { icon: LucideIcon; cls: string; label: string }> = {
   deleted: { icon: Check, cls: "text-regenerable", label: "已删除" },
@@ -50,14 +51,14 @@ function HistoryRow({ record }: { record: CleanRecord }) {
         </div>
         <SizeText bytes={record.reclaimedBytes} className="w-28 text-right font-medium" />
         <div className="flex w-40 items-center justify-end gap-3 text-2xs text-text-muted">
-          <span title="已删除"><Check size={12} className="inline text-regenerable" /> {formatCount(record.deletedCount)}</span>
-          <span title="跳过"><SkipForward size={12} className="inline" /> {formatCount(record.skippedCount)}</span>
+          <span title={t("已删除")}><Check size={12} className="inline text-regenerable" /> {formatCount(record.deletedCount)}</span>
+          <span title={t("跳过")}><SkipForward size={12} className="inline" /> {formatCount(record.skippedCount)}</span>
           {record.failedCount > 0 && (
-            <span title="失败"><XCircle size={12} className="inline text-destructive" /> {formatCount(record.failedCount)}</span>
+            <span title={t("失败")}><XCircle size={12} className="inline text-destructive" /> {formatCount(record.failedCount)}</span>
           )}
         </div>
         <span className="inline-flex h-[var(--control-h-sm)] items-center gap-1 rounded-sm bg-surface-2 px-1.5 text-2xs text-text-secondary">
-          <method.icon size={10} /> {method.label}
+          <method.icon size={10} /> {t(method.label)}
         </span>
       </button>
 
@@ -70,7 +71,7 @@ function HistoryRow({ record }: { record: CleanRecord }) {
                 <div key={i} className="flex items-center gap-2 text-xs">
                   <meta.icon size={12} className={meta.cls} />
                   <span className="w-48 text-text">{r.label}</span>
-                  <span className={`w-14 ${meta.cls}`}>{meta.label}</span>
+                  <span className={`w-14 ${meta.cls}`}>{t(meta.label)}</span>
                   {r.note && <span className="flex-1 text-text-muted">{r.note}</span>}
                 </div>
               );
@@ -92,26 +93,26 @@ export function HistoryView() {
   return (
     <div className="flex-1 overflow-auto p-6">
       <div className="mb-4 flex items-center justify-between">
-        <h1 className="text-xl font-semibold">清理历史</h1>
+        <h1 className="text-xl font-semibold">{t("清理历史")}</h1>
       </div>
 
       {/* Summary cards */}
       <div className="mb-5 grid grid-cols-3 gap-3">
         <div className="card p-4">
           <div className="mb-1 flex items-center gap-1.5 text-xs text-text-muted">
-            <HardDriveDownload size={12} /> 累计释放
+            <HardDriveDownload size={12} /> {t("累计释放")}
           </div>
           <div className="stat-number tabular text-2xl tabular-nums">{formatBytes(totalReclaimed)}</div>
         </div>
         <div className="card p-4">
           <div className="mb-1 flex items-center gap-1.5 text-xs text-text-muted">
-            <Check size={12} /> 累计清理项
+            <Check size={12} /> {t("累计清理项")}
           </div>
           <div className="stat-number tabular text-2xl tabular-nums">{formatCount(totalCount)}</div>
         </div>
         <div className="card p-4">
           <div className="mb-1 flex items-center gap-1.5 text-xs text-text-muted">
-            <HistoryIcon size={12} /> 清理次数
+            <HistoryIcon size={12} /> {t("清理次数")}
           </div>
           <div className="stat-number tabular text-2xl tabular-nums">{formatCount(history.length)}</div>
         </div>
@@ -126,11 +127,11 @@ export function HistoryView() {
         </div>
       ) : (
         <div className="card flex h-40 items-center justify-center text-text-muted">
-          还没有清理记录
+          {t("还没有清理记录")}
         </div>
       )}
       <p className="mt-3 text-xs text-text-muted">
-        点击记录展开逐项结果和失败原因。这是你第二次信任 CachePal 的依据。
+        {t("点击记录展开逐项结果和失败原因。这是你第二次信任 CachePal 的依据。")}
       </p>
     </div>
   );

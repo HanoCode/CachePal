@@ -71,7 +71,7 @@
     }
 
     body {
-        background: var(--bg);
+        background-color: var(--bg);
         color: var(--text);
         font-family: var(--font-ui);
         font-size: var(--text-sm);
@@ -85,6 +85,48 @@
         /* Ease the light↔dark switch so it isn't an abrupt brightness jump (§14).
            Scoped to color/bg (not transform) to avoid interfering with .interactive. */
         transition: background-color 200ms ease-out, color 200ms ease-out;
+    }
+
+    /* Background only: GPU-composited aurora + grid layers under the app.
+       Pointer events stay on the app; #root sits above both layers. */
+    #root {
+        position: relative;
+        z-index: 1;
+    }
+    body::before,
+    body::after {
+        content: "";
+        position: fixed;
+        pointer-events: none;
+        z-index: 0;
+    }
+    body::before {
+        inset: -20%;
+        background:
+            radial-gradient(ellipse 52% 46% at 18% 12%, var(--bg-glow-a), transparent 68%),
+            radial-gradient(ellipse 46% 52% at 88% 18%, var(--bg-glow-b), transparent 65%),
+            radial-gradient(ellipse 58% 48% at 68% 92%, var(--bg-glow-c), transparent 70%);
+        animation: aurora-drift 28s ease-in-out infinite alternate;
+        will-change: transform;
+    }
+    body::after {
+        inset: 0;
+        background-image:
+            linear-gradient(var(--bg-grid) 1px, transparent 1px),
+            linear-gradient(90deg, var(--bg-grid) 1px, transparent 1px);
+        background-size: 48px 48px;
+        mask-image: radial-gradient(ellipse 92% 78% at 50% 45%, #000 45%, transparent 100%);
+        animation: grid-breathe 24s ease-in-out infinite alternate;
+    }
+
+    @keyframes aurora-drift {
+        0% { transform: translate3d(-2%, -1%, 0) scale(1); }
+        50% { transform: translate3d(2%, 1.5%, 0) scale(1.05); }
+        100% { transform: translate3d(-1%, 2%, 0) scale(1.02); }
+    }
+    @keyframes grid-breathe {
+        0% { opacity: 0.72; }
+        100% { opacity: 1; }
     }
 
     /* Equal-width numerals for every size/count anywhere in the app. */
@@ -106,19 +148,20 @@
         border-radius: var(--radius-sm);
     }
 
-    /* Apple "response" principle: feedback on pointer-DOWN, not release.
-       Opt a tappable into instant press feedback by giving it .interactive.
-       Reduced-motion users get the color/status change but no scale. */
+    /* Single interaction-feedback rule (design.md motion):
+       hover = color/shadow only; pointer-DOWN = a brief scale.
+       No hover translation, no icon rotation. Tokens live in tokens.css. */
     .interactive {
         transition:
-            transform 100ms ease-out,
-            background-color 120ms ease-out,
-            color 120ms ease-out,
-            box-shadow 160ms ease-out,
-            opacity 120ms ease-out;
+            transform var(--motion-press) var(--motion-ease),
+            background-color var(--motion-fast) var(--motion-ease),
+            color var(--motion-fast) var(--motion-ease),
+            border-color var(--motion-fast) var(--motion-ease),
+            box-shadow var(--motion-base) var(--motion-ease),
+            opacity var(--motion-fast) var(--motion-ease);
     }
     .interactive:active {
-        transform: scale(0.97);
+        transform: scale(var(--press-scale));
     }
 }
 
@@ -142,7 +185,7 @@
 }
 
 /* Card series — SkillHub apple card: white surface, soft layered shadow,
-   hairline border. Hover lifts with a deeper shadow. */
+   hairline border. Hover deepens shadow/border only; no positional lift. */
 @layer utilities {
     .card {
         background: var(--surface);
@@ -152,13 +195,11 @@
     }
     .card-hover {
         transition:
-            box-shadow 200ms ease-out,
-            transform 160ms ease-out,
-            border-color 200ms ease-out;
+            box-shadow var(--motion-base) var(--motion-ease),
+            border-color var(--motion-fast) var(--motion-ease);
     }
     .card-hover:hover {
         box-shadow: var(--shadow-card-hover);
-        transform: translateY(-1px);
         border-color: var(--border-strong);
     }
 }
@@ -173,6 +214,66 @@
         box-shadow: var(--shadow-pop);
     }
 }
+
+/* 扫描 / 清理特效（§6）：颜色全部取主题 token，明暗主题自动适配。 */
+.scan-fx-dots {
+    background-image: radial-gradient(circle, var(--border-strong) 1.2px, transparent 1.6px);
+    background-size: 14px 14px;
+}
+@keyframes scan-sweep {
+    0%, 100% { left: 8px; }
+    50% { left: calc(100% - 44px); }
+}
+.scan-fx-lens,
+.scan-fx-beam {
+    left: 8px;
+    animation: scan-sweep 1.8s ease-in-out infinite;
+}
+/* 光带位于放大镜身后：宽 56px，整体左移 42px，使其覆盖镜头左侧区域。 */
+.scan-fx-beam {
+    width: 56px;
+    transform: translateX(-42px);
+    background: linear-gradient(90deg, transparent, var(--accent-soft));
+}
+@keyframes trash-tip {
+    0%, 25%, 90%, 100% { transform: rotate(0deg); }
+    45%, 70% { transform: rotate(-28deg); }
+}
+.trash-fx-can {
+    transform-origin: 80% 100%;
+    animation: trash-tip 1.8s ease-in-out infinite;
+}
+@keyframes trash-drop {
+    0% { opacity: 0; transform: translate(0, 0) rotate(0deg); }
+    15% { opacity: 1; }
+    100% { opacity: 0; transform: translate(var(--dx), 56px) rotate(140deg); }
+}
+.trash-fx-paper {
+    opacity: 0;
+    animation: trash-drop 1.8s ease-in infinite;
+}
+
+/* 数字逐位跳动：数值变化时该位重新播放入场动画。 */
+@keyframes count-roll {
+    0% { transform: translateY(60%); opacity: 0; }
+    100% { transform: translateY(0); opacity: 1; }
+}
+.count-roll {
+    display: inline-block;
+    animation: count-roll 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* 文字加载点：依次起伏，表示仍在进行。 */
+@keyframes dot-bounce {
+    0%, 80%, 100% { opacity: 0.25; transform: translateY(0); }
+    40% { opacity: 1; transform: translateY(-2px); }
+}
+.loading-dot {
+    display: inline-block;
+    animation: dot-bounce 1.2s ease-in-out infinite;
+}
+.loading-dot:nth-child(2) { animation-delay: 0.15s; }
+.loading-dot:nth-child(3) { animation-delay: 0.3s; }
 
 /* Indeterminate shimmer for scan progress (§6). */
 @keyframes shimmer {
@@ -191,6 +292,41 @@
     animation: shimmer 1.4s ease-in-out infinite;
 }
 
+/* 缓存汇总页扫描态：分组卡错拍高亮，卡内条目从上方落入后淡出。 */
+@keyframes hub-tile-pulse {
+    0%, 100% { border-color: var(--border); }
+    50% { border-color: var(--accent); }
+}
+.hub-fx-tile {
+    animation: hub-tile-pulse 2.4s ease-in-out infinite;
+}
+@keyframes hub-item-drop {
+    0% { opacity: 0; transform: translateY(-12px); }
+    20%, 70% { opacity: 1; transform: translateY(0); }
+    100% { opacity: 0; transform: translateY(10px); }
+}
+.hub-fx-item {
+    opacity: 0;
+    animation: hub-item-drop 2.2s ease-in-out infinite;
+}
+
+/* 复制按钮状态切换：内容重挂载时淡入微弹，勾图标单独弹一下。 */
+@keyframes copy-swap-in {
+    from { opacity: 0; transform: translateY(3px) scale(0.92); }
+    to { opacity: 1; transform: none; }
+}
+.copy-swap {
+    animation: copy-swap-in 0.26s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+@keyframes copy-check-pop {
+    0% { opacity: 0; transform: scale(0.4) rotate(-14deg); }
+    65% { opacity: 1; transform: scale(1.2) rotate(0deg); }
+    100% { opacity: 1; transform: scale(1); }
+}
+.copy-check-pop {
+    animation: copy-check-pop 0.34s cubic-bezier(0.2, 0.9, 0.3, 1.2) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
     *,
     *::before,
@@ -198,11 +334,21 @@
         animation-duration: 0.01ms !important;
         transition-duration: 0.01ms !important;
     }
+    /* Stop the ambient layers outright; 0.01ms infinite would still tick. */
+    body::before,
+    body::after,
+    .hub-fx-tile {
+        animation: none !important;
+        transform: none !important;
+    }
+    /* 汇入条目静态显示，避免 reduced-motion 下 opacity:0 永久隐藏。 */
+    .hub-fx-item {
+        animation: none !important;
+        opacity: 1;
+        transform: none !important;
+    }
     /* No scale on press for vestibular safety; color/status feedback remains. */
     .interactive:active {
-        transform: none;
-    }
-    .card-hover:hover {
         transform: none;
     }
 }
@@ -231,4 +377,112 @@
         backdrop-filter: none;
         border-color: var(--border-strong);
     }
+}
+
+/* ── 首页：banner 与功能卡依次淡入（200ms ease-out，无弹跳，§4） ────── */
+@keyframes home-rise {
+    from { opacity: 0; transform: translateY(8px); }
+    to { opacity: 1; transform: translateY(0); }
+}
+.home-rise {
+    animation: home-rise 200ms ease-out both;
+}
+
+/* ── 图标 hover 旋转：挂在可交互容器上，hover 时内部图标转 12deg。
+   仅作用于 SVG 子元素（不碰按钮自身 transform），故不会与 :active scale 冲突。
+   排除带方向/状态 transform 的图标（展开箭头、位移箭头、spinner），
+   避免覆盖它们自身的 rotate / translate 状态表达。时长取统一 token。 */
+@layer utilities {
+    .icon-tilt svg {
+        transition: transform var(--motion-base) var(--motion-ease);
+        transform-origin: center;
+    }
+    .icon-tilt:hover svg:not([class*="rotate-"]):not([class*="translate-"]):not(.animate-spin) {
+        transform: rotate(12deg);
+    }
+    @media (prefers-reduced-motion: reduce) {
+        .icon-tilt:hover svg {
+            transform: none;
+        }
+    }
+}
+
+/* ── BrandMark：与 brand/logo-preview.html 一致的三档品牌动效 ────────── */
+.brand-mark {
+    display: block;
+    border-radius: 22%;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, .04);
+}
+
+/* 空闲：C 弧轻微呼吸，块条缓慢明暗交替 */
+.brand-mark--breathe .brand-mark-arc {
+    transform-origin: 256px 256px;
+    animation: brand-breathe 2.4s ease-in-out infinite;
+}
+.brand-mark--breathe .brand-mark-block-1 { animation: brand-fade 2.4s ease-in-out infinite; }
+.brand-mark--breathe .brand-mark-block-2 { animation: brand-fade 2.4s ease-in-out .2s infinite; }
+.brand-mark--breathe .brand-mark-block-3 { animation: brand-fade 2.4s ease-in-out .4s infinite; }
+
+@keyframes brand-breathe {
+    0%, 100% { transform: rotate(0deg); }
+    50% { transform: rotate(6deg); }
+}
+@keyframes brand-fade {
+    0%, 100% { opacity: 1; }
+    50% { opacity: .35; }
+}
+
+/* 进行中：存储块依次被刷走并复位，火花在清理完成瞬间弹出 */
+.brand-mark--sweep .brand-mark-block {
+    transform-origin: 256px 256px;
+    animation: brand-sweep 3.2s cubic-bezier(.4, 0, .2, 1) infinite;
+}
+.brand-mark--sweep .brand-mark-block-2 { animation-delay: .12s; }
+.brand-mark--sweep .brand-mark-block-3 { animation-delay: .24s; }
+.brand-mark--sweep .brand-mark-spark {
+    opacity: 0;
+    transform-origin: 398px 256px;
+    animation: brand-sparkpop 3.2s ease-out infinite;
+}
+
+@keyframes brand-sweep {
+    0%, 55% { opacity: 1; transform: translateX(0); }
+    70% { opacity: 0; transform: translateX(56px) scaleX(.4); }
+    76% { opacity: 0; transform: translateX(-40px); }
+    88%, 100% { opacity: 1; transform: translateX(0); }
+}
+@keyframes brand-sparkpop {
+    0%, 62% { opacity: 0; transform: scale(.2) rotate(-45deg); }
+    72% { opacity: 1; transform: scale(1.25) rotate(0deg); }
+    80% { opacity: 1; transform: scale(1); }
+    90%, 100% { opacity: .9; transform: scale(1); }
+}
+
+/* ── 启动画面：设置就绪后淡出 ─────────────────────────────────────── */
+.startup-splash {
+    position: fixed;
+    inset: 0;
+    z-index: 9999;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    background: var(--bg);
+    opacity: 1;
+    transition: opacity 360ms ease;
+}
+.startup-splash--exit {
+    opacity: 0;
+    pointer-events: none;
+}
+.startup-splash-title {
+    font-size: 22px;
+    font-weight: 700;
+    letter-spacing: -.02em;
+    color: var(--text);
+}
+.startup-splash-sub {
+    font-size: 13px;
+    color: var(--text-secondary);
 }

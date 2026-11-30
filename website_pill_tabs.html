@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>CachePal Pill Tabs</title>
+  <style>
+    /* ========== Design Tokens (from Lucian UX/UI Prompt #039) ========== */
+    :root {
+      --ux-page:#F4F2EE;
+      --ux-surface:#FFFFFF;
+      --ux-surface-2:#F5F3EF;
+      --ux-surface-3:#EAE7E1;
+      --ux-ink:#16151B;
+      --ux-ink-2:#57535F;
+      --ux-ink-3:#8E8A97;
+      --ux-line:rgba(22,21,27,.09);
+      --ux-line-2:rgba(22,21,27,.17);
+      --ux-accent:#6A57F2;
+      --ux-accent-2:#2F8FE0;
+      --ux-accent-soft:rgba(106,87,242,.12);
+      --ux-accent-ink:#FFFFFF;
+      --ux-mint:#119C72;
+      --ux-warn:#D6731E;
+      --ux-danger:#D93A55;
+      --ux-glass:rgba(255,255,255,.58);
+      --ux-glass-line:rgba(255,255,255,.85);
+      --ux-shadow:rgba(40,30,80,.14);
+      --ux-shadow-strong:rgba(40,30,80,.3);
+      --ux-grad:linear-gradient(120deg,#7B61FF,#3D8BFF 55%,#1FB89A);
+      --ux-ease:cubic-bezier(.2,.8,.2,1);
+      --ux-spring:cubic-bezier(.34,1.45,.64,1);
+    }
+
+    @media (prefers-color-scheme:dark){
+      :root:not([data-theme="light"]){
+        color-scheme:dark;
+        --ux-page:#07080D;
+        --ux-surface:#13141C;
+        --ux-surface-2:#1A1B25;
+        --ux-surface-3:#252632;
+        --ux-ink:#F4F0E8;
+        --ux-ink-2:rgba(244,240,232,.68);
+        --ux-ink-3:rgba(244,240,232,.42);
+        --ux-line:rgba(255,255,255,.08);
+        --ux-line-2:rgba(255,255,255,.16);
+        --ux-accent:#B7A4FF;
+        --ux-accent-2:#7DB4FF;
+        --ux-accent-soft:rgba(183,164,255,.15);
+        --ux-accent-ink:#0B0C12;
+        --ux-mint:#7EE8C0;
+        --ux-warn:#FFB26B;
+        --ux-danger:#FF7D8C;
+        --ux-glass:rgba(255,255,255,.07);
+        --ux-glass-line:rgba(255,255,255,.18);
+        --ux-shadow:rgba(0,0,0,.45);
+        --ux-shadow-strong:rgba(0,0,0,.72);
+        --ux-grad:linear-gradient(120deg,#B7A4FF,#7DB4FF 55%,#A5F2D3);
+      }
+    }
+
+    :root[data-theme="dark"]{
+      color-scheme:dark;
+      --ux-page:#07080D;
+      --ux-surface:#13141C;
+      --ux-surface-2:#1A1B25;
+      --ux-surface-3:#252632;
+      --ux-ink:#F4F0E8;
+      --ux-ink-2:rgba(244,240,232,.68);
+      --ux-ink-3:rgba(244,240,232,.42);
+      --ux-line:rgba(255,255,255,.08);
+      --ux-line-2:rgba(255,255,255,.16);
+      --ux-accent:#B7A4FF;
+      --ux-accent-2:#7DB4FF;
+      --ux-accent-soft:rgba(183,164,255,.15);
+      --ux-accent-ink:#0B0C12;
+      --ux-mint:#7EE8C0;
+      --ux-warn:#FFB26B;
+      --ux-danger:#FF7D8C;
+      --ux-glass:rgba(255,255,255,.07);
+      --ux-glass-line:rgba(255,255,255,.18);
+      --ux-shadow:rgba(0,0,0,.45);
+      --ux-shadow-strong:rgba(0,0,0,.72);
+      --ux-grad:linear-gradient(120deg,#B7A4FF,#7DB4FF 55%,#A5F2D3);
+    }
+
+    /* ========== Base Styles ========== */
+    .ux,.ux *,.ux *::before,.ux *::after{box-sizing:border-box}
+    .ux{
+      font-family:"Pretendard Variable",Pretendard,-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Segoe UI",Roboto,"Noto Sans KR",sans-serif;
+      color:var(--ux-ink);
+      -webkit-font-smoothing:antialiased;
+      letter-spacing:-.01em;
+      -webkit-tap-highlight-color:transparent;
+      word-break:keep-all;overflow-wrap:break-word;
+    }
+
+    :where(.ux) :is(button,input,textarea,select){font:inherit;color:inherit}
+    :where(.ux) button{cursor:pointer}
+    .ux :focus-visible{outline:2px solid var(--ux-accent);outline-offset:3px}
+    .ux [hidden]{display:none!important}
+
+    @media (prefers-reduced-motion:reduce){
+      .ux,.ux *,.ux *::before,.ux *::after{
+        animation-duration:.001ms!important;
+        animation-iteration-count:1!important;
+        transition-duration:.001ms!important;
+        scroll-behavior:auto!important;
+      }
+    }
+
+    /* ========== Pill Tabs Component ========== */
+    .u039{position:relative;width:340px;height:380px}
+    .u039-tabs{position:relative;display:flex;padding:5px;border-radius:999px;background:var(--ux-surface);box-shadow:0 0 0 1px var(--ux-line)}
+    .u039-pill{position:absolute;left:0;top:5px;bottom:5px;width:var(--w,80px);border-radius:999px;background:var(--ux-ink);transform:translateX(var(--x,5px));box-shadow:0 8px 16px -10px var(--ux-shadow-strong);transition:transform .5s var(--ux-spring),width .5s var(--ux-spring)}
+    .u039-tab{position:relative;flex:1;height:42px;border:0;padding:0;border-radius:999px;background:none;font-size:14px;font-weight:680;color:var(--ux-ink-2);white-space:nowrap;transition:color .35s var(--ux-ease)}
+    .u039-tab[aria-selected="true"]{color:var(--ux-page)}
+    .u039-tab:focus-visible{outline:2px solid var(--ux-accent);outline-offset:2px}
+    .u039-panel{position:relative;height:312px;margin-top:14px;overflow:hidden;border-radius:22px}
+    .u039-list{position:absolute;inset:0;margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:8px}
+    .u039-row{display:flex;align-items:center;gap:12px;padding:10px;border-radius:18px;background:var(--ux-surface);box-shadow:0 0 0 1px var(--ux-line);transition:transform .55s var(--ux-spring),opacity .35s var(--ux-ease)}
+    .u039-art{position:relative;width:52px;height:52px;flex:none;border-radius:14px;background:var(--g);overflow:hidden}
+    .u039-art::after{content:"";position:absolute;inset:0;background:radial-gradient(circle at 30% 25%,rgba(255,255,255,.45),transparent 55%)}
+    .u039-row b{display:block;font-size:15px;font-weight:700;letter-spacing:-.02em}
+    .u039-row small{display:block;margin-top:3px;font-size:12.5px;color:var(--ux-ink-3)}
+    .u039-row em{margin-left:auto;font-style:normal;font-size:12.5px;font-weight:650;color:var(--ux-ink-3);font-variant-numeric:tabular-nums}
+    .u039-badge{margin-left:6px;padding:2px 6px;border-radius:6px;font-size:10.5px;font-weight:800;background:var(--ux-accent-soft);color:var(--ux-accent);vertical-align:2px}
+
+    /* ========== Page Data ========== */
+    .category-data{
+      display:flex;flex-direction:column;gap:8px;padding:20px;
+    }
+    .category-item{
+      display:flex;justify-content:space-between;align-items:center;padding:8px 12px;
+      background:var(--ux-surface-2);
+      border-radius:8px;
+      font-size:12px;
+      color:var(--ux-ink-3);
+    }
+    .category-item span{color:var(--ux-ink)}
+
+    /* ========== Controls ========== */
+    .theme-toggle{
+      position:fixed;top:20px;right:20px;background:var(--ux-surface);
+      border:1px solid var(--ux-border-strong);
+      border-radius:8px;padding:8px 12px;font-size:12px;
+      cursor:pointer;user-select:none;
+    }
+    .theme-toggle[data-theme="dark"]{background:var(--ux-surface-3);color:var(--ux-ink-2)}
+
+    /* ========== Demo Data ========== */
+    .DATA = [
+      [['Midnight Drive','Lumen · Album','3:40','linear-gradient(140deg,#8B6CFF,#FF6B8B)'],['Design Talk #42','Motion Lab · Podcast','48m','linear-gradient(140deg,#22C3A6,#3D8BFF)'],['Walking Slowly','Audiobook · Chapter 2','1h 12m','linear-gradient(140deg,#FFB547,#FF7A45)'],['Neon Garden','Kiri · Single','2:58','linear-gradient(140deg,#3D8BFF,#B04FD0)']],
+      [['Midnight Drive','Lumen · Album','3:40','linear-gradient(140deg,#8B6CFF,#FF6B8B)'],['Neon Garden','Kiri · Single','2:58','linear-gradient(140deg,#3D8BFF,#B04FD0)'],['Paper Moon','Haru · EP','4:12','linear-gradient(140deg,#FF8A65,#FFC24B)'],['Blue Hour','Sola · Album','3:05','linear-gradient(140deg,#0EA5E9,#22C3A6)']],
+      [['Design Talk #42','Motion Lab · New episode','48m','linear-gradient(140deg,#22C3A6,#3D8BFF)'],['People at Work','Studio F · Ep. 18','36m','linear-gradient(140deg,#FF7A93,#8B6CFF)'],['Code Review Radio','Devcast · Ep. 7','52m','linear-gradient(140deg,#5B8CFF,#22C3A6)'],['Morning Briefing','Daily · Today','12m','linear-gradient(140deg,#FFB547,#E5484D)']],
+      [['Walking Slowly','Audiobook · On chapter 2','1h 12m','linear-gradient(140deg,#FFB547,#FF7A45)'],['Small Habits','Audiobook · Not started','6h','linear-gradient(140deg,#8B6CFF,#3D8BFF)'],['Ocean Hours','Audiobook · Finished','4h 30m','linear-gradient(140deg,#0EA5E9,#5B8CFF)'],['Night Library','Audiobook · New','8h','linear-gradient(140deg,#B04FD0,#FF6B8B)']]
+    ];
+
+    /* ========== State ========== */
+    var cur = 0, list = null;
+    var rm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    var uid = 'u039-' + Math.random().toString(36).slice(2, 7);
+
+    /* ========== Render Function ========== */
+    function make(i){
+      var ul = document.createElement('ul');
+      ul.className = 'u039-list';
+      ul.innerHTML = DATA[i].map(function(r,k){
+        return '<li class="u039-row" style="transition-delay:'+(k*45)+'ms"><span class="u039-art" style="--g:'+r[3]+'" aria-hidden="true"></span><span><b>'+r[0]+(i===0&&k===0?'<span class="u039-badge">Playing</span>':'')+'</b><small>'+r[1]+'</small></span><em>'+r[2]+'</em></li>';
+      }).join('');
+      return ul;
+    }
+
+    /* ========== Tab Logic ========== */
+    var root = document.currentScript.previousElementSibling;
+    var tabs = Array.prototype.slice.call(root.querySelectorAll('.u039-tab'));
+    var pill = root.querySelector('.u039-pill');
+    var panel = root.querySelector('.u039-panel');
+
+    function movePill(animate){
+      var t = tabs[cur];
+      if(!animate) pill.style.transition = 'none';
+      pill.style.setProperty('--x',t.offsetLeft+'px');
+      pill.style.setProperty('--w',t.offsetWidth+'px');
+      if(!animate){void pill.offsetWidth;pill.style.transition=''}
+    }
+
+    function select(i,focus){
+      if(i===cur&&list)return;
+      var dir=i>cur?1:-1;
+      cur=i;
+      tabs.forEach(function(t,k){t.setAttribute('aria-selected',String(k===i));t.tabIndex=k===i?0:-1});
+      if(focus)tabs[i].focus();
+      movePill(true);
+      var next=make(i),old=list;
+      list=next;
+      if(!old||rm){if(old)old.remove();panel.appendChild(next);return;}
+      Array.prototype.forEach.call(next.children,function(r){r.style.transform='translateX('+(dir*70)+'%';r.style.opacity='0'});
+      panel.appendChild(next);
+      void next.offsetWidth;
+      Array.prototype.forEach.call(next.children,function(r){r.style.transform='';r.style.opacity=''});
+      Array.prototype.forEach.call(old.children,function(r){r.style.transform='translateX('+(-dir*60)+'%';r.style.opacity='0'});
+      setTimeout(function(){old.remove()},700);
+    }
+
+    /* ========== Initialize ========== */
+    document.documentElement.setAttribute('data-theme','light');
+
+    var uid = 'u039-' + Math.random().toString(36).slice(2, 7);
+    panel.id = uid;
+    tabs.forEach(function(t){t.setAttribute('aria-controls',uid)});
+    list=make(0);
+    panel.appendChild(list);
+    tabs.forEach(function(t,k){t.tabIndex=k===0?0:-1});
+    movePill(false);
+
+    /* ========== Event Listeners ========== */
+    tabs.forEach(function(t,i){
+      t.addEventListener('click',function(){select(i)});
+      t.addEventListener('keydown',function(e){
+        var d=e.key==='ArrowRight'?1:e.key==='ArrowLeft'?-1:0;
+        if(d){e.preventDefault();select((i+d+tabs.length)%tabs.length,true)}
+      });
+    });
+
+    /* ========== Theme Toggle ========== */
+    var themeToggle=document.querySelector('.theme-toggle');
+    if(themeToggle){
+      themeToggle.addEventListener('click',function(){
+        var html=document.documentElement;
+        var newTheme=html.getAttribute('data-theme')==='light'?'dark':'light';
+        html.setAttribute('data-theme',newTheme);
+        themeToggle.setAttribute('data-theme',newTheme);
+      });
+    }
+  </style>
+</head>
+<body>
+  <!-- Theme Toggle -->
+  <button class="theme-toggle" data-theme="light">浅色</button>
+
+  <!-- Pill Tabs Container -->
+  <div class="ux u039" id="u039-tabs-container">
+    <div class="u039-tabs" role="tablist" aria-label="Library">
+      <span class="u039-pill" aria-hidden="true"></span>
+      <button class="u039-tab" type="button" role="tab" aria-selected="true">全部</button>
+      <button class="u039-tab" type="button" role="tab" aria-selected="false">Music</button>
+      <button class="u039-tab" type="button" role="tab" aria-selected="false">Podcasts</button>
+      <button class="u039-tab" type="button" role="tab" aria-selected="false">Audiobooks</button>
+    </div>
+    <div class="u039-panel" role="tabpanel"></div>
+  </div>
+
+  <div class="category-data">
+    <div class="category-item"><span>今日新增</span><span>12</span></div>
+    <div class="category-item"><span>本周新增</span><span>89</span></div>
+    <div class="category-item"><span>总计清理</span><span>342</span></div>
+  </div>
+
+  <script>
+    // Demo data - already defined in style block
+    // The script from the design prompt is embedded inline
+    (function () {
+      var root = document.currentScript.previousElementSibling;
+      var tabs = Array.prototype.slice.call(root.querySelectorAll('.u039-tab'));
+      var pill = root.querySelector('.u039-pill');
+      var panel = root.querySelector('.u039-panel');
+      var DATA = [
+        [['Midnight Drive', 'Lumen · Album', '3:40', 'linear-gradient(140deg,#8B6CFF,#FF6B8B)'], ['Design Talk #42', 'Motion Lab · Podcast', '48m', 'linear-gradient(140deg,#22C3A6,#3D8BFF)'], ['Walking Slowly', 'Audiobook · Chapter 2', '1h 12m', 'linear-gradient(140deg,#FFB547,#FF7A45)'], ['Neon Garden', 'Kiri · Single', '2:58', 'linear-gradient(140deg,#3D8BFF,#B04FD0)']],
+        [['Midnight Drive', 'Lumen · Album', '3:40', 'linear-gradient(140deg,#8B6CFF,#FF6B8B)'], ['Neon Garden', 'Kiri · Single', '2:58', 'linear-gradient(140deg,#3D8BFF,#B04FD0)'], ['Paper Moon', 'Haru · EP', '4:12', 'linear-gradient(140deg,#FF8A65,#FFC24B)'], ['Blue Hour', 'Sola · Album', '3:05', 'linear-gradient(140deg,#0EA5E9,#22C3A6)']],
+        [['Design Talk #42', 'Motion Lab · New episode', '48m', 'linear-gradient(140deg,#22C3A6,#3D8BFF)'], ['People at Work', 'Studio F · Ep. 18', '36m', 'linear-gradient(140deg,#FF7A93,#8B6CFF)'], ['Code Review Radio', 'Devcast · Ep. 7', '52m', 'linear-gradient(140deg,#5B8CFF,#22C3A6)'], ['Morning Briefing', 'Daily · Today', '12m', 'linear-gradient(140deg,#FFB547,#E5484D)']],
+        [['Walking Slowly', 'Audiobook · On chapter 2', '1h 12m', 'linear-gradient(140deg,#FFB547,#FF7A45)'], ['Small Habits', 'Audiobook · Not started', '6h', 'linear-gradient(140deg,#8B6CFF,#3D8BFF)'], ['Ocean Hours', 'Audiobook · Finished', '4h 30m', 'linear-gradient(140deg,#0EA5E9,#5B8CFF)'], ['Night Library', 'Audiobook · New', '8h', 'linear-gradient(140deg,#B04FD0,#FF6B8B)']]
+      ];
+      var cur = 0, list = null;
+      var rm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      var DATA = [
+        [['Midnight Drive', 'Lumen · Album', '3:40', 'linear-gradient(140deg,#8B6CFF,#FF6B8B)'], ['Design Talk #42', 'Motion Lab · Podcast', '48m', 'linear-gradient(140deg,#22C3A6,#3D8BFF)'], ['Walking Slowly', 'Audiobook · Chapter 2', '1h 12m', 'linear-gradient(140deg,#FFB547,#FF7A45)'], ['Neon Garden', 'Kiri · Single', '2:58', 'linear-gradient(140deg,#3D8BFF,#B04FD0)']],
+        [['Midnight Drive', 'Lumen · Album', '3:40', 'linear-gradient(140deg,#8B6CFF,#FF6B8B)'], ['Neon Garden', 'Kiri · Single', '2:58', 'linear-gradient(140deg,#3D8BFF,#B04FD0)'], ['Paper Moon', 'Haru · EP', '4:12', 'linear-gradient(140deg,#FF8A65,#FFC24B)'], ['Blue Hour', 'Sola · Album', '3:05', 'linear-gradient(140deg,#0EA5E9,#22C3A6)']],
+        [['Design Talk #42', 'Motion Lab · New episode', '48m', 'linear-gradient(140deg,#22C3A6,#3D8BFF)'], ['People at Work', 'Studio F · Ep. 18', '36m', 'linear-gradient(140deg,#FF7A93,#8B6CFF)'], ['Code Review Radio', 'Devcast · Ep. 7', '52m', 'linear-gradient(140deg,#5B8CFF,#22C3A6)'], ['Morning Briefing', 'Daily · Today', '12m', 'linear-gradient(140deg,#FFB547,#E5484D)']],
+        [['Walking Slowly', 'Audiobook · On chapter 2', '1h 12m', 'linear-gradient(140deg,#FFB547,#FF7A45)'], ['Small Habits', 'Audiobook · Not started', '6h', 'linear-gradient(140deg,#8B6CFF,#3D8BFF)'], ['Ocean Hours', 'Audiobook · Finished', '4h 30m', 'linear-gradient(140deg,#0EA5E9,#5B8CFF)'], ['Night Library', 'Audiobook · New', '8h', 'linear-gradient(140deg,#B04FD0,#FF6B8B)']]
+      ];
+      var cur = 0, list = null;
+      var rm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+      function movePill(animate) {
+        var t = tabs[cur];
+        if (!animate) pill.style.transition = 'none';
+        pill.style.setProperty('--x', t.offsetLeft + 'px');
+        pill.style.setProperty('--w', t.offsetWidth + 'px');
+        if (!animate) { void pill.offsetWidth; pill.style.transition = ''; }
+      }
+
+      function select(i, focus) {
+        if (i === cur && list) return;
+        var dir = i > cur ? 1 : -1;
+        cur = i;
+        tabs.forEach(function (t, k) { t.setAttribute('aria-selected', String(k === i)); t.tabIndex = k === i ? 0 : -1 });
+        if (focus) tabs[i].focus();
+        movePill(true);
+        var next = make(i), old = list;
+        list = next;
+        if (!old || rm) { if (old) old.remove(); panel.appendChild(next); return; }
+        Array.prototype.forEach.call(next.children, function (r) { r.style.transform = 'translateX(' + (dir * 70) + '%)'; r.style.opacity = '0'; });
+        panel.appendChild(next);
+        void next.offsetWidth;
+        Array.prototype.forEach.call(next.children, function (r) { r.style.transform = ''; r.style.opacity = '' });
+        Array.prototype.forEach.call(old.children, function (r) { r.style.transform = 'translateX(' + (-dir * 60) + '%)'; r.style.opacity = '0' });
+        setTimeout(function () { old.remove(); }, 700);
+      }
+
+      function make(i) {
+        var ul = document.createElement('ul');
+        ul.className = 'u039-list';
+        ul.innerHTML = DATA[i].map(function (r, k) {
+          return '<li class="u039-row" style="transition-delay:' + (k * 45) + 'ms"><span class="u039-art" style="--g:' + r[3] + '" aria-hidden="true"></span><span><b>' + r[0] + (i === 0 && k === 0 ? '<span class="u039-badge">Playing</span>' : '') + '</b><small>' + r[1] + '</small></span><em>' + r[2] + '</em></li>';
+        }).join('');
+        return ul;
+      }
+
+      var uid = 'u039-' + Math.random().toString(36).slice(2, 7);
+      panel.id = uid;
+      tabs.forEach(function (t) { t.setAttribute('aria-controls', uid); });
+      list = make(0);
+      panel.appendChild(list);
+      tabs.forEach(function (t, k) { t.tabIndex = k === 0 ? 0 : -1 });
+      movePill(false);
+
+      tabs.forEach(function (t, i) {
+        t.addEventListener('click', function () { select(i); });
+        t.addEventListener('keydown', function (e) {
+          var d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+          if (d) { e.preventDefault(); select((i + d + tabs.length) % tabs.length, true); }
+        });
+      });
+
+      var themeToggle = document.querySelector('.theme-toggle');
+      if (themeToggle) {
+        themeToggle.addEventListener('click', function() {
+          var html = document.documentElement;
+          var newTheme = html.getAttribute('data-theme') === 'light' ? 'dark' : 'light';
+          html.setAttribute('data-theme', newTheme);
+          themeToggle.setAttribute('data-theme', newTheme);
+        });
+      }
+    })();
+  </script>
+</body>
+</html>

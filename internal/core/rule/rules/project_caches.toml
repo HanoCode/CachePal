@@ -2,7 +2,8 @@
 # 每条规则只删除一个缓存子目录，标记文件决定"这里是一个项目"。
 # 风险定为 confirm：发现式规则走整目录删除，不经过逐文件的 24h 最近使用保护，
 # 因此与 rust-target 一样默认不勾选。
-# 未覆盖：vite（缓存位于 node_modules 内，发现器不进入 node_modules）、__pycache__（嵌套在子包中，不在项目根）。
+# node_modules 内的缓存（.cache、.vite）：发现器不进入 node_modules，但从 package.json 所在目录直接拼接 discover_subdir 测量，因此可以覆盖。
+# 未覆盖：__pycache__（嵌套在任意子包中，固定子目录无法表达）。
 
 [[rules]]
 id = "proj-next-cache"
@@ -114,4 +115,36 @@ mode = "whole"
 discover_roots = ["~/code", "~/Developer", "~/Documents/GitHub", "~/projects", "~/src", "~/dev", "~/source/repos"]
 discover_marker = "pyproject.toml"
 discover_subdir = ".mypy_cache"
+discover_depth = 6
+
+[[rules]]
+id = "proj-node-modules-cache"
+name = "node_modules/.cache（构建工具缓存）"
+risk = "confirm"
+regenerable = true
+platforms = ["darwin", "linux", "windows"]
+category = "devenv"
+vendor = "node"
+data_type = "cache"
+impact = "node_modules 内的构建工具缓存（如 Babel、ESLint、webpack）。删除后下次构建会变慢，随后自动重建"
+mode = "whole"
+discover_roots = ["~/code", "~/Developer", "~/Documents/GitHub", "~/projects", "~/src", "~/dev", "~/source/repos"]
+discover_marker = "package.json"
+discover_subdir = "node_modules/.cache"
+discover_depth = 6
+
+[[rules]]
+id = "proj-vite-cache"
+name = "Vite 依赖预构建缓存 (node_modules/.vite)"
+risk = "confirm"
+regenerable = true
+platforms = ["darwin", "linux", "windows"]
+category = "devenv"
+vendor = "vite"
+data_type = "cache"
+impact = "Vite 的依赖预构建缓存。删除后下次启动 dev 服务器会重新预构建依赖，启动会变慢，随后自动重建"
+mode = "whole"
+discover_roots = ["~/code", "~/Developer", "~/Documents/GitHub", "~/projects", "~/src", "~/dev", "~/source/repos"]
+discover_marker = "package.json"
+discover_subdir = "node_modules/.vite"
 discover_depth = 6

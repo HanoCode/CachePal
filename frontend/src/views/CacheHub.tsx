@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { ChevronDown, ChevronRight, Filter, LayoutGrid, Settings2, Sparkles } from "lucide-react";
 import type { CacheSource, SourceCategory } from "@/services/types";
 import { useScanStore } from "@/stores/scanStore";
 import { useSelectionStore } from "@/stores/selectionStore";
@@ -7,6 +7,9 @@ import { SizeText } from "@/components/SizeText";
 import { SourceCard, sourceBytes, sourceCheckState } from "@/components/SourceCard";
 import { CATEGORY_META, categoryLabel, vendorLabel } from "@/lib/vendors";
 import { ItemKind } from "@/services/types";
+import { EmptyState } from "@/components/EmptyState";
+import { HubScanningState } from "@/components/HubScanningState";
+import { useT } from "@/lib/i18n";
 
 /** 排序方式。 */
 type SortKey = "size" | "name" | "regen";
@@ -64,8 +67,16 @@ interface GroupType {
  * 这样实现：同一 Agent 的不同数据类型会被自然分开，
  * 同一数据类型的不同 Agent 会被归在同一组。
  */
-export function CacheHub({ onOpenSource }: { onOpenSource: (id: string) => void }) {
-  const summary = useScanStore((s) => s.summary);
+export function CacheHub({
+  onOpenSource,
+  onOpenSettings,
+}: {
+  onOpenSource: (id: string) => void;
+  onOpenSettings: () => void;
+}) {
+  const { summary, startScan } = useScanStore();
+  const scanning = useScanStore((s) => s.state === "scanning");
+  const t = useT();
   const { selected, setRuleChecked } = useSelectionStore();
   const [filter, setFilter] = useState<CategoryFilter>(ALL_FILTER);
   const [sort, setSort] = useState<SortKey>("size");
@@ -167,11 +178,32 @@ export function CacheHub({ onOpenSource }: { onOpenSource: (id: string) => void 
     return resultGroups;
   }, [summary, filter, sort, selected]);
 
+  // 扫描中整页接管：即使已有上次结果（重新扫描）也显示专属扫描态。
+  // 放在所有 hooks 之后、!summary 分支之前。
+  if (scanning) return <HubScanningState />;
+
   if (!summary) {
-    return <div className="flex flex-1 items-center justify-center text-text-muted">尚未扫描，请先在概览页开始扫描</div>;
+    return (
+      <EmptyState
+        variant="scanning"
+        title={t("还没有扫描结果")}
+        description={t("扫描后这里会显示可清理的缓存来源")}
+        actionLabel={t("开始扫描")}
+        actionIcon={Sparkles}
+        onAction={() => void startScan()}
+      />
+    );
   }
   if (summary.sources.length === 0) {
-    return <div className="flex flex-1 items-center justify-center text-text-muted">未发现可清理的缓存</div>;
+    return (
+      <EmptyState
+        title={t("没有可清理的缓存")}
+        description={t("当前所选分类下没有匹配项，可以放宽范围")}
+        actionLabel={t("调整扫描分类")}
+        actionIcon={Settings2}
+        onAction={onOpenSettings}
+      />
+    );
   }
 
   const filterOptions: { key: CategoryFilter; label: string }[] = [
@@ -231,55 +263,64 @@ export function CacheHub({ onOpenSource }: { onOpenSource: (id: string) => void 
         ))}
       </div>
 
-      {groups.length === 0 && <div className="text-sm text-text-muted">该分类下没有缓存</div>}
+      {groups.length === 0 ? (
+        <EmptyState
+          variant="filtered"
+          icon={Filter}
+          title={t("该分类下没有缓存")}
+          description={t("换个分类看看，或恢复显示全部")}
+          actionLabel={t("查看全部")}
+          actionIcon={LayoutGrid}
+          onAction={() => setFilter(ALL_FILTER)}
+        />
+      ) : (
+        <div className="flex flex-col gap-3">
+          {groups.map((g) => {
+            const open = expanded.has(g.kind);
+            return (
+              <section key={g.kind.toString() + g.category} className="card p-2">
+                <button
+                  type="button"
+                  onClick={() => toggleCategory(g)}
+                  aria-expanded={open}
+                  className="focus-ring interactive flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left"
+                >
+                  {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                  <span className="flex-1 text-md font-semibold">{g.label}</span>
+                  <span className="text-xs text-text-muted">
+                    {g.count} 个来源 · 已选 {g.selectedCount}
+                  </span>
+                  <SizeText bytes={g.total} className="w-24 text-right" />
+                </button>
 
-      <div className="flex flex-col gap-3">
-        {groups.map((g) => {
-          const open = expanded.has(g.kind);
-          return (
-            <section key={g.kind.toString() + g.category} className="card p-2">
-              <button
-                type="button"
-                onClick={() => toggleCategory(g)}
-                aria-expanded={open}
-                className="focus-ring interactive flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left"
-              >
-                {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-                <span className="flex-1 text-md font-semibold">{g.label}</span>
-                <span className="text-xs text-text-muted">
-                  {g.count} 个来源 · 已选 {g.selectedCount}
-                </span>
-                <SizeText bytes={g.total} className="w-24 text-right" />
-              </button>
-
-              {open && (
-                <div className="flex flex-col gap-4 p-3">
-                  {g.vendors.map((v) => (
-                    <div key={v.vendor || "_none"}>
-                      <div className="mb-2 text-xs font-medium text-text-secondary">{v.label}</div>
-                      <div
-                        className="grid gap-3"
-                        style={{ gridTemplateColumns: "repeat(auto-fill, minmax(180px, 1fr))" }}
-                      >
-                        {v.sources.map((s) => (
-                          <SourceCard
-                            key={s.id}
-                            source={s}
-                            state={sourceCheckState(s, selected)}
-                            defaultChecked={s.items?.[0]?.defaultChecked}
-                            onToggle={() => toggleSource(s)}
-                            onOpen={() => onOpenSource(s.id)}
-                          />
-                        ))}
+                {open && (
+                  <div className="flex flex-col gap-4 p-3">
+                    {g.vendors.map((v) => (
+                      <div key={v.vendor || "_none"}>
+                        <div className="mb-2 text-xs font-medium text-text-secondary">{v.label}</div>
+                        <div
+                          className="grid gap-3"
+                          style={{ gridTemplateColumns: "repeat(auto-fill, minmax(180px, 1fr))" }}
+                        >
+                          {v.sources.map((s) => (
+                            <SourceCard
+                              key={s.id}
+                              source={s}
+                              state={sourceCheckState(s, selected)}
+                              onToggle={() => toggleSource(s)}
+                              onOpen={() => onOpenSource(s.id)}
+                            />
+                          ))}
+                        </div>
                       </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </section>
-          );
-        })}
-      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 };

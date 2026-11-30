@@ -43,6 +43,21 @@
     --shadow-card-hover: 0 8px 24px rgba(0, 0, 0, 0.07), 0 16px 40px rgba(0, 0, 0, 0.05);
     --shadow-pop: 0 25px 50px -12px rgba(0, 0, 0, 0.25);
 
+    /* ── Motion — single source of truth for interaction feedback ──────────
+       Rule: hover only changes color/shadow; active only applies a brief scale.
+       No hover translation or icon rotation anywhere in the app. */
+    --motion-fast: 120ms;   /* color, opacity, border-color */
+    --motion-base: 160ms;   /* box-shadow */
+    --motion-press: 100ms;  /* active scale */
+    --motion-ease: cubic-bezier(0.22, 1, 0.36, 1); /* ease-out, no overshoot */
+    --press-scale: 0.97;
+
+    /* ── 通用背景：页面底色 + 三层极光 + 细网格，由 body 使用 ────────────── */
+    --bg-glow-a: rgba(255, 130, 46, 0.30); /* 品牌橙 */
+    --bg-glow-b: rgba(255, 96, 116, 0.16); /* 珊瑚粉 */
+    --bg-glow-c: rgba(255, 193, 96, 0.28); /* 暖金 */
+    --bg-grid: rgba(29, 29, 31, 0.045);
+
     /* ── Titlebar height — consumed by the drag region + layout. ─────────── */
     --titlebar-h: 48px;
 
@@ -119,6 +134,12 @@
     --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.3), 0 4px 12px rgba(0, 0, 0, 0.25);
     --shadow-card-hover: 0 8px 24px rgba(0, 0, 0, 0.4), 0 16px 40px rgba(0, 0, 0, 0.3);
     --shadow-pop: 0 25px 50px -12px rgba(0, 0, 0, 0.5);
+
+    /* 暗色极光降低亮度，避免盖过内容 */
+    --bg-glow-a: rgba(240, 138, 29, 0.20);
+    --bg-glow-b: rgba(232, 84, 110, 0.12);
+    --bg-glow-c: rgba(255, 193, 96, 0.10);
+    --bg-grid: rgba(255, 255, 255, 0.035);
 
     color-scheme: dark;
 }

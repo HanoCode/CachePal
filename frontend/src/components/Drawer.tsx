@@ -1,10 +1,11 @@
+import { t } from "@/lib/i18n";
 import { useEffect } from "react";
 import { AnimatePresence, motion } from "motion/react";
 
 /**
  * Right-side drawer (§6 confirm-list). Apple "fluid" behavior:
- * - Spring-driven (damping 0.8, response 0.3 — Apple's sheet values), so it can
- *   be grabbed and reversed mid-flight rather than running a fixed keyframe.
+ * - 弹簧驱动（duration 0.3、bounce 0，无过冲，节奏接近 Apple sheet），因此可以
+ *   在途中被抓取并反向，而不是播放固定关键帧。
  * - Enters and exits along the SAME path (from/to the right) — spatial consistency.
  * - Backdrop is subtle so the main list stays readable. Esc closes.
  *
@@ -48,15 +49,16 @@ export function Drawer({
           <motion.aside
             role="dialog"
             aria-modal="true"
-            aria-label={typeof title === "string" ? title : "清单"}
+            aria-label={typeof title === "string" ? title : t("清单")}
             className="glass-panel absolute right-0 top-0 flex h-full w-[400px] flex-col"
             initial={{ x: "100%" }}
             animate={{ x: 0 }}
             exit={{ x: "100%" }}
             transition={{
               type: "spring",
-              damping: 0.8,
               duration: 0.3,
+              // 设置 duration 时 motion 以 bounce 控制过冲；bounce 0 即无回弹。
+              bounce: 0,
             }}
           >
             <header className="flex h-12 shrink-0 items-center justify-between border-b border-border px-4">
@@ -64,8 +66,8 @@ export function Drawer({
               <button
                 type="button"
                 onClick={onClose}
-                aria-label="关闭"
-                className="focus-ring interactive rounded-lg p-1 text-text-secondary hover:bg-surface-2 hover:text-text"
+                aria-label={t("关闭")}
+                className="icon-tilt focus-ring interactive rounded-lg p-1 text-text-secondary hover:bg-surface-2 hover:text-text"
               >
                 <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
                   <path

@@ -1,5 +1,7 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useMouseHalo } from "@/lib/mouseHaloEffect";
 import {
+  Home,
   LayoutDashboard,
   LayoutGrid,
   History,
@@ -17,14 +19,19 @@ import {
   Globe,
   RefreshCw,
   Languages,
+  Users,
+  Info,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useScanStore } from "@/stores/scanStore";
+import { useSettingsStore } from "@/stores/settingsStore";
 import { useSelectionStore } from "@/stores/selectionStore";
 import { useTaskStore } from "@/stores/taskStore";
 import { useTheme } from "@/lib/theme";
+import { t, useT } from "@/lib/i18n";
 import { useUpdateStore } from "@/stores/updateStore";
 import { UpdateDialog } from "@/components/UpdateDialog";
+import { Modal } from "@/components/Modal";
 import { OFFICIAL_SITE_URL, openExternal } from "@/lib/links";
 import type { CacheItem } from "@/services/types";
 import { Dashboard } from "@/views/Dashboard";
@@ -36,26 +43,32 @@ import { HistoryView } from "@/views/HistoryView";
 import { SettingsView } from "@/views/SettingsView";
 import { Drawer } from "@/components/Drawer";
 import { SettingsModal } from "@/components/SettingsModal";
+import { AboutModal } from "@/components/AboutModal";
+import { CommunityModal } from "@/components/CommunityModal";
 import { CleanProgressPanel } from "@/components/TaskProgressPanel";
 import { Button } from "@/components/Button";
 import { RegenerabilityPill, TypePill } from "@/components/pills";
 import { SizeText } from "@/components/SizeText";
-import { formatBytes } from "@/lib/format";
+import { diskBreakdown, formatBytes } from "@/lib/format";
+import { DiskSegmentsBar } from "@/components/DiskMeterCard";
+import { BrandMark } from "@/components/BrandMark";
+import { StartupSplash } from "@/components/StartupSplash";
+import { Toast } from "@/components/Toast";
+import { HomeView } from "@/views/HomeView";
 
 type View =
+  | { name: "home" }
   | { name: "dashboard" }
   | { name: "hub" }
   | { name: "history" }
   | { name: "source"; id: string; from?: "hub" | "dashboard" };
 
-// 吉祥物 logo（借鉴 Purrge 的亲和力品牌语言）。
-import mascotUrl from "@/assets/mascot.png";
-
 /** 侧边栏主导航（设置与官网放在底部，不在此列）。 */
-const NAV: { key: string; label: string; icon: LucideIcon; view: View }[] = [
-  { key: "dashboard", label: "概览", icon: LayoutDashboard, view: { name: "dashboard" } },
-  { key: "hub", label: "缓存汇总", icon: LayoutGrid, view: { name: "hub" } },
-  { key: "history", label: "清理历史", icon: History, view: { name: "history" } },
+const NAV: { key: string; labelKey: string; icon: LucideIcon; view: View }[] = [
+  { key: "home", labelKey: "nav.home", icon: Home, view: { name: "home" } },
+  { key: "dashboard", labelKey: "nav.dashboard", icon: LayoutDashboard, view: { name: "dashboard" } },
+  { key: "hub", labelKey: "nav.hub", icon: LayoutGrid, view: { name: "hub" } },
+  { key: "history", labelKey: "nav.history", icon: History, view: { name: "history" } },
 ];
 
 /** 侧边栏 / 顶栏通用的导航按钮：统一的 hover、按压反馈，且不参与窗口拖拽。 */
@@ -77,7 +90,7 @@ function SidebarAction({
       type="button"
       onClick={onClick}
       disabled={disabled}
-      className={`focus-ring interactive flex h-[var(--control-h-lg)] items-center gap-2.5 rounded-lg px-3 text-sm disabled:cursor-not-allowed disabled:opacity-40 ${
+      className={`icon-tilt focus-ring interactive flex h-[var(--control-h-lg)] items-center gap-2.5 rounded-lg px-3 text-sm disabled:cursor-not-allowed disabled:opacity-40 ${
         active
           ? "bg-accent-soft font-medium text-accent"
           : "text-text-secondary hover:bg-surface-2 hover:text-text"
@@ -106,7 +119,7 @@ function ChromeButton({
       title={label}
       onClick={onClick}
       style={{ ["--wails-draggable" as string]: "no-drag" }}
-      className="focus-ring interactive flex h-[var(--control-h)] min-w-[var(--control-h)] items-center justify-center gap-1 rounded-lg px-1.5 text-text-secondary hover:bg-surface-2 hover:text-text"
+      className="icon-tilt focus-ring interactive flex h-[var(--control-h)] min-w-[var(--control-h)] items-center justify-center gap-1 rounded-lg px-1.5 text-text-secondary hover:bg-accent-soft hover:text-accent"
     >
       {children}
     </button>
@@ -118,41 +131,43 @@ function Sidebar({
   onNavigate,
   onCollapse,
   onOpenSettings,
-  settingsOpen,
+  onOpenAbout,
+  onOpenCommunity,
 }: {
   view: View;
   onNavigate: (v: View) => void;
   onCollapse: () => void;
   onOpenSettings: () => void;
-  settingsOpen: boolean;
+  onOpenAbout: () => void;
+  onOpenCommunity: () => void;
 }) {
+  const t = useT();
   return (
     <nav className="material flex w-56 shrink-0 flex-col border-r border-border">
-      {/* 顶部：左侧 72px 留给 macOS 红绿灯，其后是 Logo + 名称，右端是收起按钮。整行可拖动窗口。 */}
+      {/* 顶部标题栏：左侧 88px 留给 macOS 红绿灯，右端只保留收起按钮。整行可拖动窗口。 */}
       <div
-        className="flex h-[var(--titlebar-h)] shrink-0 items-center pr-2"
+        className="flex h-[var(--titlebar-h)] shrink-0 items-center pt-2 pr-2"
         style={{ ["--wails-draggable" as string]: "drag" }}
       >
-        <span className="w-[72px] shrink-0" aria-hidden="true" />
-        <div className="flex min-w-0 flex-1 items-center gap-2.5">
-          <img
-            src={mascotUrl}
-            alt="CachePal 吉祥物"
-            className="h-8 w-8 shrink-0 rounded-lg shadow-sm shadow-accent/20"
-          />
-          <div className="min-w-0 leading-tight">
-            <div className="truncate text-md font-semibold">CachePal</div>
-            <div className="truncate text-2xs text-text-muted">AI 缓存管家</div>
-          </div>
-        </div>
-        <ChromeButton label="收起侧边栏 (⌘\)" onClick={onCollapse}>
+        <span className="w-[88px] shrink-0" aria-hidden="true" />
+        <div className="flex-1" />
+        <ChromeButton label={t("top.collapse")} onClick={onCollapse}>
           <PanelLeftClose size={16} />
         </ChromeButton>
       </div>
 
+      {/* 品牌区：Logo + 名称，位于标题栏下方的侧栏顶部。 */}
+      <div className="flex min-w-0 items-center gap-2.5 px-5 pt-3">
+        <BrandMark variant="breathe" size={32} title={t("CachePal 吉祥物")} />
+        <div className="min-w-0 leading-tight">
+          <div className="truncate text-md font-semibold">CachePal</div>
+          <div className="truncate text-2xs text-text-muted">{t("AI 缓存管家")}</div>
+        </div>
+      </div>
+
       {/* 主导航 */}
       <div className="flex flex-col gap-0.5 p-3 pt-2">
-        {NAV.map(({ key, label, icon, view: target }) => {
+        {NAV.map(({ key, labelKey, icon, view: target }) => {
           // “概览”在钻取到来源详情时保持高亮。
           // 钻取到来源详情时，高亮回到它来自的入口（概览或缓存汇总）。
           const fromHub = view.name === "source" && view.from === "hub";
@@ -166,7 +181,7 @@ function Sidebar({
             <SidebarAction
               key={key}
               icon={icon}
-              label={label}
+              label={t(labelKey)}
               active={isActive}
               onClick={() => onNavigate(target)}
             />
@@ -176,55 +191,67 @@ function Sidebar({
 
       <div className="flex-1" />
 
-      {/* 底部：磁盘余量 + 官网/设置。Purrge 式的常驻磁盘状态。 */}
-      <div className="flex flex-col gap-3 border-t border-border p-3">
-        <DiskSummary />
-        <SidebarAction
-          icon={Globe}
-          label="官网"
-          disabled={!OFFICIAL_SITE_URL}
-          onClick={() => openExternal(OFFICIAL_SITE_URL)}
-        />
-        <SidebarAction
-          icon={SettingsIcon}
-          label="设置"
-          active={settingsOpen}
-          onClick={onOpenSettings}
-        />
+      {/* 底部：左「用户社群」右「设置/关于」一行。磁盘余量已移到顶栏左侧。 */}
+      <div className="border-t border-border p-3">
+        <div className="flex items-center justify-between gap-1">
+          <button
+            type="button"
+            onClick={onOpenCommunity}
+            className="icon-tilt focus-ring interactive group flex h-[var(--control-h-lg)] min-w-0 items-center gap-2 rounded-lg px-2 text-sm text-text-secondary hover:bg-surface-2 hover:text-accent"
+          >
+            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-accent-soft text-accent">
+              <Users size={14} />
+            </span>
+            <span className="truncate">{t("用户群")}</span>
+            <ChevronRight size={13} className="shrink-0 opacity-60 transition-colors duration-[var(--motion-fast)]" />
+          </button>
+          <ChromeButton label={t("设置")} onClick={onOpenSettings}>
+            <SettingsIcon size={16} />
+          </ChromeButton>
+          <ChromeButton label={t("关于")} onClick={onOpenAbout}>
+            <Info size={16} />
+          </ChromeButton>
+        </div>
       </div>
     </nav>
   );
 }
 
-/** 侧栏左下角的磁盘余量：标签 + 数字 + 细进度条。数据来自最近一次扫描。 */
+/** 顶栏左侧磁盘条：磁盘名 + 已使用/总量 + 四段比例条（macOS 存储式样），可用量在条内。 */
 function DiskSummary() {
-  const disk = useScanStore((s) => s.summary?.disk);
+  const disk = useScanStore((s) => s.headerDisk ?? s.summary?.disk);
+  const sources = useScanStore((s) => s.summary?.sources);
   if (!disk) {
     return (
-      <div className="rounded-lg bg-surface-2/60 px-3 py-2.5 text-2xs text-text-muted">
-        扫描后显示磁盘余量
+      <div
+        className="ml-2 flex h-[var(--control-h)] w-[240px] shrink-0 items-center rounded-lg px-3 text-2xs text-text-muted"
+        style={{
+          background: "linear-gradient(100deg, var(--accent-soft), transparent)",
+          border: "1px solid var(--accent-soft)",
+        }}
+      >
+        {t("加载磁盘信息…")}
       </div>
     );
   }
-  const used = Math.max(0, disk.totalBytes - disk.freeBytes);
-  const pct = disk.totalBytes > 0 ? (used / disk.totalBytes) * 100 : 0;
-  const low = disk.freeBytes < 10 * 1024 * 1024 * 1024;
+  const d = diskBreakdown(disk, sources);
   return (
-    <div className="rounded-lg bg-surface-2/60 px-3 py-2.5">
-      <div className="flex items-baseline justify-between">
+    <div
+      className="ml-2 flex h-9 w-[240px] shrink-0 flex-col justify-center gap-0.5 rounded-lg px-3"
+      style={{
+        background: "linear-gradient(100deg, var(--accent-soft) 0%, transparent 100%)",
+        border: "1px solid var(--accent-soft)",
+        boxShadow: "var(--shadow-card)",
+      }}
+      title={`${disk.label} · ${t("已使用")} ${formatBytes(d.usedBytes)}/${formatBytes(d.totalBytes)}`}
+    >
+      <div className="flex items-baseline justify-between gap-2 leading-none">
         <span className="truncate text-2xs text-text-secondary">{disk.label}</span>
         <span className="tabular shrink-0 text-2xs font-medium tabular-nums">
-          {formatBytes(disk.freeBytes)} 可用
+          {t("已使用")} {formatBytes(d.usedBytes)}/{formatBytes(d.totalBytes)}
         </span>
       </div>
-      <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-border">
-        <div
-          className={`h-full rounded-full transition-[width] duration-300 ease-out ${
-            low ? "bg-destructive" : "bg-accent"
-          }`}
-          style={{ width: `${pct}%` }}
-        />
-      </div>
+      <DiskSegmentsBar d={d} className="h-1" showFreeLabel={false} accentOnly />
     </div>
   );
 }
@@ -238,6 +265,7 @@ function TopBar({
   lang,
   onToggleLang,
   onCheckUpdate,
+  onOpenWebsite,
   updateAvailable,
 }: {
   sidebarOpen: boolean;
@@ -247,24 +275,42 @@ function TopBar({
   lang: "zh" | "en";
   onToggleLang: () => void;
   onCheckUpdate: () => void;
+  onOpenWebsite: () => void;
   updateAvailable: boolean;
 }) {
+  const t = useT();
   return (
     <div
-      className="material flex h-[var(--titlebar-h)] shrink-0 items-center gap-1 border-b border-border pr-3"
+      className="material flex h-[var(--titlebar-h)] shrink-0 items-center gap-1 border-b border-border pt-2 pr-3"
       style={{ ["--wails-draggable" as string]: "drag" }}
     >
       {!sidebarOpen && (
         <>
-          <span className="w-[72px] shrink-0" aria-hidden="true" />
-          <ChromeButton label="展开侧边栏 (⌘\)" onClick={onExpandSidebar}>
+          <span className="w-[88px] shrink-0" aria-hidden="true" />
+          <ChromeButton label={t("top.expand")} onClick={onExpandSidebar}>
             <PanelLeft size={16} />
           </ChromeButton>
         </>
       )}
+      {/* 磁盘余量：顶栏左侧，紧跟展开按钮（侧栏展开时位于最左）。 */}
+      <DiskSummary />
       {/* 占位，把右侧按钮推到最右 */}
       <div className="flex-1" />
-      <ChromeButton label={updateAvailable ? "有新版本可用" : "检查更新"} onClick={onCheckUpdate}>
+      <button
+        type="button"
+        onClick={onOpenWebsite}
+        title={t("访问官网")}
+        aria-label={t("访问官网")}
+        style={{ ["--wails-draggable" as string]: "no-drag" }}
+        className="focus-ring interactive group mr-1 flex h-[var(--control-h)] items-center gap-1.5 rounded-lg px-2 text-xs text-text-secondary hover:bg-accent-soft hover:text-accent"
+      >
+        <Globe size={15} className="transition-transform duration-[var(--motion-base)] ease-[var(--motion-ease)] group-hover:rotate-12" />
+        <span className="relative">
+          {t("官网")}
+          <span className="absolute -bottom-0.5 left-0 h-px w-full bg-accent opacity-0 transition-opacity duration-[var(--motion-fast)] group-hover:opacity-100" />
+        </span>
+      </button>
+      <ChromeButton label={updateAvailable ? t("top.updateAvailable") : t("top.checkUpdate")} onClick={onCheckUpdate}>
         {/* 有新版本（已发现、下载中或已下载）时，图标右上角显示角标。 */}
         <span className="relative flex items-center justify-center">
           <RefreshCw size={16} />
@@ -274,7 +320,7 @@ function TopBar({
         </span>
       </ChromeButton>
       <ChromeButton
-        label={theme === "light" ? "切换到深色模式" : "切换到浅色模式"}
+        label={theme === "light" ? t("top.toDark") : t("top.toLight")}
         onClick={onToggleTheme}
       >
         {/* 图标交叉淡入并旋转，避免硬切换。 */}
@@ -294,29 +340,43 @@ function TopBar({
         </span>
       </ChromeButton>
       <ChromeButton
-        label={lang === "zh" ? "Switch to English" : "切换到中文"}
+        label={t("top.switchLang")}
         onClick={onToggleLang}
       >
         <Languages size={16} />
-        <span className="text-2xs font-medium">{lang === "zh" ? "中" : "EN"}</span>
+        <span className="text-2xs font-medium">{t("top.langShort")}</span>
       </ChromeButton>
     </div>
   );
 }
 
 export function App() {
-  const [view, setView] = useState<View>({ name: "dashboard" });
+  const mouseHaloEnabled = useSettingsStore((s) => s.settings.mouseHaloEnabled);
+  useMouseHalo(mouseHaloEnabled);
+  const [view, setView] = useState<View>({ name: "home" });
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [undoToast, setUndoToast] = useState(false);
   const [detailOpen, setDetailOpen] = useState(false);
   // 设置改为居中模态弹窗（背景虚化），不再是主区路由页。
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [aboutOpen, setAboutOpen] = useState(false);
+  const [communityOpen, setCommunityOpen] = useState(false);
   // 语言切换目前只改变按钮状态，界面文案尚未国际化。
-  const [lang, setLang] = useState<"zh" | "en">("zh");
+  const lang = useSettingsStore((s) => s.settings.language) === "en" ? "en" : "zh";
   const { theme, toggle } = useTheme();
 
-  const { summary } = useScanStore();
+  const {
+    summary,
+    state: scanState,
+    startScan,
+    loadDisk,
+    loadLastScan,
+    error: scanError,
+    clearError: clearScanError,
+    background: scanBackground,
+    setBackground: setScanBackground,
+  } = useScanStore();
   const { selected, clear } = useSelectionStore();
   const task = useTaskStore();
 
@@ -330,6 +390,23 @@ export function App() {
   useEffect(() => {
     void initUpdate();
   }, [initUpdate]);
+
+  // 启动即取磁盘容量与上次扫描结果；两者都不触发全量扫描。
+  useEffect(() => {
+    void loadDisk();
+    void loadLastScan();
+  }, [loadDisk, loadLastScan]);
+
+  // 启动后是否后台自动扫描由设置 autoScanOnLaunch 决定。设置加载完成后只判断一次，
+  // 之后的重新扫描仍走各视图里的按钮。
+  const settingsLoaded = useSettingsStore((s) => s.loaded);
+  const autoScanOnLaunch = useSettingsStore((s) => s.settings.autoScanOnLaunch);
+  const launchScanDecided = useRef(false);
+  useEffect(() => {
+    if (!settingsLoaded || launchScanDecided.current) return;
+    launchScanDecided.current = true;
+    if (autoScanOnLaunch && scanState === "idle" && !summary) void startScan();
+  }, [settingsLoaded, autoScanOnLaunch, scanState, summary, startScan]);
 
   // ⌘\ 切换侧边栏，与 SkillHub 快捷键一致。
   useEffect(() => {
@@ -367,6 +444,7 @@ export function App() {
       bytes: number;
       kind: CacheItem["kind"];
       regenerability: CacheItem["regenerability"];
+      risk?: string;
     }[] = [];
     for (const key of selected) {
       if (isChildKey(key)) {
@@ -381,6 +459,7 @@ export function App() {
           bytes: c?.sizeBytes ?? 0,
           kind: parent.kind,
           regenerability: parent.regenerability,
+          risk: parent.risk,
         });
       } else {
         const item = itemById.get(key);
@@ -391,6 +470,7 @@ export function App() {
           bytes: item.bytes,
           kind: item.kind,
           regenerability: item.regenerability,
+          risk: item.risk,
         });
       }
     }
@@ -398,15 +478,50 @@ export function App() {
   }, [selected, itemById, kids]);
   const selectedBytes = selectedItems.reduce((a, i) => a + i.bytes, 0);
 
+  /** 执行清理（清单抽屉确认后与免确认路径共用）。 */
+  const runCleanNow = async () => {
+    const payload = Array.from(selected).map((id) => ({
+      id,
+      name: selectedItems.find((i) => i.id === id)?.displayName ?? id,
+    }));
+    const reclaimed = await task.runClean(payload);
+    clear();
+    // 清理后的撤销条：文件进入废纸篓，因此撤销是真实的。
+    if (reclaimed > 0) setUndoToast(true);
+  };
+
+  /**
+   * 清理入口：按设置「清理确认策略」决定是否先弹出清单（DESIGN §3.3）。
+   * always：每次都弹清单；non-regenerable：全部可再生时直接清理；
+   * never：safe / regret 直接清理，其余仍弹清单。
+   */
+  const requestClean = () => {
+    const policy = useSettingsStore.getState().settings.confirmPolicy;
+    // 永久删除永远二次确认（DESIGN §3.3），不受确认策略影响。
+    const permanent = useSettingsStore.getState().settings.defaultMethod === "permanent";
+    const noConfirm =
+      selectedItems.length > 0 &&
+      !permanent &&
+      (policy === "never"
+        ? selectedItems.every((i) => i.risk === "safe" || i.risk === "regret")
+        : policy === "non-regenerable"
+          ? selectedItems.every((i) => i.regenerability === "regenerable")
+          : false);
+    if (noConfirm) void runCleanNow();
+    else setDrawerOpen(true);
+  };
+
   return (
     <div className="flex h-full">
+      <StartupSplash ready={settingsLoaded} />
       {sidebarOpen && (
         <Sidebar
           view={view}
           onNavigate={setView}
           onCollapse={() => setSidebarOpen(false)}
           onOpenSettings={() => setSettingsOpen(true)}
-          settingsOpen={settingsOpen}
+          onOpenAbout={() => setAboutOpen(true)}
+          onOpenCommunity={() => setCommunityOpen(true)}
         />
       )}
 
@@ -417,23 +532,47 @@ export function App() {
           theme={theme}
           onToggleTheme={toggle}
           lang={lang}
-          onToggleLang={() => setLang((l) => (l === "zh" ? "en" : "zh"))}
+          onToggleLang={() => useSettingsStore.getState().update("language", lang === "zh" ? "en" : "zh-CN")}
           onCheckUpdate={openUpdate}
+          onOpenWebsite={() => openExternal(OFFICIAL_SITE_URL)}
           updateAvailable={updateAvailable}
         />
 
         <main className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+          {view.name === "home" && (
+            <HomeView
+              onNavigate={(target) =>
+                setView(target === "dashboard" ? { name: "dashboard" } : target === "hub" ? { name: "hub" } : { name: "history" })
+              }
+              onStartScan={() => {
+                // Home has no progress/result/error surface — route to Dashboard,
+                // which renders ScanProgressPanel while scanning and the error
+                // box on failure. startScan flips state synchronously before its
+                // first await, so Dashboard sees `scanning` on this render.
+                setView({ name: "dashboard" });
+                void startScan();
+              }}
+              onOpenSettings={() => setSettingsOpen(true)}
+              onOpenCommunity={() => setCommunityOpen(true)}
+              onOpenAbout={() => setAboutOpen(true)}
+            />
+          )}
           {view.name === "dashboard" && (
             <Dashboard onOpenSource={(id) => setView({ name: "source", id })} />
           )}
           {view.name === "hub" && (
-            <CacheHub onOpenSource={(id) => setView({ name: "source", id, from: "hub" })} />
+            <CacheHub
+              onOpenSource={(id) => setView({ name: "source", id, from: "hub" })}
+              onOpenSettings={() => setSettingsOpen(true)}
+            />
           )}
           {view.name === "source" && source && (
             <SourceDetail
               source={source}
               onBack={() => setView(view.from === "hub" ? { name: "hub" } : { name: "dashboard" })}
-              onOpenList={() => setDrawerOpen(true)}
+              onOpenList={requestClean}
+              selectedCount={selectedItems.length}
+              selectedBytes={selectedBytes}
             />
           )}
           {view.name === "history" && <HistoryView />}
@@ -448,6 +587,22 @@ export function App() {
           )}
         </main>
 
+        {/* 后台扫描时，非概览页也能看到状态并一键回到进度。 */}
+        {scanState === "scanning" && scanBackground && view.name !== "dashboard" && (
+          <button
+            type="button"
+            onClick={() => {
+              setView({ name: "dashboard" });
+              setScanBackground(false);
+            }}
+            className="focus-ring interactive card fixed bottom-5 right-5 z-30 flex items-center gap-2 px-3 py-2"
+          >
+            <Loader2 size={15} className="animate-spin text-accent" />
+            <span className="text-sm font-medium">{t("后台扫描中")}</span>
+            <span className="text-xs text-text-muted">{t("查看进度")}</span>
+          </button>
+        )}
+
         {/* 清理结果条（苹果式“撤销”）。文件已移入废纸篓，撤销是真实恢复。 */}
         {undoToast && task.lastResult && (
           <div className="material border-t border-border px-5 py-2.5">
@@ -458,18 +613,18 @@ export function App() {
                 className="focus-ring interactive flex flex-1 items-center gap-2 text-left text-sm text-text-secondary"
               >
                 {detailOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-                已释放{" "}
+                {t("已释放")}{" "}
                 <span className="tabular font-medium text-text">
                   {formatBytes(task.lastResult.reclaimed)}
                 </span>{" "}
-                · 文件已移到废纸篓
+                · {t("文件已移到废纸篓")}
                 {task.items.some((i) => i.state === "failed" || i.state === "skipped") && (
                   <span className="text-2xs text-text-muted">
-                    （含{" "}
+                    （{t("含")}{" "}
                     {
                       task.items.filter((i) => i.state === "failed" || i.state === "skipped").length
                     }{" "}
-                    项未成功）
+                    {t("项未成功")}）
                   </span>
                 )}
               </button>
@@ -483,12 +638,12 @@ export function App() {
                     setUndoToast(!ok);
                   }}
                 >
-                  {task.undoing ? "恢复中…" : "撤销"}
+                  {task.undoing ? t("恢复中…") : t("撤销")}
                 </Button>
                 <button
                   type="button"
                   onClick={() => setUndoToast(false)}
-                  aria-label="关闭"
+                  aria-label={t("关闭")}
                   className="focus-ring interactive rounded-sm p-1 text-text-muted hover:text-text"
                 >
                   <X size={14} />
@@ -516,12 +671,12 @@ export function App() {
                       }`}
                     >
                       {it.state === "deleted"
-                        ? "已删除"
+                        ? t("已删除")
                         : it.state === "skipped"
-                          ? "已跳过"
+                          ? t("已跳过")
                           : it.state === "failed"
-                            ? "失败"
-                            : "处理中"}
+                            ? t("失败")
+                            : t("处理中")}
                     </span>
                   </div>
                 ))}
@@ -533,14 +688,35 @@ export function App() {
 
       <UpdateDialog />
 
+      {/* 扫描失败弹窗：带快捷设置入口，避免错误只藏在空态里。 */}
+      <Modal open={!!scanError} onClose={clearScanError} label={t("扫描失败")} width={420}>
+        <h2 className="mb-2 pr-6 text-lg font-semibold">{t("扫描失败")}</h2>
+        <p className="mb-2 break-words text-sm text-text-secondary">{scanError}</p>
+        <p className="mb-5 text-xs text-text-muted">{t("请检查扫描范围与分类设置后重试。")}</p>
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button variant="secondary" onClick={() => { useSettingsStore.getState().reset(); clearScanError(); }}>
+            {t("恢复默认")}
+          </Button>
+          <Button variant="secondary" onClick={() => { clearScanError(); setSettingsOpen(true); }}>
+            {t("打开设置")}
+          </Button>
+          <Button variant="primary" icon={RefreshCw} onClick={() => { clearScanError(); void startScan(); }}>
+            {t("重试")}
+          </Button>
+        </div>
+      </Modal>
+
       {/* 设置模态弹窗：居中 + 背景虚化（§5.2）。 */}
       <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)}>
         <SettingsView />
       </SettingsModal>
 
-      <Drawer open={drawerOpen} onClose={() => setDrawerOpen(false)} title="清理清单">
+      <AboutModal open={aboutOpen} onClose={() => setAboutOpen(false)} />
+      <CommunityModal open={communityOpen} onClose={() => setCommunityOpen(false)} />
+
+      <Drawer open={drawerOpen} onClose={() => setDrawerOpen(false)} title={t("清理清单")}>
         <div className="mb-4 text-sm">
-          共 <span className="tabular">{selectedItems.length}</span> 项 ·{" "}
+          {t("共")} <span className="tabular">{selectedItems.length}</span> {t("项")} ·{" "}
           <span className="tabular font-medium">{formatBytes(selectedBytes)}</span>
         </div>
 
@@ -559,13 +735,13 @@ export function App() {
 
         {selectedItems.some((i) => i.regenerability !== "regenerable") && (
           <div className="mt-3 rounded-lg border border-destructive/30 bg-destructive-soft p-3 text-xs text-destructive">
-            清单中包含需重新下载或不可恢复的项目，请逐项确认后再继续。
+            {t("清单中包含需重新下载或不可恢复的项目，请逐项确认后再继续。")}
           </div>
         )}
 
         <div className="mt-4 flex justify-end gap-2">
           <Button variant="secondary" onClick={() => setDrawerOpen(false)}>
-            取消
+            {t("取消")}
           </Button>
           <Button
             variant="danger"
@@ -581,10 +757,12 @@ export function App() {
               if (reclaimed > 0) setUndoToast(true);
             }}
           >
-            确认清理
+            {t("确认清理")}
           </Button>
         </div>
       </Drawer>
+
+      <Toast />
     </div>
   );
 }

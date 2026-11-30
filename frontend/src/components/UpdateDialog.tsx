@@ -1,3 +1,4 @@
+import { t } from "@/lib/i18n";
 import type { ReactNode } from "react";
 import { Button } from "@/components/Button";
 import { useUpdateStore } from "@/stores/updateStore";
@@ -77,39 +78,39 @@ export function UpdateDialog() {
   const pct =
     status && status.total > 0 ? Math.min(100, Math.round((status.done / status.total) * 100)) : 0;
 
-  let title = "检查更新";
+  let title = t("检查更新");
   let body: ReactNode = null;
   let actions: ReactNode = null;
 
   switch (state) {
     case "idle":
     case "checking":
-      body = <p className="text-sm text-text-secondary">正在检查更新…</p>;
+      body = <p className="text-sm text-text-secondary">{t("正在检查更新…")}</p>;
       break;
     case "latest":
-      title = "已是最新版本";
-      body = <p className="text-sm text-text-secondary">当前版本 {current}，没有可用更新。</p>;
+      title = t("已是最新版本");
+      body = <p className="text-sm text-text-secondary">{t("当前版本 {v}，没有可用更新。", { v: current })}</p>;
       break;
     case "found":
-      title = `发现新版本 ${latest}`;
+      title = t("发现新版本 {v}", { v: latest });
       body = (
         <>
-          <p className="mb-2 text-sm text-text-secondary">当前版本 {current}</p>
+          <p className="mb-2 text-sm text-text-secondary">{t("当前版本 {v}", { v: current })}</p>
           {status?.notes ? <Notes md={status.notes} /> : null}
         </>
       );
       actions = status?.canSelfUpdate ? (
         <Button variant="primary" onClick={() => void download()}>
-          下载更新
+          {t("下载更新")}
         </Button>
       ) : (
         <Button variant="primary" onClick={() => openExternal(status?.releaseUrl ?? "")}>
-          前往下载页
+          {t("前往下载页")}
         </Button>
       );
       break;
     case "downloading":
-      title = `正在下载 ${latest}`;
+      title = t("正在下载 {v}", { v: latest });
       body = (
         <div>
           <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-2">
@@ -120,27 +121,27 @@ export function UpdateDialog() {
       );
       break;
     case "ready":
-      title = `新版本 ${latest} 已下载`;
-      body = <p className="text-sm text-text-secondary">重启 CachePal 即可完成更新。</p>;
+      title = t("新版本 {v} 已下载", { v: latest });
+      body = <p className="text-sm text-text-secondary">{t("重启 CachePal 即可完成更新。")}</p>;
       actions = (
         <Button variant="primary" onClick={() => void apply()}>
-          立即重启更新
+          {t("立即重启更新")}
         </Button>
       );
       break;
     case "error":
-      title = "检查更新失败";
+      title = t("检查更新失败");
       body = <p className="break-all text-sm text-destructive">{status?.error}</p>;
       actions = (
         <Button variant="secondary" onClick={() => void check()}>
-          重试
+          {t("重试")}
         </Button>
       );
       break;
     case "dev":
-      title = "开发版本";
+      title = t("开发版本");
       body = (
-        <p className="text-sm text-text-secondary">开发构建不参与在线更新，只有正式发布的版本才会自动更新。</p>
+        <p className="text-sm text-text-secondary">{t("开发构建不参与在线更新，只有正式发布的版本才会自动更新。")}</p>
       );
       break;
   }
@@ -159,7 +160,7 @@ export function UpdateDialog() {
         {applyError && <p className="mt-3 break-all text-xs text-destructive">{applyError}</p>}
         <div className="mt-5 flex justify-end gap-2">
           <Button variant="secondary" onClick={closeDialog}>
-            关闭
+            {t("关闭")}
           </Button>
           {actions}
         </div>

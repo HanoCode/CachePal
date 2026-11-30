@@ -15,6 +15,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/HanoCode/CachePal/internal/core/clean"
@@ -55,7 +56,7 @@ func usage() int {
 	fmt.Fprint(os.Stderr, `CachePal — AI agent cache cleaner (headless CLI)
 
 Usage:
-  cachepal scan                   只读扫描，输出候选 JSON
+  cachepal scan [--scope 盘符或目录,...]  只读扫描，输出候选 JSON（范围缺省读取设置）
   cachepal clean --ids a,b --yes  清理指定规则（--yes 才真正执行）
   cachepal schema                 输出命令面 schema
   cachepal version
@@ -101,6 +102,8 @@ func emit(v any) int {
 }
 
 type scanOutput struct {
+	// Scope 是本次实际使用的扫描范围（空 = 全盘）。
+	Scope      []string         `json:"scope"`
 	ScannedAt  string           `json:"scannedAt"`
 	Candidates []scan.Candidate `json:"candidates"`
 	TotalBytes int64            `json:"totalBytes"`
@@ -110,6 +113,7 @@ func cmdScan(args []string) int {
 	fs := flag.NewFlagSet("scan", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	home := fs.String("home", "", "以该目录作为用户主目录（测试/CI 用）")
+	scopeFlag := fs.String("scope", "", "扫描范围，盘符或目录，逗号分隔；缺省读取设置，设置也为空则全盘")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -126,12 +130,14 @@ func cmdScan(args []string) int {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	plan, err := scan.New(e.reg, e.policy, pickHome(*home)).Scan(ctx)
+	roots := resolveScope(*scopeFlag)
+	plan, err := scan.New(e.reg, e.policy, pickHome(*home)).WithScope(roots).Scan(ctx)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "cachepal: 扫描失败: %v\n", err)
 		return 4
 	}
 	return emit(scanOutput{
+		Scope:      roots,
 		ScannedAt:  time.Now().UTC().Format(time.RFC3339),
 		Candidates: plan.Candidates,
 		TotalBytes: plan.TotalBytes,
@@ -151,6 +157,7 @@ func cmdClean(args []string) int {
 	ids := fs.String("ids", "", "逗号分隔的规则 id（必填）")
 	yes := fs.Bool("yes", false, "真正执行清理；缺省为 dry-run")
 	home := fs.String("home", "", "以该目录作为用户主目录（测试/CI 用）")
+	scopeFlag := fs.String("scope", "", "扫描范围，盘符或目录，逗号分隔；缺省读取设置，设置也为空则全盘")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -168,7 +175,8 @@ func cmdClean(args []string) int {
 	// 每次调用独立：先扫描再按 id 挑选，不依赖先前状态。
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	plan, err := scan.New(e.reg, e.policy, pickHome(*home)).Scan(ctx)
+	roots := resolveScope(*scopeFlag)
+	plan, err := scan.New(e.reg, e.policy, pickHome(*home)).WithScope(roots).Scan(ctx)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "cachepal: 扫描失败: %v\n", err)
 		return 4
@@ -202,8 +210,8 @@ func cmdSchema() int {
 	return emit(map[string]any{
 		"version": Version,
 		"commands": []map[string]any{
-			{"name": "scan", "args": []string{}, "desc": "只读扫描，输出候选 JSON"},
-			{"name": "clean", "args": []string{"--ids <a,b>", "--yes"}, "desc": "清理指定规则；缺省 dry-run"},
+			{"name": "scan", "args": []string{"--scope <盘符或目录，逗号分隔>"}, "desc": "只读扫描，输出候选 JSON；范围缺省读取设置"},
+			{"name": "clean", "args": []string{"--ids <a,b>", "--yes", "--scope <盘符或目录，逗号分隔>"}, "desc": "清理指定规则；缺省 dry-run；范围缺省读取设置"},
 			{"name": "schema", "args": []string{}, "desc": "输出本 schema"},
 		},
 	})
@@ -216,6 +224,38 @@ func pickHome(flagVal string) string {
 	}
 	h, _ := os.UserHomeDir()
 	return h
+}
+
+// resolveScope 决定本次扫描范围：--scope 显式指定时优先；否则读取 GUI 设置里的 scanRoots；都为空则全盘。
+func resolveScope(flagVal string) []string {
+	if roots := splitCSV(flagVal); len(roots) > 0 {
+		return roots
+	}
+	return loadSettingsScope()
+}
+
+// loadSettingsScope 从 GUI 设置文件读取 scanRoots。CLI 不依赖 services 包（它绑定 Wails），
+// 因此这里只解析同一个 JSON 字段；路径与 services.ServiceStartup 保持一致。文件缺失或损坏时视为全盘。
+func loadSettingsScope() []string {
+	var path string
+	if cfgDir, err := os.UserConfigDir(); err == nil {
+		path = filepath.Join(cfgDir, "CachePal", "settings.json")
+	} else if home, herr := os.UserHomeDir(); herr == nil {
+		path = filepath.Join(home, ".cachepal", "settings.json")
+	} else {
+		return nil
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var st struct {
+		ScanRoots []string `json:"scanRoots"`
+	}
+	if err := json.Unmarshal(raw, &st); err != nil {
+		return nil
+	}
+	return st.ScanRoots
 }
 
 func splitCSV(s string) []string {

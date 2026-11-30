@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { ItemKind, Regenerability } from "@/services/types";
+import { t } from "@/lib/i18n";
 
 /** Pill shell: fixed height (--control-h-sm), uniform type, rounded capsule. */
 function Pill({
@@ -52,8 +53,8 @@ const REGEN_LABEL: Record<Regenerability, string> = {
 export function RegenerabilityPill({ value }: { value: Regenerability }) {
   const icon = { regenerable: CheckCircle2, redownload: Download, destructive: AlertTriangle }[value];
   return (
-    <Pill tone={value} icon={icon} title={`删除后果：${REGEN_LABEL[value]}`}>
-      {REGEN_LABEL[value]}
+    <Pill tone={value} icon={icon} title={t("删除后果：{v}", { v: t(REGEN_LABEL[value]) })}>
+      {t(REGEN_LABEL[value])}
     </Pill>
   );
 }
@@ -72,7 +73,7 @@ export function TypePill({ value }: { value: ItemKind }) {
   const icon = { cache: Folder, session: MessagesSquare, model: Cpu, log: ScrollText }[value];
   return (
     <Pill tone="neutral" icon={icon}>
-      {KIND_LABEL[value] ?? value}
+      {t(KIND_LABEL[value] ?? value)}
     </Pill>
   );
 }

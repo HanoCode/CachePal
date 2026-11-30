@@ -1,11 +1,12 @@
-import type {
-  AgentStats,
-  CleanRecord,
-  ItemKind,
-  Regenerability,
-  ScanSummary,
-  Settings,
-  SourceCategory,
+import {
+  DEFAULT_SCAN_CATEGORIES,
+  type AgentStats,
+  type CleanRecord,
+  type ItemKind,
+  type Regenerability,
+  type ScanSummary,
+  type Settings,
+  type SourceCategory,
 } from "./types";
 import {
   TaskService,
@@ -93,6 +94,13 @@ export async function fetchScanSummary(): Promise<ScanSummary> {
   return toScanSummary(dto);
 }
 
+/** 上次成功扫描的结果（后端持久化文件）；null = 尚未扫描或文件不可用。 */
+export async function fetchLastScan(): Promise<ScanSummary | null> {
+  const dto = await TaskService.LastScan();
+  if (!dto?.scannedAt) return null;
+  return toScanSummary(dto);
+}
+
 /** Per-agent breakdown for the Agents view. Returns null when nothing scanned yet. */
 export async function fetchAgents(): Promise<AgentStats[] | null> {
   const agents = await TaskService.Agents();
@@ -106,6 +114,27 @@ export async function fetchAgents(): Promise<AgentStats[] | null> {
     modelBytes: a.modelBytes > 0 ? a.modelBytes : null,
     lastActiveDaysAgo: 0,
     worstRegenerability: riskToRegenerability(a.worstRegenerability),
+  }));
+}
+
+/** 规则明细页的一条规则摘要。 */
+export interface RuleInfo {
+  id: string;
+  name: string;
+  category: string;
+  impact: string;
+  paths: string[];
+}
+
+/** 当前生效的全部规则（内置 + 自定义目录），只读。 */
+export async function fetchRules(): Promise<RuleInfo[]> {
+  const list = (await TaskService.ListRules()) ?? [];
+  return list.map((r) => ({
+    id: r.id,
+    name: r.name,
+    category: r.category,
+    impact: r.impact,
+    paths: r.paths ?? [],
   }));
 }
 
@@ -179,6 +208,7 @@ export const defaultSettings: Settings = {
   language: "zh-CN",
   theme: "light",
   closeAction: "tray",
+  autoStart: false,
 
   defaultMethod: "trash",
   autoClean: false,
@@ -189,13 +219,27 @@ export const defaultSettings: Settings = {
   lowDiskThresholdGb: 20,
 
   customRulesDir: "~/.cachepal/rules",
-  autoUpdateRules: true,
 
   confirmPolicy: "non-regenerable",
+  mouseHaloEnabled: true,
   scanSystemCaches: false,
+
+  autoScanOnLaunch: false,
+  scanCategories: [...DEFAULT_SCAN_CATEGORIES],
+  scanRoots: [],
 
   autoCheckUpdates: true,
 };
+
+/** 启动时读取磁盘容量：不触发扫描，只取系统卷 total/free。 */
+export async function fetchDisk(): Promise<{ label: string; totalBytes: number; freeBytes: number; reclaimableBytes: number }> {
+  return (await TaskService.Disk()) as unknown as {
+    label: string;
+    totalBytes: number;
+    freeBytes: number;
+    reclaimableBytes: number;
+  };
+}
 
 /** Load settings from the Go SettingsService (falls back to defaults). */
 export async function loadSettings(): Promise<Settings> {
@@ -205,4 +249,9 @@ export async function loadSettings(): Promise<Settings> {
 /** Persist settings via the Go SettingsService. */
 export async function saveSettings(settings: Settings): Promise<void> {
   await SettingsService.SaveSettings(settings as never);
+}
+
+/** 用系统文件管理器打开目录；返回空串表示成功，否则为错误信息。 */
+export async function openPath(path: string): Promise<string> {
+  return (await SettingsService.OpenPath(path)) as unknown as string;
 }

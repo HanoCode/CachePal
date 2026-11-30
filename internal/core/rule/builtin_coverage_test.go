@@ -68,6 +68,52 @@ func TestXDGCacheRootIsMeasureOnly(t *testing.T) {
 	}
 }
 
+// TestProjectNodeCachesUseMarkerRelativeSubdir node_modules 内的缓存由 package.json 所在目录直接定位，
+// 必须为 confirm（整目录删除，默认不勾选）。
+func TestProjectNodeCachesUseMarkerRelativeSubdir(t *testing.T) {
+	reg, err := LoadBuiltin()
+	if err != nil {
+		t.Fatalf("LoadBuiltin: %v", err)
+	}
+	want := map[string]string{
+		"proj-node-modules-cache": "node_modules/.cache",
+		"proj-vite-cache":         "node_modules/.vite",
+	}
+	for id, sub := range want {
+		r := reg.FindRule(id)
+		if r == nil {
+			t.Errorf("缺少规则 %s", id)
+			continue
+		}
+		if r.DiscoverSubdir != sub {
+			t.Errorf("%s discover_subdir = %q, want %q", id, r.DiscoverSubdir, sub)
+		}
+		if r.Risk != RiskConfirm {
+			t.Errorf("%s risk = %q, want confirm", id, r.Risk)
+		}
+	}
+}
+
+// TestCursorRuleExcludesStateStores Cursor 规则只能指向缓存子目录，绝不包含登录态与会话存储。
+func TestCursorRuleExcludesStateStores(t *testing.T) {
+	reg, err := LoadBuiltin()
+	if err != nil {
+		t.Fatalf("LoadBuiltin: %v", err)
+	}
+	r := reg.FindRule("cursor-cache-darwin")
+	if r == nil {
+		t.Fatalf("缺少规则 cursor-cache-darwin")
+	}
+	banned := []string{"IndexedDB", "Local Storage", "Session Storage", "Cookies", "User", "WebStorage", "Backups", "AgentStores"}
+	for _, p := range r.Paths {
+		for _, b := range banned {
+			if strings.Contains(p+"/", "/"+b+"/") {
+				t.Errorf("cursor-cache-darwin 不得包含状态存储 %s（路径 %s）", b, p)
+			}
+		}
+	}
+}
+
 // TestNewPathsNotUnderProtectedDirs 新增路径不得落在受保护目录之下，否则整条规则会在扫描时被拒收。
 func TestNewPathsNotUnderProtectedDirs(t *testing.T) {
 	reg, err := LoadBuiltin()

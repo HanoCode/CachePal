@@ -41,7 +41,7 @@ export function Button({
   return (
     <button
       type="button"
-      className={`focus-ring interactive inline-flex items-center justify-center gap-1.5 rounded-lg font-medium disabled:opacity-40 disabled:pointer-events-none ${variants[variant]} ${sizes[size]} ${className}`}
+      className={`icon-tilt focus-ring interactive inline-flex items-center justify-center gap-1.5 rounded-lg font-medium disabled:opacity-40 disabled:pointer-events-none ${variants[variant]} ${sizes[size]} ${className}`}
       {...rest}
     >
       {Icon && <Icon size={14} />}

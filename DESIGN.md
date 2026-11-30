@@ -208,6 +208,26 @@ frontend/src/
   - 发现新版本后自动下载，但替换程序必须由用户点击「立即重启更新」触发，不静默安装。
   - Windows 通过把旧 exe 改名为 .old 再放入新版完成替换，.old 在下次启动时删除。
 
+## 8.2 系统级功能（对标 magpie，2026-11-30 盘点）
+
+参考 `temp/magpie/docs/subsystems/gui-shell.md` 与 `docs/reference.md`。下表为 CachePal 现状，已对照 `internal/app/app.go`、`internal/services/settings.go` 与前端设置页：
+
+| 功能 | magpie | CachePal 现状 |
+|---|---|---|
+| 托盘图标与托盘菜单 | 有（`internal/gui/app.go` 的 `SystemTray`，菜单见 `traymenu.go`） | 未实现（`internal/app/app.go` 无 SystemTray） |
+| 关闭按钮最小化到托盘 | 有 | 未实现。设置项 `closeAction` 默认 `tray`，但无代码读取；无拦截关闭事件的代码，关窗口即退出应用 |
+| 单实例（二次启动交给已运行实例） | 有：Wails `SingleInstance`（非 macOS 且 `sessionBus()` 为真时，`app.go` 的 `singleInstance()`）；macOS 用文件锁（`instance_darwin.go`）。二次启动可激活窗口、打开面板或转交导入链接 | 未实现 |
+| 开机自启 | 有：`internal/autostart`。Windows 写 HKCU 下 Run 值，参数为 `tray`，登录后只进托盘、不开窗；若 Task Manager 曾关闭该项，启用时清除 StartupApproved 标记 | 未实现 |
+| 系统通知 | 有：Wails `notifications` 服务，首次需要时才启动（`quota_alert_notify.go`）；回合结束文案按语言生成（`turn_done.go`） | 未实现。`notifyOnComplete` 默认 `true`，但无发送代码 |
+| 自定义协议链接（magpie://） | 有 | 未实现，暂无对应场景 |
+| 任务栏（进度 / 角标） | 全库搜索 SetProgress、badge、ITaskbarList 等均无结果，magpie 也未实现 | 未实现 |
+
+约束（建议，待确认）：
+- 托盘实现前，`closeAction` 的默认值不得为 `tray`；设置页对未生效的选项需标注「暂未生效」。
+- 托盘常驻不得绕过确认清单：从托盘触发清理仍须经过 §3 的确认抽屉。
+- 开机自启默认关闭，只能由用户在设置中显式开启。
+- 清理完成通知只在 `task:clean:done` 与失败时发送，并尊重 `notifyOnComplete`。
+
 ## 9. 落地顺序
 
 1. **主干（覆盖 80% 使用）**：token 替换 + 窗口参数 + Dashboard + CategoryScan + 底栏 + 确认抽屉。

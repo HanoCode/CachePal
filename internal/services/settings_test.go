@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 )
 
@@ -21,7 +22,7 @@ func TestLoadSettingsDefaultsOnMissing(t *testing.T) {
 	s := newTestSettings(t)
 	got := s.LoadSettings()
 	def := s.DefaultSettings()
-	if got != def {
+	if !reflect.DeepEqual(got, def) {
 		t.Errorf("LoadSettings with no file = %+v, want defaults %+v", got, def)
 	}
 	// Spot-check the fields the UI relies on.
@@ -43,7 +44,7 @@ func TestSaveThenLoadRoundTrip(t *testing.T) {
 		t.Fatalf("SaveSettings returned error: %s", msg)
 	}
 	got := s.LoadSettings()
-	if got != want {
+	if !reflect.DeepEqual(got, want) {
 		t.Errorf("round-trip mismatch:\n got %+v\nwant %+v", got, want)
 	}
 }
@@ -74,6 +75,42 @@ func TestLoadSettingsMergesOverPartialFile(t *testing.T) {
 	}
 }
 
+// TestLoadSettingsMigratesLegacyCategories confirms old settings that persisted
+// the previous "all categories" default are narrowed to the new default once.
+func TestLoadSettingsMigratesLegacyCategories(t *testing.T) {
+	s := newTestSettings(t)
+	if err := os.MkdirAll(filepath.Dir(s.path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(map[string]any{"scanCategories": legacyScanCategories})
+	if err := os.WriteFile(s.path, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	got := s.LoadSettings()
+	if !reflect.DeepEqual(got.ScanCategories, defaultScanCategories) {
+		t.Errorf("legacy categories = %v, want default %v", got.ScanCategories, defaultScanCategories)
+	}
+	if got.SettingsVersion != 2 {
+		t.Errorf("SettingsVersion = %d, want 2", got.SettingsVersion)
+	}
+}
+
+// TestLoadSettingsKeepsExplicitAllCategories confirms a v2 save that explicitly
+// selected every category is not narrowed again on later loads.
+func TestLoadSettingsKeepsExplicitAllCategories(t *testing.T) {
+	s := newTestSettings(t)
+	want := s.DefaultSettings()
+	want.ScanCategories = append([]string{}, legacyScanCategories...)
+	if msg := s.SaveSettings(want); msg != "" {
+		t.Fatalf("SaveSettings: %s", msg)
+	}
+	got := s.LoadSettings()
+	if !reflect.DeepEqual(got.ScanCategories, legacyScanCategories) {
+		t.Errorf("explicit all categories = %v, want %v", got.ScanCategories, legacyScanCategories)
+	}
+}
+
 // TestLoadSettingsFallsBackOnCorruptFile confirms a corrupt JSON file is treated
 // as absent (defaults) rather than erroring the UI.
 func TestLoadSettingsFallsBackOnCorruptFile(t *testing.T) {
@@ -85,7 +122,7 @@ func TestLoadSettingsFallsBackOnCorruptFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := s.LoadSettings()
-	if got != s.DefaultSettings() {
+	if !reflect.DeepEqual(got, s.DefaultSettings()) {
 		t.Errorf("corrupt file did not fall back to defaults: %+v", got)
 	}
 }

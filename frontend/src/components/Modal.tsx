@@ -1,0 +1,71 @@
+import { t } from "@/lib/i18n";
+import { useEffect, type ReactNode } from "react";
+import { AnimatePresence, motion } from "motion/react";
+import { X } from "lucide-react";
+
+/**
+ * 通用居中模态弹窗：背景虚化 + Esc / 点击遮罩关闭 + 弹簧入场（与 SettingsModal 同款手感）。
+ * 供「关于」「社群」复用；设置弹窗保持原样不动。
+ */
+export function Modal({
+  open,
+  onClose,
+  label,
+  width = 440,
+  children,
+}: {
+  open: boolean;
+  onClose: () => void;
+  label: string;
+  width?: number;
+  children: ReactNode;
+}) {
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
+
+  return (
+    <AnimatePresence>
+      {open && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-6">
+          <motion.div
+            className="absolute inset-0 bg-black/25"
+            style={{ backdropFilter: "blur(14px) saturate(140%)" }}
+            onClick={onClose}
+            aria-hidden="true"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.18, ease: "easeOut" }}
+          />
+          <motion.div
+            role="dialog"
+            aria-modal="true"
+            aria-label={label}
+            className="relative max-h-[90vh] w-full overflow-y-auto rounded-xl border border-border bg-surface p-6"
+            style={{ maxWidth: width, boxShadow: "var(--shadow-pop)" }}
+            initial={{ opacity: 0, scale: 0.96, y: 12 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.97, y: 8 }}
+            transition={{ type: "spring", duration: 0.3, bounce: 0 }}
+          >
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label={t("关闭")}
+              className="icon-tilt focus-ring interactive absolute right-4 top-4 rounded-lg p-1 text-text-muted hover:bg-surface-2 hover:text-accent"
+            >
+              <X size={16} />
+            </button>
+            {children}
+          </motion.div>
+        </div>
+      )}
+    </AnimatePresence>
+  );
+}

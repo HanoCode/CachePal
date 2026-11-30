@@ -39,6 +39,8 @@ type Scanner struct {
 	// minAgeDays 排除最近 N 天内修改过的顶层条目（0 = 不过滤）。
 	// 用于设置里的 keepRecentDays：最近使用过的缓存不推荐清理。
 	minAgeDays int
+	// scope 限定扫描范围（已规范化的绝对路径）；为空表示全盘，不做限制。
+	scope []string
 }
 
 // New returns a Scanner for reg, guarded by policy, expanding "~" against home.
@@ -94,7 +96,18 @@ func (s *Scanner) Scan(ctx context.Context) (*Plan, error) {
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, 8) // bound concurrency for many rules
 	var done atomic.Int64
-	total := len(applicable)
+	// 进度总数 = 适用规则数 + generic 缓存根数，generic 阶段同样回调。
+	total := len(applicable) + len(s.reg.Generic)
+	// 计数递增与回调在同一把锁内完成，前端收到的 done 严格单调。
+	var progMu sync.Mutex
+	report := func(name string) {
+		if s.onProgress == nil {
+			return
+		}
+		progMu.Lock()
+		defer progMu.Unlock()
+		s.onProgress(int(done.Add(1)), total, name)
+	}
 
 	for i, r := range applicable {
 		wg.Add(1)
@@ -104,9 +117,7 @@ func (s *Scanner) Scan(ctx context.Context) (*Plan, error) {
 			defer func() { <-sem }()
 
 			cand, ok := s.measureRule(ctx, ru, home)
-			if s.onProgress != nil {
-				s.onProgress(int(done.Add(1)), total, ru.Name)
-			}
+			report(ru.Name)
 			if !ok {
 				results[idx] = Candidate{} // omitted; filtered below
 				return
@@ -129,6 +140,7 @@ func (s *Scanner) Scan(ctx context.Context) (*Plan, error) {
 	// not already covered (ancestor or descendant) by an explicit rule.
 	for _, g := range s.reg.Generic {
 		cand, ok := s.measureGeneric(ctx, g, home)
+		report(filepath.Base(expandHome(g.Root, home)))
 		if !ok {
 			continue
 		}
@@ -186,6 +198,10 @@ func (s *Scanner) measureRule(ctx context.Context, r *rule.Rule, home string) (C
 		for _, root := range r.DiscoverRoots {
 			roots = append(roots, expandHome(root, home))
 		}
+		// 用户设置了扫描范围时，发现式规则只在范围内查找项目。
+		if len(s.scope) > 0 {
+			roots = s.scope
+		}
 		depth := r.DiscoverDepth
 		if depth <= 0 {
 			depth = defaultDiscoverDepth
@@ -201,6 +217,9 @@ func (s *Scanner) measureRule(ctx context.Context, r *rule.Rule, home string) (C
 			paths = append(paths, matches...)
 		}
 	}
+
+	// 扫描范围：固定路径规则只保留位于范围内的路径（发现式结果本身已在范围内）。
+	paths = s.filterScope(paths)
 
 	// Safety: reject any path that violates the policy.
 	if err := s.policy.CheckAll(paths); err != nil {
@@ -292,6 +311,10 @@ func (s *Scanner) measureGeneric(ctx context.Context, g rule.GenericCacheRoot, h
 	var count int
 	for _, e := range entries {
 		p := filepath.Join(root, e.Name())
+		// 通用缓存根的条目只有完全位于扫描范围内才计入。
+		if !s.inScope(p) {
+			continue
+		}
 		if err := s.policy.Check(p); err != nil {
 			continue
 		}

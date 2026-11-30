@@ -1,3 +1,4 @@
+import { t } from "@/lib/i18n";
 import { useState } from "react";
 import type { ReactNode } from "react";
 import { ArrowLeft, ChevronDown, ChevronRight, FileText, Folder } from "lucide-react";
@@ -23,17 +24,22 @@ interface Target {
 
 /**
  * 明细页：每个规则展开后，由后端只读列出路径下的一层文件和文件夹。
- * 勾选可以到单个子项；点击名称在右侧抽屉查看详情。
+ * 勾选可以到单个子项；点击名称才在右侧抽屉查看详情，点击卡片展开/收起子项列表。
  */
 export function SourceDetail({
   source,
   onBack,
   onOpenList,
+  selectedCount,
+  selectedBytes,
 }: {
   source: CacheSource;
   onBack: () => void;
   /** 打开全局清理清单抽屉（底部浮动栏的「继续清理」）。 */
   onOpenList?: () => void;
+  /** 全局已选项数与合计大小（与清理清单一致），用于底部浮动栏。 */
+  selectedCount: number;
+  selectedBytes: number;
 }) {
   const selected = useSelectionStore((s) => s.selected);
   const setRuleChecked = useSelectionStore((s) => s.setRuleChecked);
@@ -71,7 +77,7 @@ export function SourceDetail({
         return n;
       });
     } catch (e) {
-      setErrors((p) => ({ ...p, [ruleId]: e instanceof Error ? e.message : "读取失败" }));
+      setErrors((p) => ({ ...p, [ruleId]: e instanceof Error ? e.message : t("读取失败") }));
     } finally {
       setLoading((p) => {
         const n = new Set(p);
@@ -115,7 +121,7 @@ export function SourceDetail({
     setInfoOpen(true);
   };
 
-  const stateText = state === "all" ? "已全选" : state === "partial" ? "部分选中" : "未选中";
+  const stateText = state === "all" ? t("已全选") : state === "partial" ? t("部分选中") : t("未选中");
 
   // Purrge 式分组：safe → 首要清理；其余可选项 → 需你决定；不可选 → 仅测量。
   const primary = source.items.filter(
@@ -127,12 +133,6 @@ export function SourceDetail({
   const locked = source.items.filter((i) => i.selectable === false);
   const primaryBytes = primary.reduce((a, i) => a + i.bytes, 0);
   const maxBytes = Math.max(1, ...source.items.map((i) => i.bytes));
-  // 已勾选计数：整条规则或其任一子项出现在选择集里都算。
-  const checkedCount = source.items.filter(
-    (i) =>
-      selected.has(i.id) ||
-      (kids[i.id] ?? []).some((c) => selected.has(c.key)),
-  ).length;
 
   return (
     <div className="flex-1 overflow-auto p-6 pb-24">
@@ -140,15 +140,15 @@ export function SourceDetail({
         <button
           type="button"
           onClick={onBack}
-          aria-label="返回汇总"
-          className="focus-ring interactive rounded-lg p-1.5 text-text-secondary hover:bg-surface-2"
+          aria-label={t("返回汇总")}
+          className="icon-tilt focus-ring interactive rounded-lg p-1.5 text-text-secondary hover:bg-surface-2"
         >
           <ArrowLeft size={16} />
         </button>
         <div className="min-w-0 flex-1">
           <h1 className="truncate text-xl font-semibold">{source.name}</h1>
           <div className="text-xs text-text-muted">
-            {categoryLabel(source.category)} · {vendorLabel(source.vendor)} · {source.items.length} 项
+            {categoryLabel(source.category)} · {vendorLabel(source.vendor)} · {t("{n} 项", { n: source.items.length })}
           </div>
         </div>
         <SizeText bytes={sourceBytes(source)} />
@@ -160,19 +160,19 @@ export function SourceDetail({
           checked={state === "all"}
           indeterminate={state === "partial"}
           onChange={toggleSource}
-          label={`选择 ${source.name} 全部项`}
+          label={t("选择 {n} 全部项", { n: source.name })}
         />
         <span className="text-sm text-text-secondary">
-          {stateText}（{source.items.length} 项）
+          {stateText}（{t("{n} 项", { n: source.items.length })}）
         </span>
       </div>
 
       {/* Purrge 式双分组：首要清理 = safe 可再生；需你决定 = 其余可选项。 */}
       {primary.length > 0 && (
         <Group
-          title="首要清理"
+          title={t("首要清理")}
           tone="safe"
-          hint="可以自动重建的缓存，删除不会丢数据，已默认勾选"
+          hint={t("可以自动重建的缓存，删除不会丢数据，已默认勾选")}
           count={primary.length}
           bytes={primaryBytes}
           onDeselectAll={() => primary.forEach((i) => setRuleChecked(i.id, false))}
@@ -200,9 +200,9 @@ export function SourceDetail({
 
       {review.length > 0 && (
         <Group
-          title="需你决定"
+          title={t("需你决定")}
           tone="review"
-          hint="删除后需要重新下载或可能丢失历史，逐项确认后再勾选"
+          hint={t("删除后需要重新下载或可能丢失历史，逐项确认后再勾选")}
           count={review.length}
           bytes={review.reduce((a, i) => a + i.bytes, 0)}
         >
@@ -230,9 +230,9 @@ export function SourceDetail({
       {/* 锁定项（protected/unknown/measure_only）：只列大小，不给勾选。 */}
       {locked.length > 0 && (
         <Group
-          title="仅测量"
+          title={t("仅测量")}
           tone="locked"
-          hint="这些项由引擎锁定，不提供清理；只列出大小供参考"
+          hint={t("这些项由引擎锁定，不提供清理；只列出大小供参考")}
           count={locked.length}
           bytes={locked.reduce((a, i) => a + i.bytes, 0)}
         >
@@ -258,21 +258,21 @@ export function SourceDetail({
       )}
 
       {/* 浮动操作栏（Purrge 式）：随选择出现的玻璃拟态底栏。 */}
-      {checkedCount > 0 && (
+      {selectedCount > 0 && (
         <div className="fixed bottom-6 left-1/2 z-30 flex -translate-x-1/2 items-center gap-6 rounded-2xl border border-border bg-surface/90 py-3 pl-5 pr-3 shadow-pop backdrop-blur-md">
           <div>
             <div className="text-md font-medium">
-              已选 <span className="tabular">{checkedCount}</span> 项
+              {t("已选")} <span className="tabular">{selectedCount}</span> {t("项")} · <span className="tabular">{formatBytes(selectedBytes)}</span>
             </div>
-            <div className="text-2xs text-text-muted">首要清理进废纸篓，可撤销</div>
+            <div className="text-2xs text-text-muted">{t("首要清理进废纸篓，可撤销")}</div>
           </div>
           <Button variant="primary" onClick={() => onOpenList?.()}>
-            继续清理
+            {t("继续清理")}
           </Button>
         </div>
       )}
 
-      <Drawer open={infoOpen} onClose={() => setInfoOpen(false)} title={target?.child ? "文件详情" : "项详情"}>
+      <Drawer open={infoOpen} onClose={() => setInfoOpen(false)} title={target?.child ? t("文件详情") : t("项详情")}>
         {target && <TargetInfo target={target} />}
       </Drawer>
     </div>
@@ -316,7 +316,7 @@ function Group({
         </button>
         <span className={`h-2 w-2 rounded-full ${dot}`} />
         <span className="text-md font-semibold">{title}</span>
-        <span className="tabular text-xs text-text-muted">{count} 项</span>
+        <span className="tabular text-xs text-text-muted">{t("{n} 项", { n: count })}</span>
         <span className="truncate text-xs text-text-muted">{hint}</span>
         <span className="flex-1" />
         {onDeselectAll && (
@@ -325,7 +325,7 @@ function Group({
             onClick={onDeselectAll}
             className="focus-ring interactive rounded px-1 text-2xs font-medium text-accent hover:underline"
           >
-            全不选
+            {t("全不选")}
           </button>
         )}
         <span className="tabular text-sm font-semibold tabular-nums">{formatBytes(bytes)}</span>
@@ -369,14 +369,20 @@ function ReviewRow({
   const share = Math.max(0.04, item.bytes / maxBytes);
   return (
     <div className="border-b border-border last:border-b-0">
-      <div className="flex items-center gap-3 px-4 py-3">
+      {/* 点击卡片展开/收起子项列表；只有标题打开详情抽屉。复选框与箭头阻止冒泡，避免误触。 */}
+      <div
+        className="flex cursor-pointer items-center gap-3 px-4 py-3 hover:bg-surface-2"
+        onClick={onExpand}
+      >
         {selectable ? (
-          <TriStateCheckbox
-            checked={checked === "all"}
-            indeterminate={checked === "partial"}
-            onChange={onToggle}
-            label={`选择 ${item.displayName}`}
-          />
+          <span className="flex shrink-0" onClick={(e) => e.stopPropagation()}>
+            <TriStateCheckbox
+              checked={checked === "all"}
+              indeterminate={checked === "partial"}
+              onChange={onToggle}
+              label={t("选择 {n}", { n: item.displayName })}
+            />
+          </span>
         ) : (
           <span className="h-4 w-4 shrink-0" aria-hidden="true" />
         )}
@@ -384,14 +390,18 @@ function ReviewRow({
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={onOpen}
+              onClick={(e) => {
+                // 标题是详情的唯一入口；阻止冒泡，避免同时展开子项列表。
+                e.stopPropagation();
+                onOpen();
+              }}
               className="focus-ring truncate text-md font-medium text-text hover:text-accent"
             >
               {item.displayName}
             </button>
             {item.regenerability === "regenerable" ? (
               <span className="inline-flex h-[18px] shrink-0 items-center rounded-full bg-regenerable-soft px-1.5 text-2xs font-medium text-regenerable">
-                可重建
+                {t("可重建")}
               </span>
             ) : (
               <RegenerabilityPill value={item.regenerability} />
@@ -410,9 +420,13 @@ function ReviewRow({
         <SizeText bytes={item.bytes} className="w-20 shrink-0 text-right font-medium" />
         <button
           type="button"
-          onClick={onExpand}
+          onClick={(e) => {
+            // 展开按钮只展开列表，不打开详情抽屉。
+            e.stopPropagation();
+            onExpand();
+          }}
           aria-expanded={isOpen}
-          aria-label="展开或收起文件列表"
+          aria-label={t("展开或收起文件列表")}
           className="focus-ring rounded-sm p-1 text-text-muted hover:text-text"
         >
           <ChevronRight
@@ -424,10 +438,10 @@ function ReviewRow({
 
       {isOpen && (
         <div className="pb-3 pl-12 pr-4">
-          {isLoading && <div className="py-2 text-xs text-text-muted">读取中…</div>}
+          {isLoading && <div className="py-2 text-xs text-text-muted">{t("读取中…")}</div>}
           {!isLoading && error && <div className="py-2 text-xs text-destructive">{error}</div>}
           {!isLoading && !error && list.length === 0 && (
-            <div className="py-2 text-xs text-text-muted">没有可列出的文件</div>
+            <div className="py-2 text-xs text-text-muted">{t("没有可列出的文件")}</div>
           )}
           {list.map((c) => (
             <div
@@ -438,7 +452,7 @@ function ReviewRow({
                 <TriStateCheckbox
                   checked={childOn(item, c)}
                   onChange={() => onChildToggle(item, c)}
-                  label={`选择 ${c.name}`}
+                  label={t("选择 {n}", { n: c.name })}
                 />
               ) : (
                 <span className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -455,7 +469,7 @@ function ReviewRow({
                 )}
                 <span className="truncate">{c.name}</span>
               </button>
-              <span className="text-xs text-text-muted">{formatCount(c.itemCount)} 项</span>
+              <span className="text-xs text-text-muted">{t("{n} 项", { n: formatCount(c.itemCount) })}</span>
               <SizeText bytes={c.sizeBytes} className="w-24 text-right" />
             </div>
           ))}
@@ -480,30 +494,30 @@ function TargetInfo({ target }: { target: Target }) {
   if (child) {
     return (
       <div className="flex flex-col">
-        <InfoRow label="名称" value={child.name} />
-        <InfoRow label="类型" value={child.isDir ? "文件夹" : "文件"} />
-        <InfoRow label="路径" value={<span className="font-mono text-xs">{child.path}</span>} />
-        <InfoRow label="大小" value={formatBytes(child.sizeBytes)} />
-        <InfoRow label="包含" value={`${formatCount(child.itemCount)} 个文件/文件夹`} />
-        <InfoRow label="所属项" value={item.displayName} />
-        <InfoRow label="数据类型" value={<TypePill value={item.kind} />} />
-        <InfoRow label="可再生性" value={<RegenerabilityPill value={item.regenerability} />} />
-        <InfoRow label="风险等级" value={item.risk ?? "—"} />
-        <InfoRow label="删除影响" value={item.deleteEffect || "—"} />
+        <InfoRow label={t("名称")} value={child.name} />
+        <InfoRow label={t("类型")} value={child.isDir ? t("文件夹") : t("文件")} />
+        <InfoRow label={t("路径")} value={<span className="font-mono text-xs">{child.path}</span>} />
+        <InfoRow label={t("大小")} value={formatBytes(child.sizeBytes)} />
+        <InfoRow label={t("包含")} value={t("{n} 个文件/文件夹", { n: formatCount(child.itemCount) })} />
+        <InfoRow label={t("所属项")} value={item.displayName} />
+        <InfoRow label={t("数据类型")} value={<TypePill value={item.kind} />} />
+        <InfoRow label={t("可再生性")} value={<RegenerabilityPill value={item.regenerability} />} />
+        <InfoRow label={t("风险等级")} value={item.risk ?? "—"} />
+        <InfoRow label={t("删除影响")} value={item.deleteEffect || "—"} />
       </div>
     );
   }
   return (
     <div className="flex flex-col">
-      <InfoRow label="项大小" value={formatBytes(item.bytes)} />
-      <InfoRow label="文件数" value={`${formatCount(item.fileCount)} 个`} />
-      <InfoRow label="最近使用" value={formatDaysAgo(item.lastUsedDaysAgo)} />
-      <InfoRow label="数据类型" value={<TypePill value={item.kind} />} />
-      <InfoRow label="可再生性" value={<RegenerabilityPill value={item.regenerability} />} />
-      <InfoRow label="风险等级" value={item.risk ?? "—"} />
-      <InfoRow label="删除影响" value={item.deleteEffect || "—"} />
+      <InfoRow label={t("项大小")} value={formatBytes(item.bytes)} />
+      <InfoRow label={t("文件数")} value={t("{n} 个", { n: formatCount(item.fileCount) })} />
+      <InfoRow label={t("最近使用")} value={formatDaysAgo(item.lastUsedDaysAgo)} />
+      <InfoRow label={t("数据类型")} value={<TypePill value={item.kind} />} />
+      <InfoRow label={t("可再生性")} value={<RegenerabilityPill value={item.regenerability} />} />
+      <InfoRow label={t("风险等级")} value={item.risk ?? "—"} />
+      <InfoRow label={t("删除影响")} value={item.deleteEffect || "—"} />
       <InfoRow
-        label="路径"
+        label={t("路径")}
         value={
           <div className="flex flex-col gap-1">
             {(item.paths ?? []).map((p) => (

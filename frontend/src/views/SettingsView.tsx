@@ -9,8 +9,12 @@ import {
   Folder,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import type { Settings } from "@/services/types";
+import type { Settings, SourceCategory } from "@/services/types";
+import { ALL_SCAN_CATEGORIES, DEFAULT_SCAN_CATEGORIES } from "@/services/types";
+import { CATEGORY_META, categoryLabel } from "@/lib/vendors";
+import { useT } from "@/lib/i18n";
 import { useSettingsStore } from "@/stores/settingsStore";
+import { fetchRules, type RuleInfo } from "@/services/api";
 import { useUpdateStore } from "@/stores/updateStore";
 import { Button } from "@/components/Button";
 import { NumberField, Segmented, Select, Switch } from "@/components/controls";
@@ -22,6 +26,19 @@ const SECTIONS: { key: string; label: string; icon: LucideIcon }[] = [
   { key: "rules", label: "规则", icon: ScrollText },
   { key: "advanced", label: "高级", icon: SlidersHorizontal },
 ];
+
+/** 扫描分类说明文案的键；渲染时交给 t()，语言切换即时生效。 */
+const CATEGORY_HELP_KEY: Record<SourceCategory, string> = {
+  agent: "AI Agent 日志、运行缓存与本地模型（模型仅测量）",
+  devtool: "IDE / 编辑器缓存（VS Code、Cursor、JetBrains）",
+  devenv: "包管理器与构建缓存（npm、Go、Rust 等）",
+  browser: "Chrome / Edge / Firefox 浏览器缓存",
+  system: "系统目录缓存，部分项需管理员权限",
+  other: "自定义规则与未归类缓存",
+};
+const SCAN_CATEGORY_OPTIONS = [...ALL_SCAN_CATEGORIES].sort(
+  (a, b) => CATEGORY_META[a].order - CATEGORY_META[b].order,
+);
 
 /** A labeled row: title + description on the left, control on the right. */
 function Row({
@@ -59,7 +76,25 @@ function Card({ title, children }: { title: string; children: React.ReactNode })
 
 export function SettingsView() {
   const { settings, loaded, load, update, reset } = useSettingsStore();
+  const t = useT();
   const [section, setSection] = useState("general");
+  // 规则明细：进入规则页时加载一次，只读。
+  const [rules, setRules] = useState<RuleInfo[] | null>(null);
+  const [rulesError, setRulesError] = useState<string | null>(null);
+  useEffect(() => {
+    if (section !== "rules" || rules !== null) return;
+    let cancelled = false;
+    fetchRules()
+      .then((list) => {
+        if (!cancelled) setRules(list);
+      })
+      .catch((e) => {
+        if (!cancelled) setRulesError(String(e));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [section, rules]);
   // 版本号来自后端（构建时通过 -ldflags 注入），未取到前显示占位。
   const version = useUpdateStore((s) => s.status?.current) || "…";
 
@@ -73,6 +108,16 @@ export function SettingsView() {
 
   const set = <K extends keyof Settings>(key: K) => (v: Settings[K]) => update(key, v);
 
+  const selectedCategories = settings.scanCategories?.length ? settings.scanCategories : ALL_SCAN_CATEGORIES;
+  const toggleCategory = (key: SourceCategory, checked: boolean) => {
+    const next = checked
+      ? ALL_SCAN_CATEGORIES.filter((c) => c === key || selectedCategories.includes(c))
+      : selectedCategories.filter((c) => c !== key);
+    // 后端把空数组视为「不限制」，UI 必须至少保留一类，避免误回到全类型扫描。
+    if (next.length === 0) return;
+    update("scanCategories", next);
+  };
+
   return (
     <div className="flex min-h-0 flex-1">
       {/* Secondary nav */}
@@ -82,7 +127,7 @@ export function SettingsView() {
             key={key}
             type="button"
             onClick={() => setSection(key)}
-            className={`focus-ring interactive flex h-[var(--control-h-lg)] items-center gap-2 rounded-lg px-3 text-sm ${
+            className={`icon-tilt focus-ring interactive flex h-[var(--control-h-lg)] items-center gap-2 rounded-lg px-3 text-sm ${
               section === key
                 ? "bg-accent-soft font-medium text-accent"
                 : "text-text-secondary hover:bg-surface-2 hover:text-text"
@@ -252,13 +297,33 @@ export function SettingsView() {
                     </Button>
                   </div>
                 </Row>
-                <Row title="自动更新内置规则" description="保持 agent 与工具缓存路径规则为最新">
-                  <Switch
-                    checked={settings.autoUpdateRules}
-                    onChange={set("autoUpdateRules")}
-                    label="自动更新内置规则"
-                  />
-                </Row>
+              </Card>
+              <Card title={rules ? `规则明细（${rules.length} 条）` : "规则明细"}>
+                {rulesError && (
+                  <div className="px-5 py-3.5 text-xs text-text-muted">加载失败：{rulesError}</div>
+                )}
+                {!rulesError && rules === null && (
+                  <div className="px-5 py-3.5 text-xs text-text-muted">加载中…</div>
+                )}
+                {rules?.map((r) => (
+                  <div key={r.id} className="border-t border-border px-5 py-3 first:border-t-0">
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="text-md">{r.name}</span>
+                      <code className="font-mono text-2xs text-text-muted">{r.id}</code>
+                    </div>
+                    {r.impact && <div className="mt-0.5 text-xs text-text-secondary">{r.impact}</div>}
+                    <div className="mt-1 text-2xs text-text-muted">分类：{r.category}</div>
+                    {r.paths.length > 0 && (
+                      <ul className="mt-1 space-y-0.5">
+                        {r.paths.map((p) => (
+                          <li key={p}>
+                            <code className="font-mono text-2xs text-text-secondary">{p}</code>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                ))}
               </Card>
             </>
           )}
@@ -286,8 +351,29 @@ export function SettingsView() {
               </Card>
               <Card title="扫描范围">
                 <Row
+                  title="扫描的缓存分类"
+                  description="未勾选的分类不参与扫描，至少保留一个"
+                >
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => update("scanCategories", [...DEFAULT_SCAN_CATEGORIES])}
+                  >
+                    恢复默认分类
+                  </Button>
+                </Row>
+                {SCAN_CATEGORY_OPTIONS.map((key) => (
+                  <Row key={key} title={categoryLabel(key)} description={t(CATEGORY_HELP_KEY[key])}>
+                    <Switch
+                      checked={selectedCategories.includes(key)}
+                      onChange={(v) => toggleCategory(key, v)}
+                      label={`${categoryLabel(key)}扫描分类`}
+                    />
+                  </Row>
+                ))}
+                <Row
                   title="扫描系统级缓存"
-                  description="包含系统应用缓存，部分项需要管理员权限"
+                  description="需先勾选「系统」分类，再开启此开关扫描需管理员权限的目录"
                 >
                   <Switch
                     checked={settings.scanSystemCaches}

@@ -1,3 +1,4 @@
+import { t } from "@/lib/i18n";
 import { useEffect } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { X } from "lucide-react";
@@ -5,8 +6,8 @@ import { X } from "lucide-react";
 /**
  * Centered settings modal (§5.2): opens over the current view with a blurred,
  * dimmed backdrop (Apple "dim to focus" + material). Esc / backdrop click
- * closes. Spring matches the Drawer (damping 0.8, response 0.3) so the two
- * surfaces share one feel.
+ * closes. 弹簧参数与 Drawer 保持一致（duration 0.3、bounce 0，无过冲），
+ * 两种浮层共用同一种手感。
  */
 export function SettingsModal({
   open,
@@ -46,21 +47,21 @@ export function SettingsModal({
           <motion.div
             role="dialog"
             aria-modal="true"
-            aria-label="设置"
+            aria-label={t("设置")}
             className="relative flex h-[560px] w-[720px] max-w-[92vw] flex-col overflow-hidden rounded-xl border border-border bg-surface"
             style={{ boxShadow: "var(--shadow-pop)" }}
             initial={{ opacity: 0, scale: 0.96, y: 12 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.97, y: 8 }}
-            transition={{ type: "spring", damping: 0.8, duration: 0.3 }}
+            transition={{ type: "spring", duration: 0.3, bounce: 0 }}
           >
             <header className="flex h-12 shrink-0 items-center justify-between border-b border-border px-4">
-              <h2 className="text-md font-semibold">设置</h2>
+              <h2 className="text-md font-semibold">{t("设置")}</h2>
               <button
                 type="button"
                 onClick={onClose}
-                aria-label="关闭设置"
-                className="focus-ring interactive rounded-lg p-1 text-text-secondary hover:bg-surface-2 hover:text-text"
+                aria-label={t("关闭设置")}
+                className="icon-tilt focus-ring interactive rounded-lg p-1 text-text-secondary hover:bg-surface-2 hover:text-text"
               >
                 <X size={16} />
               </button>

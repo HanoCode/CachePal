@@ -54,6 +54,10 @@ export interface CacheItem {
 /** 汇总页分组的归属大类，由规则的 category 字段决定（见 internal/core/rule/rules）。 */
 export type SourceCategory = "agent" | "devenv" | "devtool" | "browser" | "system" | "other";
 
+/** 扫描分类全集与默认勾选集合；与后端 SettingsService 保持一致。 */
+export const ALL_SCAN_CATEGORIES: SourceCategory[] = ["agent", "devtool", "devenv", "browser", "system", "other"];
+export const DEFAULT_SCAN_CATEGORIES: SourceCategory[] = ["agent", "devtool", "devenv", "browser", "other"];
+
 /** A source row aggregates its child items. */
 export interface CacheSource {
   id: string;
@@ -124,6 +128,8 @@ export interface Settings {
   theme: "light" | "dark" | "system";
   /** Close button behavior: minimize to tray vs quit. */
   closeAction: "tray" | "quit";
+  /** Start at login, showing only the tray icon. */
+  autoStart: boolean;
 
   // Cleaning
   defaultMethod: DeleteMethod;
@@ -140,14 +146,20 @@ export interface Settings {
   // Rules
   /** Where custom scan rules live. */
   customRulesDir: string;
-  /** Auto-update the bundled scan rules. */
-  autoUpdateRules: boolean;
+  /** Whether to show the mouse halo scroll effect. */
+  mouseHaloEnabled: boolean;
 
   // Advanced
   /** Confirm policy for regenerable items (§3.3). */
   confirmPolicy: ConfirmPolicy;
   /** Scan system-level caches (needs elevation). */
   scanSystemCaches: boolean;
+  /** 启动后是否在后台自动扫描一次。 */
+  autoScanOnLaunch: boolean;
+  /** 参与扫描的缓存分类；空数组视为不限制。 */
+  scanCategories: SourceCategory[];
+  /** 扫描范围：盘符或目录列表；空数组表示全盘。 */
+  scanRoots: string[];
 
   // Updates
   /** 每天自动检查一次更新。 */

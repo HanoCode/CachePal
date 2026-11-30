@@ -1,9 +1,16 @@
-<?xml version="1.0" encoding="UTF-8" standalone="no"?>
-<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
-<svg width="100%" height="100%" viewBox="0 0 583 533" version="1.1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xml:space="preserve" xmlns:serif="http://www.serif.com/" style="fill-rule:evenodd;clip-rule:evenodd;stroke-linejoin:round;stroke-miterlimit:2;">
-    <g transform="matrix(1,0,0,1,-246,-251)">
-        <g id="Ebene1">
-            <path d="M246,251L265,784L401,784L506,450L507,450L505,784L641,784L829,251L682,251L596,567L595,567L596,251L478,251L378,568L391,251L246,251Z"/>
-        </g>
-    </g>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f59a3e"/>
+      <stop offset="1" stop-color="#e8720c"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <path d="M 346 363.3 A 140 140 0 1 1 346 148.7"
+        fill="none" stroke="#ffffff" stroke-width="72" stroke-linecap="round"/>
+  <rect x="181" y="196" width="150" height="28" rx="14" fill="#ffffff"/>
+  <rect x="197" y="242" width="118" height="28" rx="14" fill="#ffffff" opacity="0.62"/>
+  <rect x="213" y="288" width="86"  height="28" rx="14" fill="#ffffff" opacity="0.32"/>
+  <path d="M 398 226 C 402 246 406 250 426 256 C 406 262 402 266 398 286 C 394 266 390 262 370 256 C 390 250 394 246 398 226 Z"
+        fill="#ffffff"/>
 </svg>

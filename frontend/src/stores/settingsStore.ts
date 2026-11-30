@@ -20,8 +20,9 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
   loaded: false,
 
   load: async () => {
-    const settings = await loadSettings();
-    set({ settings, loaded: true });
+    const loaded = (await loadSettings()) ?? {};
+    // 旧版/残缺 settings.json 可能缺字段；合并默认值，避免 undefined 让控件静默失效。
+    set({ settings: { ...defaultSettings, ...loaded }, loaded: true });
   },
 
   update: (key, value) => {

@@ -1,4 +1,42 @@
+import { t } from "@/lib/i18n";
+import type { CacheSource, DiskInfo } from "@/services/types";
 /** Display helpers. Bytes arrive pre-computed from the backend (§1). */
+
+/** 磁盘四段口径：可直接清理 / 需你决定 / 其他已用 / 可用。顶栏无明细时用 reclaimableBytes 兜底。 */
+export interface DiskBreakdown {
+  safeBytes: number;
+  reviewBytes: number;
+  otherBytes: number;
+  freeBytes: number;
+  usedBytes: number;
+  totalBytes: number;
+}
+
+export function diskBreakdown(disk: DiskInfo, sources?: CacheSource[]): DiskBreakdown {
+  const totalBytes = Math.max(1, disk.totalBytes);
+  const freeBytes = Math.max(0, Math.min(disk.freeBytes, disk.totalBytes));
+  const usedBytes = Math.max(0, disk.totalBytes - freeBytes);
+
+  let safe = 0;
+  let review = 0;
+  if (sources) {
+    for (const s of sources) {
+      for (const it of s.items) {
+        if (it.selectable === false) continue;
+        if (it.regenerability === "regenerable") safe += it.bytes;
+        else review += it.bytes;
+      }
+    }
+  } else {
+    safe = disk.reclaimableBytes;
+  }
+  // 漏斗约束：各段不得超过已用量，避免比例条溢出 100%。
+  const safeBytes = Math.max(0, Math.min(safe, usedBytes));
+  const reviewBytes = Math.max(0, Math.min(review, usedBytes - safeBytes));
+  const otherBytes = Math.max(0, usedBytes - safeBytes - reviewBytes);
+
+  return { safeBytes, reviewBytes, otherBytes, freeBytes, usedBytes, totalBytes };
+}
 
 const UNITS = ["B", "KB", "MB", "GB", "TB"] as const;
 
@@ -16,28 +54,38 @@ export function formatBytes(bytes: number): string {
 
 /** Full precision for the hover tooltip (§1). */
 export function formatBytesExact(bytes: number): string {
-  return `${bytes.toLocaleString("en-US")} 字节`;
+  return `${bytes.toLocaleString("en-US")} ${t("字节")}`;
 }
 
-/** "12 天前" / "今天" from a day count. */
+/** "12 天前" / t("今天") from a day count. */
 export function formatDaysAgo(days: number | null): string {
   if (days === null) return "—";
-  if (days === 0) return "今天";
-  if (days === 1) return "1 天前";
-  return `${days} 天前`;
+  if (days === 0) return t("今天");
+  if (days === 1) return t("{n} 天前", { n: 1 });
+  return t("{n} 天前", { n: days });
 }
 
-/** Relative scan time: ISO → "刚刚" / "N 分钟前". */
+/** Relative scan time: ISO → t("刚刚") / "N 分钟前". */
 export function formatScanTime(iso: string): string {
   const diffMin = Math.floor((Date.now() - new Date(iso).getTime()) / 60000);
-  if (diffMin < 1) return "刚刚";
-  if (diffMin < 60) return `${diffMin} 分钟前`;
+  if (diffMin < 1) return t("刚刚");
+  if (diffMin < 60) return t("{n} 分钟前", { n: diffMin });
   const h = Math.floor(diffMin / 60);
-  if (h < 24) return `${h} 小时前`;
-  return `${Math.floor(h / 24)} 天前`;
+  if (h < 24) return t("{n} 小时前", { n: h });
+  return t("{n} 天前", { n: Math.floor(h / 24) });
 }
 
 /** Thousands-separated count. */
 export function formatCount(n: number): string {
   return n.toLocaleString("en-US");
+}
+
+/** Format seconds into "just now" / "N seconds ago". */
+export function formatSecondsAgo(seconds: number): string {
+  if (seconds < 1) return t("刚刚");
+  if (seconds < 60) return t("{n} 秒前", { n: seconds });
+  const min = Math.floor(seconds / 60);
+  if (min < 60) return t("{n} 分钟前", { n: min });
+  const h = Math.floor(min / 60);
+  return t("{n} 小时前", { n: h });
 }
