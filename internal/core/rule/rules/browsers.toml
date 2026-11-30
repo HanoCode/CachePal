@@ -7,7 +7,7 @@
 [[rules]]
 id = "chrome-cache"
 name = "Chrome browser cache"
-tier = "primary"
+risk = "safe"
 regenerable = true
 platforms = ["darwin", "linux", "windows"]
 data_type = "cache"
@@ -23,7 +23,7 @@ mode = "contents"
 [[rules]]
 id = "edge-cache"
 name = "Edge browser cache"
-tier = "primary"
+risk = "safe"
 regenerable = true
 platforms = ["darwin", "linux", "windows"]
 data_type = "cache"
@@ -38,7 +38,7 @@ mode = "contents"
 [[rules]]
 id = "firefox-cache"
 name = "Firefox browser cache"
-tier = "primary"
+risk = "safe"
 regenerable = true
 platforms = ["darwin", "linux", "windows"]
 data_type = "cache"

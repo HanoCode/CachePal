@@ -6,7 +6,7 @@
 [[rules]]
 id = "go-build-cache"
 name = "Go build cache"
-tier = "primary"
+risk = "safe"
 regenerable = true
 platforms = ["darwin", "linux", "windows"]
 data_type = "cache"

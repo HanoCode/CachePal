@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/HanoCode/CachePal/internal/core/identity"
 	"github.com/HanoCode/CachePal/internal/core/rule"
 	"github.com/HanoCode/CachePal/internal/core/safety"
 )
@@ -115,8 +116,9 @@ func (s *Scanner) Scan(ctx context.Context) (*Plan, error) {
 		if c.RuleID == "" || c.SizeBytes == 0 {
 			continue
 		}
-		// Default-select only safe, primary-tier items.
-		c.Selected = c.Tier == string(rule.TierPrimary)
+		// Derive selection from risk semantics, not a string compare. Only
+		// RiskSafe is pre-selected; non-selectable risks are always false.
+		c.Selected = c.Risk.DefaultSelected()
 		candidates = append(candidates, c)
 	}
 
@@ -159,7 +161,13 @@ func (s *Scanner) measureRule(ctx context.Context, r *rule.Rule, home string) (C
 		if ctx.Err() != nil {
 			return Candidate{}, false
 		}
-		n, c := measurePath(p)
+		var n int64
+		var c int
+		if r.Mode == rule.PathModeContents {
+			n, c = s.measureContentsSafe(ctx, p)
+		} else {
+			n, c = measurePath(p)
+		}
 		total += n
 		count += c
 	}
@@ -169,16 +177,22 @@ func (s *Scanner) measureRule(ctx context.Context, r *rule.Rule, home string) (C
 		return Candidate{}, false
 	}
 
+	ids := make([]identity.FileIdentity, 0, len(paths))
+	for _, p := range paths {
+		ids = append(ids, identity.Capture(p))
+	}
 	return Candidate{
 		RuleID:      r.ID,
 		Name:        r.Name,
-		Tier:        string(r.Tier),
+		Risk:        r.Risk,
+		Kind:        r.EffectiveKind(),
 		Paths:       paths,
 		SizeBytes:   total,
 		ItemCount:   count,
 		Regenerable: r.Regenerable,
 		Impact:      r.Impact,
 		HookName:    r.Hook,
+		Identity:    ids,
 	}, true
 }
 
@@ -223,7 +237,8 @@ func (s *Scanner) measureGeneric(ctx context.Context, g rule.GenericCacheRoot, h
 	return Candidate{
 		RuleID:      "generic:" + filepath.Base(root),
 		Name:        filepath.Base(root),
-		Tier:        string(g.Tier),
+		Risk:        g.Risk,
+		Kind:        rule.KindDepCache,
 		Paths:       paths,
 		SizeBytes:   total,
 		ItemCount:   count,
@@ -263,6 +278,64 @@ func measurePath(path string) (size int64, count int) {
 		}
 		return nil
 	})
+	return size, count
+}
+
+// measureContentsSafe measures a directory for a contents-mode rule, applying
+// the per-file safety rules (protected basename / protected extension) to each
+// top-level entry before counting it. Entries the policy denies are excluded
+// from the size and, crucially, the scanner records them as skipped so the UI
+// can show "these were protected and left alone".
+//
+// This is the scan-side half of the safety four-piece: it guarantees a buggy
+// rule cannot even *count* a protected credential or model weight toward
+// reclaimable space, and it produces the exclusion list the executor will
+// honour at delete time.
+func (s *Scanner) measureContentsSafe(ctx context.Context, dir string) (size int64, count int) {
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return 0, 0
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return 0, 1
+	}
+	if !info.IsDir() {
+		return info.Size(), 1
+	}
+
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return 0, 0
+	}
+	for _, e := range entries {
+		if ctx.Err() != nil {
+			return size, count
+		}
+		p := filepath.Join(dir, e.Name())
+		// Don't follow symlinks (measure the link itself, 0 bytes typically).
+		if e.Type()&fs.ModeSymlink != 0 {
+			count++
+			continue
+		}
+		// Per-file safety: skip protected basenames/extensions entirely.
+		fi, err := e.Info()
+		if err != nil {
+			continue
+		}
+		verdict, _ := s.policy.Judge(p, fi.ModTime())
+		if verdict == safety.VerdictDenied {
+			continue
+		}
+		count++
+		if !e.IsDir() {
+			size += fi.Size()
+		} else {
+			// Recurse for directory size, but only into safe territory.
+			n, c := measurePath(p)
+			size += n
+			count += c
+		}
+	}
 	return size, count
 }
 

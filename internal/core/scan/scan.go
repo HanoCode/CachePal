@@ -1,13 +1,22 @@
 package scan
 
+import (
+	"github.com/HanoCode/CachePal/internal/core/identity"
+	"github.com/HanoCode/CachePal/internal/core/rule"
+)
+
 // Candidate is one cleanable item produced by the scanner.
 type Candidate struct {
 	// RuleID is the rule that produced this candidate.
 	RuleID string
 	// Name is the human-readable rule name.
 	Name string
-	// Tier is the risk level: primary, optional, or keep.
-	Tier string
+	// Risk classifies how safe this target is. It is the single semantic that
+	// decides whether the candidate is default-selected, merely offered, or
+	// structurally locked (see rule.Risk).
+	Risk rule.Risk
+	// Kind describes what the data IS, independent of which agent owns it.
+	Kind rule.Kind
 	// Paths are the concrete paths measured for this candidate.
 	Paths []string
 	// SizeBytes is the total measured size across Paths.
@@ -18,15 +27,25 @@ type Candidate struct {
 	Regenerable bool
 	// Impact is the human-readable explanation shown in the UI.
 	Impact string
-	// Selected is the default checkbox state. Only primary-tier safe
-	// items default to true.
+	// Selected is the checkbox state. It is derived from Risk.DefaultSelected()
+	// unless an explicit rule-level override applies. Non-selectable risks
+	// (protected/unknown/measure_only) are always false.
 	Selected bool
 	// HookName is the optional name of a clean.Hook registered for this
 	// rule (e.g. "npm"). Empty for rules that need no custom logic. The
 	// scanner copies it from the rule so the executor can invoke the hook
 	// by name without re-loading the rule registry.
 	HookName string
+	// Identity is a frozen snapshot of Paths taken at scan time. The executor
+	// re-verifies it before deleting (TOCTOU defence): if a file drifted or was
+	// replaced between scan and clean, that path is aborted, not deleted.
+	Identity []identity.FileIdentity
 }
+
+// Selectable reports whether the user may toggle this candidate at all. It is
+// enforced here and mirrors rule.Risk.Selectable(), so no UI or CLI path can
+// unlock a protected/unknown/measure_only item.
+func (c Candidate) Selectable() bool { return c.Risk.Selectable() }
 
 // Plan is the full scan result: candidates grouped for UI display.
 type Plan struct {

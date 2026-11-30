@@ -3,7 +3,7 @@
 # The critical rule: "session" data is NOT garbage. Sessions hold conversation
 # history and context the user may want. Only cache/log/data-type targets are
 # eligible for cleanup, and they default to "optional" (not auto-selected).
-# Model weights (data_type = "model") are "keep"-tier — large but expensive to
+# Model weights (data_type = "model") are measure_only — large but expensive to
 # re-download, so never auto-deleted.
 #
 # Each agent file below separates its own session dir (protected) from its
@@ -28,7 +28,7 @@ protected = [
 [[rules]]
 id = "agent-claude-logs"
 name = "Claude Code logs"
-tier = "optional"
+risk = "sensitive"
 regenerable = true
 platforms = ["darwin", "linux", "windows"]
 data_type = "log"
@@ -42,7 +42,7 @@ mode = "contents"
 [[rules]]
 id = "agent-codex-cache"
 name = "Codex runtime cache"
-tier = "optional"
+risk = "sensitive"
 regenerable = true
 platforms = ["darwin", "linux", "windows"]
 data_type = "cache"
@@ -51,12 +51,13 @@ paths = ["~/.codex/cache"]
 mode = "contents"
 
 # ---- Ollama (local model runtime) ----
-# Model weights are "keep" tier — never auto-deleted, shown for awareness.
+# Model weights are measure_only — never deleted by path; measure + guide the
+# user to `ollama rm` instead.
 
 [[rules]]
 id = "ollama-models"
 name = "Ollama local models"
-tier = "keep"
+risk = "measure_only"
 regenerable = false
 platforms = ["darwin", "linux", "windows"]
 data_type = "model"

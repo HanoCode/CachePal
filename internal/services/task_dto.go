@@ -1,0 +1,200 @@
+package services
+
+import (
+	"github.com/HanoCode/CachePal/internal/core/rule"
+	"github.com/HanoCode/CachePal/internal/core/scan"
+)
+
+// DTOs the frontend renders. Sizes/counts are computed here in Go and shipped
+// pre-computed — the frontend never re-stats the filesystem (DESIGN.md §1).
+
+// SourceDTO aggregates one tool/agent's cleanable items.
+type SourceDTO struct {
+	ID       string    `json:"id"`
+	Name     string    `json:"name"`
+	Icon     string    `json:"icon"` // lucide icon key; mapped in the view
+	Category string    `json:"category"`
+	Items    []ItemDTO `json:"items"`
+	WorstReg string    `json:"worstRegenerability"` // highest risk across items
+}
+
+// ItemDTO is one cleanable candidate — the checkbox unit.
+type ItemDTO struct {
+	ID              string   `json:"id"` // rule id, stable selection key
+	Name            string   `json:"name"`
+	Risk            string   `json:"risk"`           // core rule.Risk — drives UI selection rules
+	Kind            string   `json:"kind"`           // core rule.Kind — neutral data-type axis
+	Regenerability  string   `json:"regenerability"` // regenerable|redownload|destructive — the ONLY delete-risk axis
+	Selectable      bool     `json:"selectable"`
+	DefaultChecked  bool     `json:"defaultChecked"`
+	SizeBytes       int64    `json:"sizeBytes"`
+	ItemCount       int      `json:"itemCount"`
+	LastUsedDaysAgo int64    `json:"lastUsedDaysAgo"` // -1 = unknown
+	Impact          string   `json:"impact"`
+	Paths           []string `json:"paths"`
+}
+
+// Regenerability is the frontend's single delete-risk axis: regenerable (auto
+// rebuilt) → redownload (re-fetchable but costs bandwidth/time) → destructive
+// (gone for good). It is derived from the core Risk so the UI and the engine
+// never disagree about how risky an item is.
+type Regenerability string
+
+const (
+	Regenerable Regenerability = "regenerable"
+	Redownload  Regenerability = "redownload"
+	Destructive Regenerability = "destructive"
+)
+
+// SummaryDTO is the dashboard payload.
+type SummaryDTO struct {
+	Sources          []SourceDTO `json:"sources"`
+	ReclaimableBytes int64       `json:"reclaimableBytes"`
+	ScannedAt        string      `json:"scannedAt"`
+}
+
+// CleanResultDTO is the outcome of one clean run, plus an undo token.
+type CleanResultDTO struct {
+	TaskID       string         `json:"taskId"`
+	Reclaimed    int64          `json:"reclaimed"`
+	DeletedCount int            `json:"deletedCount"`
+	SkippedCount int            `json:"skippedCount"`
+	FailedCount  int            `json:"failedCount"`
+	Results      []CleanItemDTO `json:"results"`
+}
+
+// CleanItemDTO is one item's outcome within a clean run.
+type CleanItemDTO struct {
+	RuleID string `json:"ruleId"`
+	Status string `json:"status"` // deleted | skipped | failed
+	Note   string `json:"note,omitempty"`
+}
+
+// AgentStatsDTO is the per-agent breakdown for the Agents view. Byte totals
+// are split by data class; a nil-typed pointer isn't used — the frontend
+// distinguishes "no data of this kind" via the zero value plus Kind presence.
+type AgentStatsDTO struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Icon string `json:"icon"`
+	// Byte totals per data class. A class with no data is 0; the frontend
+	// renders 0 as "none" rather than distinguishing null.
+	SessionBytes int64  `json:"sessionBytes"`
+	CacheBytes   int64  `json:"cacheBytes"`
+	ModelBytes   int64  `json:"modelBytes"`
+	TotalBytes   int64  `json:"totalBytes"`
+	WorstReg     string `json:"worstRegenerability"`
+}
+
+// HistoryDTO is one completed clean run for the History view.
+type HistoryDTO struct {
+	ID             string         `json:"id"`
+	StartedAt      string         `json:"startedAt"`
+	ReclaimedBytes int64          `json:"reclaimedBytes"`
+	DeletedCount   int            `json:"deletedCount"`
+	SkippedCount   int            `json:"skippedCount"`
+	FailedCount    int            `json:"failedCount"`
+	Method         string         `json:"method"`
+	Results        []CleanItemDTO `json:"results"`
+	// Undoable reports whether this run can still be reversed from the trash.
+	Undoable bool `json:"undoable"`
+}
+
+// categoryFor maps a rule to a sidebar category by its data type / risk.
+// This is presentational grouping, not a domain decision.
+func categoryFor(dt string) string {
+	switch dt {
+	case "session":
+		return "agents"
+	default:
+		return "devtools"
+	}
+}
+
+// regenerabilityFor maps a core Risk onto the frontend's single delete-risk
+// axis. safe → regenerable (auto rebuilt); sensitive/regret → redownload
+// (re-fetchable but costly); confirm/unknown → destructive (gone for good).
+// protected/measure_only are never offered, so they default to destructive.
+func regenerabilityFor(r rule.Risk) Regenerability {
+	switch r {
+	case rule.RiskSafe:
+		return Regenerable
+	case rule.RiskSensitive, rule.RiskRegret:
+		return Redownload
+	default:
+		return Destructive
+	}
+}
+
+// iconFor maps a core Kind to a lucide icon key the frontend view resolves.
+// Agents get a bot glyph; the rest map to a category-appropriate icon.
+func iconFor(kind string) string {
+	switch kind {
+	case "session", "model":
+		return "Bot"
+	case "log":
+		return "FileText"
+	case "temp":
+		return "Timer"
+	default:
+		return "Package"
+	}
+}
+
+// toSummary converts a core scan.Plan into the frontend DTO. It groups by rule
+// (each rule → one ItemDTO under a source derived from its data type).
+func toSummary(plan *scan.Plan, scannedAt string) SummaryDTO {
+	bySource := map[string]*SourceDTO{}
+	var order []string
+
+	var reclaimable int64
+	regenRank := map[Regenerability]int{Regenerable: 0, Redownload: 1, Destructive: 2}
+	for _, c := range plan.Candidates {
+		src, ok := bySource[c.RuleID]
+		regen := regenerabilityFor(c.Risk)
+		if !ok {
+			src = &SourceDTO{
+				ID:       c.RuleID,
+				Name:     c.Name,
+				Icon:     iconFor(string(c.Kind)),
+				Category: categoryFor(string(c.Kind)),
+			}
+			bySource[c.RuleID] = src
+			order = append(order, c.RuleID)
+		}
+		// Track the highest-risk regenerability across the source's items — it
+		// drives the row badge.
+		if r, ok := regenRank[regen]; ok {
+			if cur, has := regenRank[Regenerability(src.WorstReg)]; !has || r > cur {
+				src.WorstReg = string(regen)
+			}
+		}
+		src.Items = append(src.Items, ItemDTO{
+			ID:              c.RuleID,
+			Name:            c.Name,
+			Risk:            string(c.Risk),
+			Kind:            string(c.Kind),
+			Regenerability:  string(regen),
+			Selectable:      c.Selectable(),
+			DefaultChecked:  c.Selected,
+			SizeBytes:       c.SizeBytes,
+			ItemCount:       c.ItemCount,
+			LastUsedDaysAgo: -1, // not yet tracked; recency guard lives in core/safety
+			Impact:          c.Impact,
+			Paths:           c.Paths,
+		})
+		if c.Risk != rule.RiskSensitive && c.Risk != rule.RiskProtected {
+			reclaimable += c.SizeBytes
+		}
+	}
+
+	sources := make([]SourceDTO, 0, len(order))
+	for _, id := range order {
+		sources = append(sources, *bySource[id])
+	}
+	return SummaryDTO{
+		Sources:          sources,
+		ReclaimableBytes: reclaimable,
+		ScannedAt:        scannedAt,
+	}
+}

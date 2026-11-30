@@ -5,7 +5,7 @@
 [[rules]]
 id = "npm-cache"
 name = "npm cache"
-tier = "primary"
+risk = "safe"
 regenerable = true
 platforms = ["darwin", "linux", "windows"]
 data_type = "cache"

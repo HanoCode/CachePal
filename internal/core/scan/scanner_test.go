@@ -79,14 +79,14 @@ func TestScanMeasuresAndRespectsSafety(t *testing.T) {
 		Version: 1,
 		Rules: []rule.Rule{
 			{
-				ID: "app-cache", Name: "App cache", Tier: rule.TierPrimary,
-				Mode: rule.PathModeContents, DataType: rule.DataTypeCache,
+				ID: "app-cache", Name: "App cache", Risk: rule.RiskSafe,
+				Mode: rule.PathModeContents, Kind: rule.KindDepCache,
 				Regenerable: true, Impact: "test", Paths: []string{"~/Library/Caches/SomeApp"},
 			},
 			// A buggy/hostile rule pointing at a protected dir.
 			{
-				ID: "evil", Name: "Evil", Tier: rule.TierPrimary,
-				Mode: rule.PathModeWhole, DataType: rule.DataTypeGeneric,
+				ID: "evil", Name: "Evil", Risk: rule.RiskSafe,
+				Mode: rule.PathModeWhole, Kind: rule.KindOther,
 				Paths: []string{"~/.ssh"},
 			},
 		},
@@ -111,7 +111,7 @@ func TestScanMeasuresAndRespectsSafety(t *testing.T) {
 				t.Errorf("app-cache size = %d, want >= 2048", c.SizeBytes)
 			}
 			if !c.Selected {
-				t.Error("primary-tier candidate should default to selected")
+				t.Error("safe-risk candidate should default to selected")
 			}
 		}
 		if c.RuleID == "evil" {
@@ -120,6 +120,98 @@ func TestScanMeasuresAndRespectsSafety(t *testing.T) {
 	}
 	if !found {
 		t.Error("legit cache candidate missing from plan")
+	}
+}
+
+// TestContentsScanExcludesProtectedBasename is the end-to-end proof that the
+// safety four-piece is wired into the scan pipeline: a contents-mode rule whose
+// directory contains a protected basename (e.g. a credential) must exclude that
+// file from the measured size — the scanner neither counts nor offers it.
+func TestContentsScanExcludesProtectedBasename(t *testing.T) {
+	home := t.TempDir()
+
+	cacheDir := filepath.Join(home, "Library", "Caches", "App")
+	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// A plain regenerable blob that SHOULD be counted.
+	if err := os.WriteFile(filepath.Join(cacheDir, "cache.bin"), make([]byte, 2048), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// A credential that must be excluded even inside a cleanable dir.
+	if err := os.WriteFile(filepath.Join(cacheDir, ".env"), []byte("SECRET=1"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	reg := &rule.Registry{
+		Version: 1,
+		Rules: []rule.Rule{
+			{
+				ID: "app-cache", Name: "App cache", Risk: rule.RiskSafe,
+				Mode: rule.PathModeContents, Kind: rule.KindDepCache,
+				Paths: []string{"~/Library/Caches/App"},
+			},
+		},
+	}
+	if errs := reg.Validate(); len(errs) > 0 {
+		t.Fatalf("invalid registry: %v", errs)
+	}
+
+	policy := safety.NewPolicy(home, reg.Protected, nil, false)
+	plan, err := New(reg, policy, home).Scan(context.Background())
+	if err != nil {
+		t.Fatalf("scan: %v", err)
+	}
+
+	var found bool
+	for _, c := range plan.Candidates {
+		if c.RuleID == "app-cache" {
+			found = true
+			// Only the 2048-byte blob counts; the .env must be excluded.
+			if c.SizeBytes != 2048 {
+				t.Errorf("app-cache size = %d, want exactly 2048 (protected .env must be excluded)", c.SizeBytes)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("app-cache candidate missing")
+	}
+}
+
+// TestContentsScanExcludesProtectedModelExtension confirms the same exclusion
+// for protected model-weight extensions (tens of GB re-download cost).
+func TestContentsScanExcludesProtectedModelExtension(t *testing.T) {
+	home := t.TempDir()
+	cacheDir := filepath.Join(home, "Library", "Caches", "App")
+	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cacheDir, "ok.bin"), make([]byte, 1024), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cacheDir, "model.safetensors"), make([]byte, 4096), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	reg := &rule.Registry{
+		Version: 1,
+		Rules: []rule.Rule{
+			{
+				ID: "app-cache", Name: "App cache", Risk: rule.RiskSafe,
+				Mode: rule.PathModeContents, Kind: rule.KindDepCache,
+				Paths: []string{"~/Library/Caches/App"},
+			},
+		},
+	}
+	policy := safety.NewPolicy(home, reg.Protected, nil, false)
+	plan, err := New(reg, policy, home).Scan(context.Background())
+	if err != nil {
+		t.Fatalf("scan: %v", err)
+	}
+	for _, c := range plan.Candidates {
+		if c.RuleID == "app-cache" && c.SizeBytes != 1024 {
+			t.Errorf("size = %d, want exactly 1024 (protected .safetensors excluded)", c.SizeBytes)
+		}
 	}
 }
 
@@ -151,13 +243,13 @@ func TestGenericRootDoesNotDoubleCount(t *testing.T) {
 		Version: 1,
 		Rules: []rule.Rule{
 			{
-				ID: "app-cache", Name: "App cache", Tier: rule.TierPrimary,
-				Mode: rule.PathModeContents, DataType: rule.DataTypeCache,
+				ID: "app-cache", Name: "App cache", Risk: rule.RiskSafe,
+				Mode: rule.PathModeContents, Kind: rule.KindDepCache,
 				Paths: []string{"~/Library/Caches/App"},
 			},
 		},
 		Generic: []rule.GenericCacheRoot{
-			{Root: "~/Library/Caches", MinMB: 0, Tier: rule.TierOptional, Impact: "g"},
+			{Root: "~/Library/Caches", MinMB: 0, Risk: rule.RiskConfirm, Impact: "g"},
 		},
 	}
 	if errs := reg.Validate(); len(errs) > 0 {

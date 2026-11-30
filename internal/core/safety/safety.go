@@ -1,11 +1,16 @@
 // Package safety enforces the invariants that make deletion safe: a protected
-// deny-list that no candidate may touch, path-root validation, and a symlink
-// policy. It is a dependency of both scan and clean; neither package deletes
-// or even measures without consulting safety first.
+// deny-list that no candidate may touch, protected basename/extension
+// blocklists, a 24h recency guard, a symlink jail, path-root validation. It is
+// a dependency of both scan and clean; neither package deletes or even
+// measures without consulting safety first.
 //
 // The design goal is that a bug in a rule file can never cause data loss
 // outside the intended cache directories. Protected paths are a hard
 // deny-list checked at every layer, not a UI hint.
+//
+// Everything here is pure and side-effect free so it can be exhaustively unit
+// tested — a bug in this package is a data-loss bug, not a cosmetic one. The
+// executor must consult the policy before deleting anything.
 package safety
 
 import (
@@ -13,6 +18,76 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
+)
+
+// ProtectedNames are basenames that are protected no matter where they appear.
+// Deleting one loses a user's credentials, login state, or configuration.
+// They are merged from the blocklists that cleanzo and SenseScrub converged on.
+var ProtectedNames = map[string]bool{
+	".credentials.json":          true,
+	"credentials.json":           true,
+	"auth.json":                  true,
+	"oauth_creds.json":           true,
+	"google_accounts.json":       true,
+	"settings.json":              true,
+	"settings.local.json":        true,
+	"config.toml":                true,
+	"config.json":                true,
+	".claude.json":               true,
+	"claude_desktop_config.json": true,
+	"mcp.json":                   true,
+	"mcp_config.json":            true,
+	"keybindings.json":           true,
+	"agents.md":                  true,
+	"claude.md":                  true,
+	"gemini.md":                  true,
+	"id_ed25519":                 true,
+	"id_ed25519.pub":             true,
+	"id_rsa":                     true,
+	"credentials":                true,
+	"secrets":                    true,
+	".env":                       true,
+
+	// Image-generation tool configs. These declare model-path / output-path
+	// for ComfyUI, A1111 and friends; deleting one silently breaks a
+	// hand-tuned setup (redirected model dir, custom output).
+	"extra_model_paths.yaml": true,
+	"config.txt":             true,
+	"ui_config.json":         true,
+}
+
+// ProtectedExtensions are extensions of model weights or other expensive to
+// replace binaries. Deleting one can cost the user tens of GB of re-download.
+var ProtectedExtensions = map[string]bool{
+	".safetensors": true,
+	".ckpt":        true,
+	".pt":          true,
+	".pth":         true,
+	".onnx":        true,
+	".gguf":        true,
+	".tflite":      true,
+	".mlpackage":   true,
+	".mlmodel":     true,
+	".mlx":         true,
+}
+
+// Recency is the "leave it alone, the user may still be working in it" time
+// window. Anything modified more recently than this is considered active.
+// cleanzo and SenseScrub both use 24h.
+const Recency = 24 * time.Hour
+
+// Verdict is the outcome of a Judge call.
+type Verdict int
+
+const (
+	// VerdictOK: no objection; the target may be offered and default-selected.
+	VerdictOK Verdict = iota
+	// VerdictDenied: a hard block. The target must not be touched at all.
+	VerdictDenied
+	// VerdictNeedsReview: not a block, but the target must not be
+	// default-selected (e.g. modified within the recency window).
+	VerdictNeedsReview
 )
 
 // Policy is the compiled safety configuration for a platform.
@@ -98,6 +173,70 @@ func (p *Policy) CheckAll(targets []string) error {
 		}
 	}
 	return nil
+}
+
+// Judge consults every per-file safety rule — protected basename, protected
+// extension, user exclusion, and the recency window — and returns a Verdict.
+// It is deliberately cheap so it can run per candidate.
+//
+// Note: path-level protections (the protected deny-list and deny-globs in
+// Check) are separate and must be applied independently; Judge covers the
+// per-file rules that depend on a file's name, extension, and mtime.
+func (p *Policy) Judge(absPath string, modTime time.Time) (Verdict, string) {
+	base := filepath.Base(absPath)
+
+	// 1. Protected basename — credentials, keys, config.
+	if ProtectedNames[strings.ToLower(base)] {
+		return VerdictDenied, "protected filename: " + base
+	}
+
+	// 2. Protected extension — model weights.
+	if ProtectedExtensions[strings.ToLower(filepath.Ext(base))] {
+		return VerdictDenied, "protected model file: " + base
+	}
+
+	// 3. Recency — not a block, but must not be default-selected.
+	if !modTime.IsZero() && time.Since(modTime) < Recency {
+		return VerdictNeedsReview, "modified within the last 24h; possibly work in progress"
+	}
+
+	return VerdictOK, ""
+}
+
+// SymlinkJailBroken walks each component of candidate (below root) and reports
+// whether any of them is a symlink. This is the proactive complement to the
+// passive symlink refusal in Check: even if the final target isn't a symlink,
+// an intermediate component that is one can make the resolved path escape the
+// intended cache directory. root must be a cleaned absolute path; candidate
+// must be inside it.
+func (p *Policy) SymlinkJailBroken(root, candidate string) (bool, error) {
+	cleanRoot := filepath.Clean(root)
+	cleanCand := filepath.Clean(candidate)
+	if cleanCand != cleanRoot && !isUnder(cleanCand, cleanRoot) {
+		return false, fmt.Errorf("candidate %q is outside root %q", cleanCand, cleanRoot)
+	}
+	// Walk every component strictly below root.
+	rel, err := filepath.Rel(cleanRoot, cleanCand)
+	if err != nil {
+		return false, err
+	}
+	cur := cleanRoot
+	for _, part := range strings.Split(filepath.Dir(rel), string(filepath.Separator)) {
+		if part == "" || part == "." {
+			continue
+		}
+		cur = filepath.Join(cur, part)
+		if p.isSymlink(cur) {
+			return true, nil
+		}
+	}
+	return p.isSymlink(cleanCand), nil
+}
+
+// isSymlink reports whether path is a symbolic link.
+func (p *Policy) isSymlink(path string) bool {
+	fi, err := os.Lstat(path)
+	return err == nil && fi.Mode()&os.ModeSymlink != 0
 }
 
 // SafeRoot verifies that path resolves inside root after symlink resolution

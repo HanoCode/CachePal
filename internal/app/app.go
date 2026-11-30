@@ -30,7 +30,8 @@ func Run(assets embed.FS) {
 		Name:        "CachePal",
 		Description: "CachePal — a desktop assistant built with Go and Wails3",
 		Services: []application.Service{
-			application.NewService(&services.GreetService{}),
+			application.NewService(&services.TaskService{}),
+			application.NewService(&services.SettingsService{}),
 		},
 		Assets: application.AssetOptions{
 			Handler: application.AssetFileServerFS(assets),

@@ -149,10 +149,13 @@ func (r *Registry) Validate() []ValidationError {
 		if ru.Name == "" {
 			errs = append(errs, ValidationError{RuleID: ru.ID, Field: "name", Msg: "is required"})
 		}
-		switch ru.Tier {
-		case TierPrimary, TierOptional, TierKeep:
+		switch ru.Risk {
+		case RiskProtected, RiskSensitive, RiskRegret, RiskConfirm, RiskSafe,
+			RiskUnknown, RiskMeasureOnly:
+			// valid
 		default:
-			errs = append(errs, ValidationError{RuleID: ru.ID, Field: "tier", Msg: fmt.Sprintf("must be one of %q, %q, %q", TierPrimary, TierOptional, TierKeep)})
+			errs = append(errs, ValidationError{RuleID: ru.ID, Field: "risk", Msg: fmt.Sprintf("must be one of %q, %q, %q, %q, %q, %q, %q",
+				RiskProtected, RiskSensitive, RiskRegret, RiskConfirm, RiskSafe, RiskUnknown, RiskMeasureOnly)})
 		}
 
 		// A rule must have either paths (path-based) or command (command-based).
@@ -179,10 +182,11 @@ func (r *Registry) Validate() []ValidationError {
 			}
 		}
 
-		// protected-tier and keep-tier rules must not be command-based
-		// (commands are for real cleanup; keep is display-only).
-		if ru.Tier == TierKeep && hasCommand {
-			errs = append(errs, ValidationError{RuleID: ru.ID, Field: "command", Msg: "keep-tier rules cannot run commands"})
+		// Structurally non-selectable rules must not be command-based.
+		// Protected/unknown/measure_only are display-or-guidance-only: they are
+		// never offered as cleanup, so a command there is a rule-authoring error.
+		if !ru.Risk.Selectable() && hasCommand {
+			errs = append(errs, ValidationError{RuleID: ru.ID, Field: "command", Msg: fmt.Sprintf("%q-risk rules cannot run commands (they are never selected for cleanup)", ru.Risk)})
 		}
 	}
 

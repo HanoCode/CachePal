@@ -8,11 +8,11 @@
 [[generic]]
 root = "~/Library/Caches"
 min_mb = 150
-tier = "optional"
+risk = "confirm"
 impact = "app caches; first launch of each app may be slower, accounts and files unaffected"
 
 [[generic]]
 root = "~/.cache"
 min_mb = 150
-tier = "optional"
+risk = "confirm"
 impact = "XDG app caches; generally safe, individual apps re-create as needed"

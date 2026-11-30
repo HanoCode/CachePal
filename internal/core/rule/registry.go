@@ -15,7 +15,7 @@ type Registry struct {
 type GenericCacheRoot struct {
 	Root   string `toml:"root"`
 	MinMB  int    `toml:"min_mb"`
-	Tier   Tier   `toml:"tier"`
+	Risk   Risk   `toml:"risk"`
 	Impact string `toml:"impact"`
 }
 

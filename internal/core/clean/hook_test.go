@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/HanoCode/CachePal/internal/core/rule"
 	"github.com/HanoCode/CachePal/internal/core/scan"
 	"github.com/HanoCode/CachePal/internal/core/safety"
 )
@@ -55,10 +56,10 @@ func TestHookVetoIsolation(t *testing.T) {
 	}})
 
 	policy := safety.NewPolicy(t.TempDir(), nil, nil, false)
-	ex := NewLocal(policy)
+	ex := NewLocal(policy, &fakeTrash{available: true})
 
-	targeted := scan.Candidate{RuleID: "a", HookName: "veto", Tier: "primary"}
-	untouched := scan.Candidate{RuleID: "b", HookName: "", Tier: "primary"}
+	targeted := scan.Candidate{RuleID: "a", HookName: "veto", Risk: rule.RiskSafe}
+	untouched := scan.Candidate{RuleID: "b", HookName: "", Risk: rule.RiskSafe}
 
 	results := ex.Execute(context.Background(), []scan.Candidate{targeted, untouched}, true)
 	if len(results) != 2 {
@@ -94,9 +95,9 @@ func TestPreCheckOnlyCannotBypassSafety(t *testing.T) {
 	home := t.TempDir()
 	protected := home
 	policy := safety.NewPolicy(home, []string{protected}, nil, false)
-	cand := scan.Candidate{RuleID: "x", HookName: "bypass", Paths: []string{protected}, Tier: "primary"}
+	cand := scan.Candidate{RuleID: "x", HookName: "bypass", Paths: []string{protected}, Risk: rule.RiskSafe}
 
-	results := NewLocal(policy).Execute(context.Background(), []scan.Candidate{cand}, true)
+	results := NewLocal(policy, &fakeTrash{available: true}).Execute(context.Background(), []scan.Candidate{cand}, true)
 	if len(results) != 1 {
 		t.Fatalf("results = %d, want 1", len(results))
 	}

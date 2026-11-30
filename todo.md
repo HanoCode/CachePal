@@ -1,5 +1,8 @@
 # CachePal 清理功能 TODO
 
+> **进度**:第一节(五级 Risk 模型)、第二节(安全四件套)、第三节(回收站 + TOCTOU
+> 两阶段删除 + undo)已完成。见文末「已完成」。
+
 对标参考项目 `~/code/github/agent-cache-clean`（**SenseScrub**，Go，核心约 5.7k 行，
 同为 Go + Wails 同栈，可近乎直接移植）。本清单只列 CachePal **尚未集成**的能力；
 CachePal 已具备的（声明式 TOML 规则 + 多文件 loader、core 分层、protected 路径
@@ -99,9 +102,9 @@ CachePal 无独立授权抽象，「能否删」散在业务里。SenseScrub 用
 
 CachePal 的 hook 机制刚建好，这是落地场景。SenseScrub 做成**持续后台守护**：
 
-- [ ] **agent 注册表带进程名 + 安装检测**（home / PATH / desktop app 三者合取）
-- [ ] **跨平台进程检测**（`tasklist` on Windows / `pgrep` on unix）
-- [ ] **后台 `Guard`**：`Start/Stop` 周期检测，`Check(ctx)` 返回 Status，缓存 `LastStatus`
+- [x] **agent 注册表带进程名 + 安装检测**（home / PATH / desktop app 三者合取）
+- [x] **跨平台进程检测**（实际实现：`tasklist` on Windows / `ps -axo comm=` on unix，ps 可拿到完整进程名）
+- [x] **后台 `Guard`**：`Start/Stop` 周期检测，`Check(ctx)` 返回 Status，缓存 `LastStatus`；`Veto` 复用 2 秒内的快照
 - [ ] 检测到运行 → PreCheck veto + UI 提示「请先退出 X」
 - [ ] **修正前一轮教训**：不用「有没有 node 进程」这种宽泛信号，要检测
   **目标 agent 自身进程**（`claude`/`Cursor`/`ollama`）
@@ -185,3 +188,56 @@ SenseScrub 在 GUI 之前先把 CLI 跑通，价值是**不依赖 GUI 即可验�
   与 npm 实际用的 `proper-lockfile` 不符，`O_CREATE` 会凭空建锁文件永远误报没锁）
 - [x] 移除 `rules/npm.toml` 里指向已删钩子的 `hook = "npm"` 字段
 - [x] 保留 `clean/hook.go` + `hook_test.go`（通用桥接机制本身正确）
+
+## 已完成 —— 第一节：五级 Risk 模型 + Selectable 下沉
+
+- [x] `Risk` 七级枚举（protected/sensitive/regret/confirm/safe/unknown/measure_only）
+  取代三级 `Tier`，对齐 SenseScrub 语义
+- [x] `Risk.Selectable()` / `DefaultSelected()` 在 `rule.go` domain 层强制；
+  `Candidate.Selectable()` 镜像同一语义。结果：任何 UI/CLI 路径都无法解锁保护项
+- [x] scanner 选中逻辑从字符串比较改为 `Risk.DefaultSelected()`（只 safe 预选）
+- [x] `Kind` 十三类（session/plugin/skill/mcp/depcache/log/temp/worktree/
+  model/config/credential/other）取代旧 `DataType`
+- [x] `data_type` 兼容：`EffectiveKind()` 从 legacy key 派生 Kind，规则文件零改动
+- [x] 校验器增强：`!Risk.Selectable() && hasCommand` 拒绝（不可选风险永不清理）
+- [x] TOML 全量迁移 tier=→risk=（primary→safe / optional→sensitive / keep→measure_only）
+- [x] 新增 `risk_test.go` 锁定四条不变量
+- [x] 端到端验证：ollama 显示 selectable=false（策略 B 从 domain 层杜绝进删除流水线）
+
+## 已完成 —— 第二节：安全四件套
+
+- [x] **ProtectedNames** — 24 个受保护 basename（凭证/密钥/配置/CLAUDE.md 等），
+  无论在哪个目录都强制拒绝
+- [x] **ProtectedExtensions** — 模型权重扩展名（safetensors/ckpt/pt/onnx/gguf 等），
+  删除代价数十 GB
+- [x] **24h Recency** — 近 24h 修改的视为进行中工作，`VerdictNeedsReview`（不预选但可选）
+- [x] **SymlinkJailBroken** — 主动越狱检测：遍历候选路径每个组件，任一为 symlink
+  即告警（区别于 Check 里被动的 symlink 拒绝）
+- [x] `Judge()` 汇聚判定：basename → extension → recency → OK/Denied/NeedsReview
+- [x] **接入扫描流水线**：contents 模式逐条测量 `measureContentsSafe`，对每个顶层
+  条目跑 Judge，Denied 的从可回收体积中排除——保护文件既不被计入也不被提供
+- [x] 测试：`safety_test.go` 6 个单测 + `scanner_test.go` 2 个端到端集成测试
+  （证明 contents 扫描真的排除 .env / .safetensors）
+
+## 已完成 —— 第三节：回收站 + TOCTOU 两阶段删除 + undo
+
+- [x] **`identity` 包**（scan/clean 共享）：`FileIdentity`（dev+inode+size+ctime，
+  Unix 用 `Lstat` 捕获链接自身身份）；darwin/linux/windows 三平台 `Capture`；
+  `Verify()` 做 TOCTOU 复检——inode 漂移即中止该路径，无 inode 时回退 size+mtime
+- [x] **`trash` 包**：`Trash` 接口（Move/Name/Available），三后端按 build tag 选择
+  - darwin：直接移到 `~/.Trash`（不用 AppleScript，headless 会超时），冲突唯一化
+  - windows：`SHFileOperationW` + `FOF_ALLOWUNDO` 送回收站
+  - other（Linux CI）：`Available()=false`，供测试注入 fake
+- [x] **两阶段删除**：执行序改为 safety → hook → dry → trash 可用性闸门 →
+  逐路径 identity 复检 → 移动 → hook postRun。漂移路径记为 `Skip`（只中止该项，
+  不中止整个运行）——这正是 TOCTOU 防御
+- [x] **"宁可不删也不硬删"**：`Available()==false`（含 nil backend）整体拒绝执行
+- [x] **undo**：`Result.Moved` 记录 `original→trashedName`，`Undo()` 重命名回原位、
+  重建缺失父目录；回收站副本已被 OS 清空的报 `Missing`（非 Failed）
+- [x] `scan.Candidate.Identity` 携带扫描时快照，供执行端复检
+- [x] 测试：identity 4 个 + clean 9 个（含 drift 只中止单路径、trash 不可用拒绝、
+  undo 恢复/missing 分支）
+- [x] 三平台交叉编译干净（Linux 失败仅 Wails GUI 库自身，与 core 引擎无关）
+- [x] 顺带清理：删除 `internal/services/` 下一批绕过 core 分层的半成品文件
+  （dto.go/scan.go/task.go/staging.go/volume*.go，含语法错误且引用未定义符号），
+  保留自洽的 `copytree.go` 与已提交的 `greet.go`/`services.go`
