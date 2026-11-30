@@ -10,39 +10,39 @@ type Candidate struct {
 	// RuleID is the rule that produced this candidate.
 	RuleID string
 	// Name is the human-readable rule name.
-	Name string
+	Name string `json:"name"`
 	// Risk classifies how safe this target is. It is the single semantic that
 	// decides whether the candidate is default-selected, merely offered, or
 	// structurally locked (see rule.Risk).
-	Risk rule.Risk
+	Risk rule.Risk `json:"risk"`
 	// Kind describes what the data IS, independent of which agent owns it.
-	Kind rule.Kind
+	Kind rule.Kind `json:"kind"`
 	// Paths are the concrete paths measured for this candidate.
-	Paths []string
+	Paths []string `json:"paths"`
 	// SizeBytes is the total measured size across Paths.
-	SizeBytes int64
+	SizeBytes int64 `json:"sizeBytes"`
 	// ItemCount is the number of files/dirs measured.
-	ItemCount int
+	ItemCount int `json:"itemCount"`
 	// Regenerable indicates whether the data can be recreated.
-	Regenerable bool
+	Regenerable bool `json:"regenerable"`
 	// Impact is the human-readable explanation shown in the UI.
-	Impact string
+	Impact string `json:"impact"`
 	// Selected is the checkbox state. It is derived from Risk.DefaultSelected()
 	// unless an explicit rule-level override applies. Non-selectable risks
 	// (protected/unknown/measure_only) are always false.
-	Selected bool
+	Selected bool `json:"selected"`
 	// HookName is the optional name of a clean.Hook registered for this
 	// rule (e.g. "npm"). Empty for rules that need no custom logic. The
 	// scanner copies it from the rule so the executor can invoke the hook
 	// by name without re-loading the rule registry.
-	HookName string
+	HookName string `json:"hook,omitempty"`
 	// Identity is a frozen snapshot of Paths taken at scan time. The executor
 	// re-verifies it before deleting (TOCTOU defence): if a file drifted or was
 	// replaced between scan and clean, that path is aborted, not deleted.
-	Identity []identity.FileIdentity
+	Identity []identity.FileIdentity `json:"-"`
 	// Guide 是仅用于展示的官方命令（argv 数组），供 measure_only 项引导用户在终端执行。
 	// CachePal 从不执行它。
-	Guide []string
+	Guide []string `json:"guide,omitempty"`
 }
 
 // Selectable reports whether the user may toggle this candidate at all. It is

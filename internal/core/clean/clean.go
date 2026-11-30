@@ -30,24 +30,24 @@ const (
 
 // Result describes the outcome of cleaning one candidate.
 type Result struct {
-	RuleID     string
-	Action     Action
-	DryRun     bool
-	Paths      []string
-	FreedBytes int64
+	RuleID     string   `json:"ruleId"`
+	Action     Action   `json:"action"`
+	DryRun     bool     `json:"dryRun"`
+	Paths      []string `json:"paths"`
+	FreedBytes int64    `json:"freedBytes"`
 	// Moved records what the trash backend actually moved, for the undo ledger.
-	Moved []trash.Entry
+	Moved []trash.Entry `json:"moved,omitempty"`
 	// Skipped lists paths the executor refused, with reasons (identity drift,
 	// trash unavailable, partial move failure).
-	Skipped []Skip
+	Skipped []Skip      `json:"skipped,omitempty"`
 	// Err is non-nil if the candidate could not be cleaned.
-	Err error
+	Err error           `json:"-"`
 }
 
 // Skip is a path the executor refused to move, with the reason.
 type Skip struct {
-	Path   string
-	Reason string
+	Path   string `json:"path"`
+	Reason string `json:"reason"`
 }
 
 // Executor performs cleanup. It is intentionally narrow so a future
