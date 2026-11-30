@@ -192,6 +192,7 @@ func (s *Scanner) measureRule(ctx context.Context, r *rule.Rule, home string) (C
 		Regenerable: r.Regenerable,
 		Impact:      r.Impact,
 		HookName:    r.Hook,
+		Guide:       r.Guide,
 		Identity:    ids,
 	}, true
 }

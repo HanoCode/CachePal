@@ -40,6 +40,9 @@ type Candidate struct {
 	// re-verifies it before deleting (TOCTOU defence): if a file drifted or was
 	// replaced between scan and clean, that path is aborted, not deleted.
 	Identity []identity.FileIdentity
+	// Guide 是仅用于展示的官方命令（argv 数组），供 measure_only 项引导用户在终端执行。
+	// CachePal 从不执行它。
+	Guide []string
 }
 
 // Selectable reports whether the user may toggle this candidate at all. It is

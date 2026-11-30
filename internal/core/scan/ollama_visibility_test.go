@@ -45,6 +45,9 @@ func TestOllamaMeasureOnlyVisible(t *testing.T) {
 		if c.Selectable() {
 			t.Error("ollama-models 必须不可选")
 		}
+		if len(c.Guide) != 2 || c.Guide[0] != "ollama" || c.Guide[1] != "rm" {
+			t.Errorf("ollama-models Guide = %v, want [ollama rm]", c.Guide)
+		}
 		if c.SizeBytes < 4096 {
 			t.Errorf("ollama-models size = %d, want >= 4096", c.SizeBytes)
 		}

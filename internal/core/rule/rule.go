@@ -126,6 +126,10 @@ type Rule struct {
 	// instead of file operations. No shell interpolation is performed.
 	Command []string `toml:"command"`
 
+	// Guide 是仅用于展示的官方命令（argv 数组），供 measure_only 项引导用户在终端执行。
+	// CachePal 永不执行它：不经过 shell，也不进入 policy→clean 删除流水线。
+	Guide []string `toml:"guide"`
+
 	// Hook is an optional name linking this rule to a clean.Hook registered
 	// in Go code (e.g. "npm"). This is the stable bridge between declarative
 	// data and procedural logic: rules without a hook need no Go code, rules

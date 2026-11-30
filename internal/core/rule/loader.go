@@ -182,6 +182,13 @@ func (r *Registry) Validate() []ValidationError {
 			}
 		}
 
+		// 展示用官方命令（guide）同样不经 shell，逐元素校验，与 command 使用同一规则。
+		for _, a := range ru.Guide {
+			if !safeArgvElement(a) {
+				errs = append(errs, ValidationError{RuleID: ru.ID, Field: "guide", Msg: fmt.Sprintf("element %q contains shell metacharacters", a)})
+			}
+		}
+
 		// Structurally non-selectable rules must not be command-based.
 		// Protected/unknown/measure_only are display-or-guidance-only: they are
 		// never offered as cleanup, so a command there is a rule-authoring error.

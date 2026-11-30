@@ -67,3 +67,5 @@ data_type = "model"
 impact = "local LLM weights; large but re-downloadable. Shown for awareness, never auto-deleted"
 paths = ["~/.ollama/models"]
 mode = "contents"
+# 展示给用户的官方命令（argv 数组，CachePal 永不执行）。模型名由用户在终端自行补充。
+guide = ["ollama", "rm"]
