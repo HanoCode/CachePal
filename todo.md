@@ -140,7 +140,10 @@ SenseScrub 最聪明的设计，CachePal 应直接采纳：
 - [x] **硬链接去重**（unix 已实现；Windows 因标准库不暴露文件索引暂未去重，见 hardlink_windows.go）：同一 inode 多路径只统计一次（避免重复计数，也避免重复删）
 - [ ] **磁盘概览**：总/已用/可用，首页概览用
 - [x] **有界并行 + 可取消**：worker 上界为 8（sem），ctx 取消在扫描前与 worker 内部均生效（TestScanHonoursCancellation）；UI 取消由 services 层传入 t.ctx 打通
-- [ ] **FAKE_ROOT 固定夹具**：全路径指向假根，测试不碰真实数据（对齐 testdata/fakeroot）
+- [x] **FAKE_ROOT 固定夹具**：`internal/fakeroot`（Go 忽略 testdata 目录，故不放 testdata/）——
+  固定目录树 + 端到端测试（LoadBuiltin + Scan 在假根上运行，不碰真实数据）
+  - 顺带修复同类缺陷：`~/.claude`、`~/.codex` 整目录保护导致 logs/cache 在测量前被拒收，
+    已收窄为保护会话/配置/密钥等子路径（与 ollama 同类）
 
 **参考实现**
 - `internal/scan/scan.go`（761 行，最大的单文件）— 有界 worker、可取消、不跟随链接
