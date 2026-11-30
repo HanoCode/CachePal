@@ -262,6 +262,9 @@ func measurePath(path string) (size int64, count int) {
 		return info.Size(), 1
 	}
 
+	// seen 记录已计入的硬链接 inode：同一份数据的多个硬链接只计一次大小与数量，
+	// 避免重复计入可回收空间。
+	seen := make(map[string]bool)
 	_ = filepath.WalkDir(path, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil // skip unreadable entries
@@ -270,12 +273,21 @@ func measurePath(path string) (size int64, count int) {
 			count++
 			return nil // don't follow
 		}
-		count++
-		if !d.IsDir() {
-			if fi, err := d.Info(); err == nil {
-				size += fi.Size()
-			}
+		if d.IsDir() {
+			count++
+			return nil
 		}
+		fi, infoErr := d.Info()
+		if infoErr == nil {
+			if key, ok := hardLinkKey(fi); ok {
+				if seen[key] {
+					return nil // 同一 inode 已计入
+				}
+				seen[key] = true
+			}
+			size += fi.Size()
+		}
+		count++
 		return nil
 	})
 	return size, count
