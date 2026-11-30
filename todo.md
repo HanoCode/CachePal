@@ -124,6 +124,10 @@ SenseScrub 最聪明的设计，CachePal 应直接采纳：
 - [ ] **`measure_only` 风险**：Ollama blobs/manifests 有 digest 索引、被多 tag 共享、
   硬链接层被多工具引用 —— 手删会破坏索引或误删保留模型
 - [ ] 本体只做**只读测量** + **引导用户在终端跑官方命令**（`ollama rm` / `hf cache rm`）
+  - 设计：measure_only 项在 UI 展示「复制命令」，命令以 argv 数组声明（不经 shell），CachePal 永不执行它
+  - 不能复用 `command` 字段：loader 禁止不可选风险规则带 `command`。需新增仅用于展示的 `guide` 字段，校验时复用 `safeArgvElement`
+  - Ollama：`ollama rm <model>`；Hugging Face：`hf cache rm`（由用户在终端确认后执行）
+  - 状态：设计已记录，尚未实现
 - [ ] 在 domain 层就设为结构性不可勾选，**从根上杜绝**它进入 policy→clean 删除流水线
 - [ ] 同理处理 Hugging Face / LM Studio / oMLX / 共享 blob 层
 
@@ -133,7 +137,7 @@ SenseScrub 最聪明的设计，CachePal 应直接采纳：
 
 ## 七、扫描健壮性与去重
 
-- [ ] **硬链接去重**：同一 inode 多路径只统计一次（避免重复计数，也避免重复删）
+- [x] **硬链接去重**（unix 已实现；Windows 因标准库不暴露文件索引暂未去重，见 hardlink_windows.go）：同一 inode 多路径只统计一次（避免重复计数，也避免重复删）
 - [ ] **磁盘概览**：总/已用/可用，首页概览用
 - [ ] **有界并行 + 可取消**：CachePal 已有，确认 worker 上界与 UI 取消打通
 - [ ] **FAKE_ROOT 固定夹具**：全路径指向假根，测试不碰真实数据（对齐 testdata/fakeroot）
