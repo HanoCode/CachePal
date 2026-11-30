@@ -28,7 +28,7 @@ func cand(id string, risk rule.Risk, paths ...string) scan.Candidate {
 // TestNonSelectableRisksSkipped 验证不可选风险即使授予能力也被跳过。
 func TestNonSelectableRisksSkipped(t *testing.T) {
 	home := t.TempDir()
-	a := New(safety.NewPolicy(home, nil, nil, false), map[Capability]bool{CapDeleteSensitive: true})
+	a := New(safety.NewPolicy(home, nil, nil, nil, false), map[Capability]bool{CapDeleteSensitive: true})
 	cands := []scan.Candidate{
 		cand("p", rule.RiskProtected, mkCache(t, home, "P")),
 		cand("u", rule.RiskUnknown, mkCache(t, home, "U")),
@@ -49,7 +49,7 @@ func TestNonSelectableRisksSkipped(t *testing.T) {
 func TestSensitiveGate(t *testing.T) {
 	home := t.TempDir()
 	dir := mkCache(t, home, "Sess")
-	sp := safety.NewPolicy(home, nil, nil, false)
+	sp := safety.NewPolicy(home, nil, nil, nil, false)
 	c := cand("s", rule.RiskSensitive, dir)
 
 	cases := []struct {
@@ -79,7 +79,7 @@ func TestProtectedFilenameDenied(t *testing.T) {
 	if err := os.WriteFile(f, []byte("{}"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	a := New(safety.NewPolicy(home, nil, nil, false), nil)
+	a := New(safety.NewPolicy(home, nil, nil, nil, false), nil)
 	ok, skipped := a.AuthorizeAll([]scan.Candidate{cand("c", rule.RiskSafe, f)}, false)
 	if len(ok) != 0 || len(skipped) != 1 {
 		t.Fatalf("受保护文件名应被拒绝: ok=%d skipped=%d", len(ok), len(skipped))
@@ -94,7 +94,7 @@ func TestProtectedExtensionDenied(t *testing.T) {
 	if err := os.WriteFile(f, []byte("w"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	a := New(safety.NewPolicy(home, nil, nil, false), nil)
+	a := New(safety.NewPolicy(home, nil, nil, nil, false), nil)
 	ok, _ := a.AuthorizeAll([]scan.Candidate{cand("m", rule.RiskSafe, f)}, false)
 	if len(ok) != 0 {
 		t.Fatal("受保护模型扩展名应被拒绝")
@@ -121,7 +121,7 @@ func TestSymlinkDenied(t *testing.T) {
 	if err := os.Symlink(target, link); err != nil {
 		t.Fatal(err)
 	}
-	a := New(safety.NewPolicy(home, nil, nil, false), nil)
+	a := New(safety.NewPolicy(home, nil, nil, nil, false), nil)
 	ok, _ := a.AuthorizeAll([]scan.Candidate{cand("l", rule.RiskSafe, link)}, false)
 	if len(ok) != 0 {
 		t.Fatal("符号链接应被拒绝")
@@ -133,7 +133,7 @@ func TestSymlinkDenied(t *testing.T) {
 func TestRecentlyModifiedNotBlocked(t *testing.T) {
 	home := t.TempDir()
 	dir := mkCache(t, home, "Recent")
-	a := New(safety.NewPolicy(home, nil, nil, false), nil)
+	a := New(safety.NewPolicy(home, nil, nil, nil, false), nil)
 	ok, _ := a.AuthorizeAll([]scan.Candidate{cand("r", rule.RiskConfirm, dir)}, false)
 	if len(ok) != 1 {
 		t.Fatal("最近修改的项不应因 recency 被拒绝")

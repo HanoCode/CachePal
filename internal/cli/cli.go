@@ -79,7 +79,7 @@ func newEngine() (*engine, error) {
 		return nil, fmt.Errorf("加载内置规则: %w", err)
 	}
 	home, _ := os.UserHomeDir()
-	policy := safety.NewPolicy(home, reg.Protected, nil, false)
+	policy := safety.NewPolicy(home, reg.Protected, nil, nil, false)
 	g := guard.New(guard.Config{})
 	return &engine{
 		reg:      reg,

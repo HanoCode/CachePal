@@ -14,6 +14,7 @@ type SourceDTO struct {
 	Name     string    `json:"name"`
 	Icon     string    `json:"icon"` // lucide icon key; mapped in the view
 	Category string    `json:"category"`
+	Vendor   string    `json:"vendor"`
 	Items    []ItemDTO `json:"items"`
 	WorstReg string    `json:"worstRegenerability"` // highest risk across items
 }
@@ -110,17 +111,6 @@ type HistoryDTO struct {
 	Undoable bool `json:"undoable"`
 }
 
-// categoryFor maps a rule to a sidebar category by its data type / risk.
-// This is presentational grouping, not a domain decision.
-func categoryFor(dt string) string {
-	switch dt {
-	case "session":
-		return "agents"
-	default:
-		return "devtools"
-	}
-}
-
 // regenerabilityFor maps a core Risk onto the frontend's single delete-risk
 // axis. safe → regenerable (auto rebuilt); sensitive/regret → redownload
 // (re-fetchable but costly); confirm/unknown → destructive (gone for good).
@@ -178,7 +168,8 @@ func toSummary(plan *scan.Plan, scannedAt string) SummaryDTO {
 				ID:       c.RuleID,
 				Name:     c.Name,
 				Icon:     iconFor(string(c.Kind)),
-				Category: categoryFor(string(c.Kind)),
+				Category: c.Category,
+				Vendor:   c.Vendor,
 			}
 			bySource[c.RuleID] = src
 			order = append(order, c.RuleID)

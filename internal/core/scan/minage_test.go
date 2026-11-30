@@ -37,7 +37,7 @@ func TestWithMinAgeSkipsRecentEntries(t *testing.T) {
 		{ID: "old-cache", Name: "Old", Risk: rule.RiskSafe, Mode: rule.PathModeContents,
 			Kind: rule.KindDepCache, Paths: []string{"~/Library/Caches/OldApp"}},
 	}}
-	policy := safety.NewPolicy(home, reg.Protected, nil, false)
+	policy := safety.NewPolicy(home, reg.Protected, nil, nil, false)
 
 	// 7 天窗口：RecentApp 被排除，OldApp 保留。
 	plan, err := New(reg, policy, home).WithMinAge(7).Scan(context.Background())

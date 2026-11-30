@@ -40,7 +40,7 @@ func TestScanHonoursCancellation(t *testing.T) {
 		t.Fatalf("invalid registry: %v", errs)
 	}
 
-	policy := safety.NewPolicy(home, reg.Protected, nil, false)
+	policy := safety.NewPolicy(home, reg.Protected, nil, nil, false)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel() // 进入扫描前就已取消

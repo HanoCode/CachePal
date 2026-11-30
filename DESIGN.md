@@ -93,40 +93,13 @@ worktree / model / config / credential / other`）用中性 pill 展示，只描
 
 ## 4. 设计 Token
 
-CSS 变量 + 语义层，React 侧只引用语义 token。暗色为主，浅色可切。
+权威来源是 `frontend/src/styles/tokens.css`（语义变量）和 `globals.css`（映射到 Tailwind）。本节只是摘要，冲突时以代码为准。
 
-```css
-:root[data-theme="dark"] {
-  /* 表面：3 级足够 */
-  --bg:            #0d0f12;
-  --surface:       #14171c;
-  --surface-2:     #1b1f26;   /* hover / 输入框 / 表头 */
-  --border:        #262b33;
-  --border-strong: #343a44;
-
-  --text:          #e6e8ec;
-  --text-secondary:#9aa2ae;
-  --text-muted:    #5f6773;
-
-  /* 品牌蓝：只用于主操作和焦点，不用于风险 */
-  --accent:        #4f8cff;
-  --accent-hover:  #6b9dff;
-  --accent-soft:   rgba(79,140,255,.12);
-
-  /* 可再生性（仅此三个，命名=语义） */
-  --regenerable:      #3fb950;  --regenerable-bg:  rgba(63,185,80,.12);
-  --re-download:      #d29922;  --re-download-bg:  rgba(210,153,34,.12);
-  --destructive:      #f85149;  --destructive-bg:  rgba(248,81,73,.12);
-
-  /* 间距 4 的倍数；圆角两级 */
-  --r-sm: 6px; --r-md: 10px; --r-lg: 14px;
-  --space-1:4px; --space-2:8px; --space-3:12px;
-  --space-4:16px; --space-5:24px; --space-6:32px;
-
-  --font-ui: -apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
-  --font-mono: ui-monospace,"SF Mono","Cascadia Code",monospace;
-}
-```
+- 默认浅色（`:root`），暗色为 `[data-theme="dark"]`，可切换。
+- 变量命名以代码为准：`--redownload`（不是 `--re-download`），`--radius-sm/md/lg`（不是 `--r-sm`），`--space-1` 至 `--space-10`，`--text-2xs` 至 `--text-3xl`，`--control-h*`、`--row-h*`。
+- 风险色仅三个：`--regenerable`、`--redownload`、`--destructive`，各自带 `-soft` 底，透明度 0.12。
+- 次要文字：暗色 `--text-muted` 为 `#8a919d`，浅色为 `#6b6b70`，在 bg 与 surface 上对比度均 ≥ 4.5:1（已用 WCAG 公式核对）。
+- 字体：`--font-ui` 系统栈，`--font-mono` 用于数字和路径。
 
 约束：
 - 主操作**永远只有一个** accent 按钮（底栏"清理"），其余为描边或纯文字按钮。
@@ -222,6 +195,18 @@ frontend/src/
 ——所有数据经 Wails bindings 来自真实文件系统扫描。
 
 ---
+
+## 8.1 现状偏差与新增约束（2026-11-30 盘点）
+
+- **UI 基础件**：依赖中没有 Radix / shadcn，SettingsModal、UpdateDialog、Drawer 均为手写。§7 要求 dialog 的 a11y 行为由 Radix/shadcn 提供，当前不满足。二选一并记入 todo.md：引入 Radix Dialog；或登记为例外，并补齐焦点陷阱、Esc 关闭、焦点归还。
+- **Tailwind**：已在 devDependencies 中，§8 中「无 Tailwind」的描述已过时。
+- **§0 已完成项**：默认窗口 1180×760、最小 960×620（internal/app/app.go）；@wailsio/runtime 已固定为 3.0.0-beta.27。
+- **在线更新约束（新增）**：
+  - 更新源必须是 HTTPS。安装包必须通过 SHA-256 校验，缺失校验值时拒绝安装。
+  - 只有正式版本（x.y.z，无预发布后缀）参与自动替换。版本为 dev 的构建只显示状态，不检查更新。
+  - 自动检查每 24 小时一次，可在设置「自动检查更新」中关闭。
+  - 发现新版本后自动下载，但替换程序必须由用户点击「立即重启更新」触发，不静默安装。
+  - Windows 通过把旧 exe 改名为 .old 再放入新版完成替换，.old 在下次启动时删除。
 
 ## 9. 落地顺序
 

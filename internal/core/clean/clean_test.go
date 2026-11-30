@@ -8,8 +8,8 @@ import (
 
 	"github.com/HanoCode/CachePal/internal/core/identity"
 	"github.com/HanoCode/CachePal/internal/core/rule"
-	"github.com/HanoCode/CachePal/internal/core/scan"
 	"github.com/HanoCode/CachePal/internal/core/safety"
+	"github.com/HanoCode/CachePal/internal/core/scan"
 	"github.com/HanoCode/CachePal/internal/core/trash"
 )
 
@@ -38,8 +38,8 @@ func (f *fakeTrash) Move(ctx context.Context, paths []string) ([]trash.Entry, er
 	}
 	return out, nil
 }
-func (f *fakeTrash) Name() string     { return "fake" }
-func (f *fakeTrash) Available() bool  { return f.available }
+func (f *fakeTrash) Name() string    { return "fake" }
+func (f *fakeTrash) Available() bool { return f.available }
 
 // newCandidate builds a candidate with a fresh identity snapshot so the TOCTOU
 // check passes.
@@ -65,7 +65,7 @@ func TestDryRunDoesNotDelete(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	policy := safety.NewPolicy(home, nil, nil, false)
+	policy := safety.NewPolicy(home, nil, nil, nil, false)
 	cand := scan.Candidate{
 		RuleID: "t", Paths: []string{target}, SizeBytes: 1024, Risk: rule.RiskSafe,
 	}
@@ -99,7 +99,7 @@ func TestNonSelectableRiskRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	policy := safety.NewPolicy(home, nil, nil, false)
+	policy := safety.NewPolicy(home, nil, nil, nil, false)
 	for _, r := range []rule.Risk{rule.RiskMeasureOnly, rule.RiskProtected, rule.RiskUnknown} {
 		cand := newCandidate(t, target)
 		cand.Risk = r
@@ -132,7 +132,7 @@ func TestProtectedPathRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	policy := safety.NewPolicy(home, []string{"~/.ssh"}, nil, false)
+	policy := safety.NewPolicy(home, []string{"~/.ssh"}, nil, nil, false)
 	cand := scan.Candidate{
 		RuleID: "evil", Paths: []string{protected}, SizeBytes: 1, Risk: rule.RiskSafe,
 	}
@@ -160,7 +160,7 @@ func TestTrashUnavailableRefusesToDelete(t *testing.T) {
 	if err := os.WriteFile(f, make([]byte, 512), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	policy := safety.NewPolicy(home, nil, nil, false)
+	policy := safety.NewPolicy(home, nil, nil, nil, false)
 	cand := newCandidate(t, f)
 
 	results := NewLocal(policy, &fakeTrash{available: false}).Execute(context.Background(), []scan.Candidate{cand}, false, MethodTrash)
@@ -180,7 +180,7 @@ func TestTwoPhaseDeleteMovesUnchanged(t *testing.T) {
 	if err := os.WriteFile(f, make([]byte, 512), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	policy := safety.NewPolicy(home, nil, nil, false)
+	policy := safety.NewPolicy(home, nil, nil, nil, false)
 	ft := &fakeTrash{available: true}
 	cand := newCandidate(t, f)
 
@@ -213,7 +213,7 @@ func TestIdentityDriftAbortsOnlyThatPath(t *testing.T) {
 	if err := os.WriteFile(bad, make([]byte, 256), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	policy := safety.NewPolicy(home, nil, nil, false)
+	policy := safety.NewPolicy(home, nil, nil, nil, false)
 	cand := newCandidate(t, good, bad)
 
 	// Simulate drift: replace bad's identity with one from a different file.
@@ -286,7 +286,7 @@ func TestUndoRestoresMovedFiles(t *testing.T) {
 	if err := os.WriteFile(f, []byte("data"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	policy := safety.NewPolicy(home, nil, nil, false)
+	policy := safety.NewPolicy(home, nil, nil, nil, false)
 	cand := newCandidate(t, f)
 
 	results := NewLocal(policy, undoTrash{}).Execute(context.Background(), []scan.Candidate{cand}, false, MethodTrash)
@@ -321,7 +321,7 @@ func TestUndoReportsMissingTrashCopy(t *testing.T) {
 		Moved:  []trash.Entry{{OriginalPath: f, TrashedName: f + ".trashed"}},
 	}}
 	// The trashed copy does not exist (bin was emptied).
-	rep := NewLocal(safety.NewPolicy(home, nil, nil, false), undoTrash{}).Undo(results)
+	rep := NewLocal(safety.NewPolicy(home, nil, nil, nil, false), undoTrash{}).Undo(results)
 	if len(rep.Missing) != 1 || rep.Missing[0] != f {
 		t.Fatalf("missing = %+v, want [%s]", rep.Missing, f)
 	}
@@ -335,7 +335,7 @@ func TestNilTrashFailsClosed(t *testing.T) {
 	if err := os.WriteFile(f, make([]byte, 64), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	policy := safety.NewPolicy(home, nil, nil, false)
+	policy := safety.NewPolicy(home, nil, nil, nil, false)
 	cand := newCandidate(t, f)
 	results := NewLocal(policy, nil).Execute(context.Background(), []scan.Candidate{cand}, false, MethodTrash)
 	if len(results) != 1 || results[0].Err == nil {

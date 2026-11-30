@@ -51,12 +51,17 @@ export interface CacheItem {
   defaultChecked?: boolean;
 }
 
+/** 汇总页分组的归属大类，由规则的 category 字段决定（见 internal/core/rule/rules）。 */
+export type SourceCategory = "agent" | "devenv" | "devtool" | "browser" | "system" | "other";
+
 /** A source row aggregates its child items. */
 export interface CacheSource {
   id: string;
   name: string;
   icon: string; // lucide icon key; mapped in the view
-  category: "agents" | "devtools" | "system" | "browser";
+  category: SourceCategory;
+  /** 品牌标识（如 claude、codex、vscode），用于取 logo；无品牌时为空字符串。 */
+  vendor: string;
   items: CacheItem[];
   /** Highest regenerability across items (drives the row badge). */
   worstRegenerability: Regenerability;
@@ -143,4 +148,8 @@ export interface Settings {
   confirmPolicy: ConfirmPolicy;
   /** Scan system-level caches (needs elevation). */
   scanSystemCaches: boolean;
+
+  // Updates
+  /** 每天自动检查一次更新。 */
+  autoCheckUpdates: boolean;
 }

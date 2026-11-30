@@ -34,6 +34,7 @@ func Run(assets embed.FS) {
 	// 保留天数、自定义规则目录）由设置驱动，每次 Scan/Clean 读取最新值。
 	settingsSvc := &services.SettingsService{}
 	taskSvc := &services.TaskService{Settings: settingsSvc}
+	updateSvc := &services.UpdateService{Settings: settingsSvc}
 
 	wailsApp := application.New(application.Options{
 		Name:        "CachePal",
@@ -41,6 +42,7 @@ func Run(assets embed.FS) {
 		Services: []application.Service{
 			application.NewService(taskSvc),
 			application.NewService(settingsSvc),
+			application.NewService(updateSvc),
 		},
 		Assets: application.AssetOptions{
 			Handler: application.AssetFileServerFS(assets),

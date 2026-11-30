@@ -97,6 +97,11 @@ type Policy struct {
 	// path or lies under one.
 	Protected []string
 
+	// ProtectedPaths are prefix-matched paths that must never be scanned,
+	// measured, or deleted. A candidate is rejected if its path starts
+	// with one of these prefixes. More flexible than exact Protected match.
+	ProtectedPaths []string
+
 	// DenyGlobs are patterns (matched against the cleaned absolute path)
 	// that must never be deleted regardless of which rule produced them.
 	// Used for system-critical locations.
@@ -109,21 +114,30 @@ type Policy struct {
 
 	// protectedSet, denyCompiled are derived for fast lookup.
 	protectedSet map[string]bool
+	// protectedPathsSet is a slice of prefix strings for fast under-check.
+	protectedPathsSet []string
 }
 
 // NewPolicy builds a Policy. home is the user's home directory (injected for
-// testability); protected and denyGlobs may contain "~".
-func NewPolicy(home string, protected, denyGlobs []string, allowSymlinks bool) *Policy {
+// testability); protected, protectedPaths and denyGlobs may contain "~".
+func NewPolicy(home string, protected, protectedPaths, denyGlobs []string, allowSymlinks bool) *Policy {
 	p := &Policy{
-		Protected:     make([]string, 0, len(protected)),
-		DenyGlobs:     make([]string, 0, len(denyGlobs)),
-		AllowSymlinks: allowSymlinks,
-		protectedSet:  make(map[string]bool, len(protected)),
+		Protected:       make([]string, 0, len(protected)),
+		ProtectedPaths:  make([]string, 0, len(protectedPaths)),
+		DenyGlobs:       make([]string, 0, len(denyGlobs)),
+		AllowSymlinks:   allowSymlinks,
+		protectedSet:    make(map[string]bool, len(protected)+len(protectedPaths)),
+		protectedPathsSet: make([]string, 0, len(protectedPaths)),
 	}
 	for _, s := range protected {
 		abs := expandHome(s, home)
 		p.Protected = append(p.Protected, abs)
 		p.protectedSet[abs] = true
+	}
+	for _, s := range protectedPaths {
+		abs := expandHome(s, home)
+		p.ProtectedPaths = append(p.ProtectedPaths, abs)
+		p.protectedPathsSet = append(p.protectedPathsSet, abs)
 	}
 	for _, s := range denyGlobs {
 		p.DenyGlobs = append(p.DenyGlobs, expandHome(s, home))
@@ -145,6 +159,13 @@ func (p *Policy) Check(target string) error {
 	for _, prot := range p.Protected {
 		if isUnder(clean, prot) {
 			return fmt.Errorf("refusing to touch %q: under protected %q", clean, prot)
+		}
+	}
+
+	// Under a protected path prefix.
+	for _, prot := range p.ProtectedPaths {
+		if strings.HasPrefix(clean, prot) {
+			return fmt.Errorf("refusing to touch %q: under protected path %q", clean, prot)
 		}
 	}
 

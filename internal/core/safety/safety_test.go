@@ -11,7 +11,7 @@ import (
 // no matter which directory it sits in. This is the file-name-level deny-list
 // that complements the path-level deny-list.
 func TestJudgeProtectedBasename(t *testing.T) {
-	p := NewPolicy(t.TempDir(), nil, nil, false)
+	p := NewPolicy(t.TempDir(), nil, nil, nil, false)
 	old := time.Now().Add(-48 * time.Hour) // old enough to pass the recency guard
 
 	for _, name := range []string{".credentials.json", "id_rsa", "auth.json", ".env", "CLAUDE.md"} {
@@ -24,7 +24,7 @@ func TestJudgeProtectedBasename(t *testing.T) {
 
 // TestJudgeProtectedExtension confirms model-weight extensions are denied.
 func TestJudgeProtectedExtension(t *testing.T) {
-	p := NewPolicy(t.TempDir(), nil, nil, false)
+	p := NewPolicy(t.TempDir(), nil, nil, nil, false)
 	old := time.Now().Add(-48 * time.Hour)
 
 	for _, name := range []string{"model.safetensors", "weights.ckpt", "layer.pt", "net.onnx", "llama.gguf"} {
@@ -39,7 +39,7 @@ func TestJudgeProtectedExtension(t *testing.T) {
 // window is NeedsReview (not Denied) — it must not be default-selected, but it
 // is still selectable. This is the "user may still be working in it" guard.
 func TestJudgeRecencyNeedsReview(t *testing.T) {
-	p := NewPolicy(t.TempDir(), nil, nil, false)
+	p := NewPolicy(t.TempDir(), nil, nil, nil, false)
 	recent := time.Now().Add(-1 * time.Hour)
 
 	verdict, reason := p.Judge("/cache/regenerable.tmp", recent)
@@ -57,7 +57,7 @@ func TestJudgeRecencyNeedsReview(t *testing.T) {
 // TestProtectedNameBeatsRecency confirms a protected basename is Denied even
 // if it was modified recently — the hard block wins over the soft guard.
 func TestProtectedNameBeatsRecency(t *testing.T) {
-	p := NewPolicy(t.TempDir(), nil, nil, false)
+	p := NewPolicy(t.TempDir(), nil, nil, nil, false)
 	now := time.Now()
 	if v, _ := p.Judge("/cache/.env", now); v != VerdictDenied {
 		t.Errorf("Judge(recent .env) = %v, want Denied (hard block must win)", v)
@@ -80,7 +80,7 @@ func TestSymlinkJailBroken(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	p := NewPolicy(root, nil, nil, false)
+	p := NewPolicy(root, nil, nil, nil, false)
 
 	broken, err := p.SymlinkJailBroken(root, filepath.Join(cache, "secret"))
 	if err != nil {
@@ -109,7 +109,7 @@ func TestSymlinkJailBroken(t *testing.T) {
 func TestSymlinkJailRejectsOutsideRoot(t *testing.T) {
 	root := t.TempDir()
 	other := t.TempDir()
-	p := NewPolicy(root, nil, nil, false)
+	p := NewPolicy(root, nil, nil, nil, false)
 	if _, err := p.SymlinkJailBroken(root, other); err == nil {
 		t.Error("SymlinkJailBroken with candidate outside root: want error, got nil")
 	}

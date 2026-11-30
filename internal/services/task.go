@@ -40,6 +40,8 @@ type TaskService struct {
 	// so Undo can reverse exactly one run.
 	taskRuns map[string][]clean.Result
 	history  []HistoryDTO
+	// childRefs 保存最近一次 ListChildren 登记的子项快照（键 -> 快照）。清理时只信任这里。
+	childRefs map[string]childRef
 }
 
 var _ interface {
@@ -125,9 +127,9 @@ func newPolicy() *safety.Policy {
 	if err != nil {
 		// Fall back to an empty protected list; safety still enforces its
 		// built-in protected-names/paths blocklists.
-		return safety.NewPolicy(homeDir(), nil, nil, false)
+		return safety.NewPolicy(homeDir(), nil, nil, nil, false)
 	}
-	return safety.NewPolicy(homeDir(), reg.Protected, nil, false)
+	return safety.NewPolicy(homeDir(), reg.Protected, nil, nil, false)
 }
 
 // Task event names pushed to the frontend. Task-scoped payloads avoid
@@ -194,6 +196,8 @@ func (t *TaskService) Scan() SummaryDTO {
 
 	t.mu.Lock()
 	t.lastPlan = plan
+	// 新扫描会替换候选集，旧的子项快照必须作废。
+	t.childRefs = map[string]childRef{}
 	t.mu.Unlock()
 
 	summary := toSummary(plan, scannedAt)
@@ -201,7 +205,7 @@ func (t *TaskService) Scan() SummaryDTO {
 	return summary
 }
 
-// selectedCandidates resolves the checked item IDs against the last scan plan.
+// selectedCandidates 把勾选的键解析为候选。规则键整条清理；子项键只接受已登记的快照。
 func (t *TaskService) selectedCandidates(ids []string) []scan.Candidate {
 	t.mu.Lock()
 	plan := t.lastPlan
@@ -209,16 +213,22 @@ func (t *TaskService) selectedCandidates(ids []string) []scan.Candidate {
 	if plan == nil {
 		return nil
 	}
-	want := make(map[string]bool, len(ids))
+	whole := make(map[string]bool, len(ids))
+	var childKeys []string
 	for _, id := range ids {
-		want[id] = true
+		if isChildKey(id) {
+			childKeys = append(childKeys, id)
+		} else {
+			whole[id] = true
+		}
 	}
 	var out []scan.Candidate
 	for _, c := range plan.Candidates {
-		if want[c.RuleID] {
+		if whole[c.RuleID] {
 			out = append(out, c)
 		}
 	}
+	out = append(out, t.selectedFromChildKeys(plan, childKeys, whole)...)
 	return out
 }
 

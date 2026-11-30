@@ -97,7 +97,7 @@ func TestScanMeasuresAndRespectsSafety(t *testing.T) {
 		t.Fatalf("test registry invalid: %v", errs)
 	}
 
-	policy := safety.NewPolicy(home, reg.Protected, nil, false)
+	policy := safety.NewPolicy(home, reg.Protected, nil, nil, false)
 	plan, err := New(reg, policy, home).Scan(context.Background())
 	if err != nil {
 		t.Fatalf("scan: %v", err)
@@ -158,7 +158,7 @@ func TestContentsScanExcludesProtectedBasename(t *testing.T) {
 		t.Fatalf("invalid registry: %v", errs)
 	}
 
-	policy := safety.NewPolicy(home, reg.Protected, nil, false)
+	policy := safety.NewPolicy(home, reg.Protected, nil, nil, false)
 	plan, err := New(reg, policy, home).Scan(context.Background())
 	if err != nil {
 		t.Fatalf("scan: %v", err)
@@ -204,7 +204,7 @@ func TestContentsScanExcludesProtectedModelExtension(t *testing.T) {
 			},
 		},
 	}
-	policy := safety.NewPolicy(home, reg.Protected, nil, false)
+	policy := safety.NewPolicy(home, reg.Protected, nil, nil, false)
 	plan, err := New(reg, policy, home).Scan(context.Background())
 	if err != nil {
 		t.Fatalf("scan: %v", err)
@@ -257,7 +257,7 @@ func TestGenericRootDoesNotDoubleCount(t *testing.T) {
 		t.Fatalf("invalid: %v", errs)
 	}
 
-	policy := safety.NewPolicy(home, reg.Protected, nil, false)
+	policy := safety.NewPolicy(home, reg.Protected, nil, nil, false)
 	plan, err := New(reg, policy, home).Scan(context.Background())
 	if err != nil {
 		t.Fatalf("scan: %v", err)

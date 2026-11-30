@@ -6,8 +6,8 @@ import (
 	"testing"
 
 	"github.com/HanoCode/CachePal/internal/core/rule"
-	"github.com/HanoCode/CachePal/internal/core/scan"
 	"github.com/HanoCode/CachePal/internal/core/safety"
+	"github.com/HanoCode/CachePal/internal/core/scan"
 )
 
 func resetHooks() {
@@ -35,7 +35,7 @@ func TestRegisterAndLookupHook(t *testing.T) {
 		t.Fatalf("RegisteredHooks() = %v, want [demo]", names)
 	}
 
-	policy := safety.NewPolicy(t.TempDir(), nil, nil, false)
+	policy := safety.NewPolicy(t.TempDir(), nil, nil, nil, false)
 	cand := scan.Candidate{RuleID: "t", HookName: "demo"}
 	if err := preCheckCandidate(context.Background(), cand, policy); err != nil {
 		t.Fatalf("preCheckCandidate: %v", err)
@@ -55,7 +55,7 @@ func TestHookVetoIsolation(t *testing.T) {
 		return veto
 	}})
 
-	policy := safety.NewPolicy(t.TempDir(), nil, nil, false)
+	policy := safety.NewPolicy(t.TempDir(), nil, nil, nil, false)
 	ex := NewLocal(policy, &fakeTrash{available: true})
 
 	targeted := scan.Candidate{RuleID: "a", HookName: "veto", Risk: rule.RiskSafe}
@@ -94,7 +94,7 @@ func TestPreCheckOnlyCannotBypassSafety(t *testing.T) {
 
 	home := t.TempDir()
 	protected := home
-	policy := safety.NewPolicy(home, []string{protected}, nil, false)
+	policy := safety.NewPolicy(home, []string{protected}, nil, nil, false)
 	cand := scan.Candidate{RuleID: "x", HookName: "bypass", Paths: []string{protected}, Risk: rule.RiskSafe}
 
 	results := NewLocal(policy, &fakeTrash{available: true}).Execute(context.Background(), []scan.Candidate{cand}, true, MethodTrash)

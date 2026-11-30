@@ -163,10 +163,20 @@ func (r *Registry) Validate() []ValidationError {
 		// "mode" is required only for pure path-based rules.
 		hasPaths := len(ru.Paths) > 0
 		hasCommand := ru.IsCommandBased()
-		if !hasPaths && !hasCommand {
+		hasDiscover := ru.IsDiscovered()
+		if !hasPaths && !hasCommand && !hasDiscover {
 			errs = append(errs, ValidationError{RuleID: ru.ID, Field: "paths/command", Msg: "at least one is required"})
 		}
-		if hasPaths && !hasCommand && ru.Mode == "" {
+		if hasDiscover {
+			// 发现式规则必须同时给出搜索根、标记文件与子目录；且不能与 paths/command 混用。
+			if len(ru.DiscoverRoots) == 0 || ru.DiscoverMarker == "" || ru.DiscoverSubdir == "" {
+				errs = append(errs, ValidationError{RuleID: ru.ID, Field: "discover", Msg: "requires discover_roots, discover_marker and discover_subdir"})
+			}
+			if hasPaths || hasCommand {
+				errs = append(errs, ValidationError{RuleID: ru.ID, Field: "discover", Msg: "cannot be combined with paths or command"})
+			}
+		}
+		if (hasPaths || hasDiscover) && !hasCommand && ru.Mode == "" {
 			errs = append(errs, ValidationError{RuleID: ru.ID, Field: "mode", Msg: "is required for path-based rules"})
 		}
 		if hasPaths && ru.Mode != "" && ru.Mode != PathModeContents && ru.Mode != PathModeWhole && ru.Mode != PathModeGlob {

@@ -284,3 +284,18 @@ SenseScrub 在 GUI 之前先把 CLI 跑通，价值是**不依赖 GUI 即可验�
 - [ ] **autoUpdateRules**：无更新机制
 - [ ] **scanSystemCaches**：无系统级规则，开关暂无内容可扫
 - [ ] policy 预算记账（第四节剩余）
+
+## 十二、在线更新与发布 —— 待办（2026-11-30 盘点）
+
+- [ ] 在 Windows 实机跑通「检查 → 下载 → 替换 → 重启 → 删除 .old」全链路。scripts/test-update.ps1 与 .sh 尚未实际运行。
+- [ ] internal/update 单测：Newer / Released / parse 的版本比较，SHA-256 不一致，缺校验值，Install 失败时回滚。
+- [ ] UpdateDialog：补焦点陷阱、Esc 关闭、焦点归还（DESIGN §7）。
+- [ ] 产物名不一致：Taskfile 的 APP_NAME 为 cachepal，产物是 bin/cachepal.exe，而脚本与 release.yml 曾写成 CachePal.exe（Windows 大小写不敏感，可能侥幸通过）。已统一为 cachepal.exe，需实际构建确认。
+- [ ] macOS 自动更新未验证：.app 替换、codesign 校验、Relaunch 的 open 行为。
+- [ ] .github/workflows/release.yml 未在 GitHub Actions 实跑。目前只构建 windows amd64，未产出 arm64；发布物只有 latest.json，没有 SHA256SUMS。
+- [ ] 服务端 https://cachepal.ecod.cc/api/latest 尚未部署（接口规范见 docs/update-api.md）。
+- [ ] 设置页版本号在本地构建下显示 dev，需确认是否可接受。
+- [ ] 顶栏角标只在 found / downloading / ready 时出现，没有系统通知。
+- [ ] app.go 中每秒发出的 time 事件是模板遗留，与功能无关，可以删除。
+- [ ] README.md 的项目结构已过期，缺 cmd/、internal/cli、internal/policy、internal/update、internal/core/guard 等。
+- [ ] DESIGN §7 的 UI 基础件决策（见 DESIGN.md §8.1）。

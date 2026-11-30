@@ -1,5 +1,5 @@
 /** 官网地址。待确认后填入；留空时侧边栏的“官网”按钮处于禁用状态。 */
-export const OFFICIAL_SITE_URL = "";
+export const OFFICIAL_SITE_URL = "https://cachepal.ecod.cc";
 
 /**
  * 用系统默认浏览器打开外部链接。

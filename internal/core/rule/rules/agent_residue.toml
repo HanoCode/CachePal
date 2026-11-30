@@ -1,0 +1,71 @@
+# AI Agent 的日志目录（仅覆盖已在本机核实存在的目录）。
+# 会话、配置、凭据、插件目录均不在此列，且全局保护规则会拦截。
+# 日志可能含对话文本，因此与 agent-claude-logs 一样定为 sensitive：提供但不预选。
+# 未覆盖：
+#   - ~/.codex/.tmp：内含 plugins/、marketplaces/ 等插件本体，不能整目录清理，暂不提供规则。
+#   - Qoder、WorkBuddy 等其余 Agent 的缓存目录，尚未逐个核实。
+
+[[rules]]
+id = "agent-qoder-logs"
+name = "Qoder 日志"
+risk = "sensitive"
+regenerable = true
+platforms = ["darwin", "linux", "windows"]
+category = "agent"
+vendor = "qoder"
+data_type = "log"
+impact = "Qoder 运行日志。可删除，但可能含历史对话内容"
+paths = ["~/.qoder/logs"]
+mode = "contents"
+
+[[rules]]
+id = "agent-workbuddy-logs"
+name = "WorkBuddy 日志"
+risk = "sensitive"
+regenerable = true
+platforms = ["darwin", "linux", "windows"]
+category = "agent"
+vendor = "workbuddy"
+data_type = "log"
+impact = "WorkBuddy 运行日志。可删除，但可能含历史对话内容"
+paths = ["~/.workbuddy/logs"]
+mode = "contents"
+
+[[rules]]
+id = "agent-codebuddy-logs"
+name = "CodeBuddy 日志"
+risk = "sensitive"
+regenerable = true
+platforms = ["darwin", "linux", "windows"]
+category = "agent"
+vendor = "codebuddy"
+data_type = "log"
+impact = "CodeBuddy 运行日志。可删除，但可能含历史对话内容"
+paths = ["~/.codebuddy/logs"]
+mode = "contents"
+
+[[rules]]
+id = "agent-copilot-logs"
+name = "GitHub Copilot CLI 日志"
+risk = "sensitive"
+regenerable = true
+platforms = ["darwin", "linux", "windows"]
+category = "agent"
+vendor = "copilot"
+data_type = "log"
+impact = "Copilot CLI 运行日志。可删除，但可能含历史对话内容。session-state 不在此列"
+paths = ["~/.copilot/logs"]
+mode = "contents"
+
+[[rules]]
+id = "agent-opencode-logs"
+name = "OpenCode 日志"
+risk = "sensitive"
+regenerable = true
+platforms = ["darwin", "linux"]
+category = "agent"
+vendor = "opencode"
+data_type = "log"
+impact = "OpenCode 运行日志。可删除，但可能含历史对话内容"
+paths = ["~/.local/share/opencode/log"]
+mode = "contents"

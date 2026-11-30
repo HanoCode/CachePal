@@ -43,7 +43,7 @@ func wiredTask(t *testing.T, home string, mutate func(*Settings)) (*TaskService,
 	ts := &TaskService{
 		ctx:      context.Background(),
 		Settings: ss,
-		executor: clean.NewLocalWithVetoer(safety.NewPolicy(home, nil, nil, false), fakeAllTrash{available: true}, nil),
+		executor: clean.NewLocalWithVetoer(safety.NewPolicy(home, nil, nil, nil, false), fakeAllTrash{available: true}, nil),
 		taskRuns: map[string][]clean.Result{},
 	}
 	return ts, ss

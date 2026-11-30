@@ -60,7 +60,7 @@ func TestKeepRecentDaysSettingAffectsScan(t *testing.T) {
 	if got == nil || got.KeepRecentDays != 7 {
 		t.Fatalf("settings() 未读到 keepRecentDays=7: %+v", got)
 	}
-	policy := safety.NewPolicy(home, reg.Protected, nil, false)
+	policy := safety.NewPolicy(home, reg.Protected, nil, nil, false)
 	scanner := scan.New(reg, policy, home).WithMinAge(got.KeepRecentDays)
 	plan, err := scanner.Scan(context.Background())
 	if err != nil {
@@ -89,7 +89,7 @@ func TestDefaultMethodSettingDrivesExecutor(t *testing.T) {
 	_ = ss.SaveSettings(st)
 	ts := &TaskService{Settings: ss}
 
-	exec := clean.NewLocalWithVetoer(safety.NewPolicy(home, nil, nil, false), fakeTrashForWire{available: false}, nil)
+	exec := clean.NewLocalWithVetoer(safety.NewPolicy(home, nil, nil, nil, false), fakeTrashForWire{available: false}, nil)
 	cand := scan.Candidate{RuleID: "x", Paths: []string{f}, Risk: rule.RiskSafe}
 	method := clean.MethodTrash
 	if s := ts.settings(); s != nil && s.DefaultMethod == "permanent" {
@@ -104,7 +104,7 @@ func TestDefaultMethodSettingDrivesExecutor(t *testing.T) {
 	}
 
 	// trash：回收站不可用则拒绝（既有安全语义不变）。
-	execNoTrash := clean.NewLocalWithVetoer(safety.NewPolicy(home, nil, nil, false), fakeTrashForWire{available: false}, nil)
+	execNoTrash := clean.NewLocalWithVetoer(safety.NewPolicy(home, nil, nil, nil, false), fakeTrashForWire{available: false}, nil)
 	f2 := filepath.Join(home, "y.bin")
 	_ = os.WriteFile(f2, make([]byte, 64), 0o644)
 	cand2 := scan.Candidate{RuleID: "y", Paths: []string{f2}, Risk: rule.RiskSafe}

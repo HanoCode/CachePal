@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   LayoutDashboard,
-  Bot,
+  LayoutGrid,
   History,
   Settings as SettingsIcon,
   Sun,
@@ -12,7 +12,6 @@ import {
   Loader2,
   ChevronDown,
   ChevronRight,
-  Sparkles,
   PanelLeftClose,
   PanelLeft,
   Globe,
@@ -24,14 +23,19 @@ import { useScanStore } from "@/stores/scanStore";
 import { useSelectionStore } from "@/stores/selectionStore";
 import { useTaskStore } from "@/stores/taskStore";
 import { useTheme } from "@/lib/theme";
+import { useUpdateStore } from "@/stores/updateStore";
+import { UpdateDialog } from "@/components/UpdateDialog";
 import { OFFICIAL_SITE_URL, openExternal } from "@/lib/links";
 import type { CacheItem } from "@/services/types";
 import { Dashboard } from "@/views/Dashboard";
-import { CategoryScan } from "@/views/CategoryScan";
-import { AgentsView } from "@/views/AgentsView";
+import { CacheHub } from "@/views/CacheHub";
+import { SourceDetail } from "@/views/SourceDetail";
+import { useChildStore } from "@/stores/childStore";
+import { CHILD_KEY_SEP, isChildKey, ruleIdOfKey } from "@/lib/selectionKeys";
 import { HistoryView } from "@/views/HistoryView";
 import { SettingsView } from "@/views/SettingsView";
 import { Drawer } from "@/components/Drawer";
+import { SettingsModal } from "@/components/SettingsModal";
 import { CleanProgressPanel } from "@/components/TaskProgressPanel";
 import { Button } from "@/components/Button";
 import { RegenerabilityPill, TypePill } from "@/components/pills";
@@ -40,15 +44,17 @@ import { formatBytes } from "@/lib/format";
 
 type View =
   | { name: "dashboard" }
-  | { name: "agents" }
+  | { name: "hub" }
   | { name: "history" }
-  | { name: "settings" }
-  | { name: "source"; id: string };
+  | { name: "source"; id: string; from?: "hub" | "dashboard" };
+
+// 吉祥物 logo（借鉴 Purrge 的亲和力品牌语言）。
+import mascotUrl from "@/assets/mascot.png";
 
 /** 侧边栏主导航（设置与官网放在底部，不在此列）。 */
 const NAV: { key: string; label: string; icon: LucideIcon; view: View }[] = [
   { key: "dashboard", label: "概览", icon: LayoutDashboard, view: { name: "dashboard" } },
-  { key: "agents", label: "AI Agents", icon: Bot, view: { name: "agents" } },
+  { key: "hub", label: "缓存汇总", icon: LayoutGrid, view: { name: "hub" } },
   { key: "history", label: "清理历史", icon: History, view: { name: "history" } },
 ];
 
@@ -111,10 +117,14 @@ function Sidebar({
   view,
   onNavigate,
   onCollapse,
+  onOpenSettings,
+  settingsOpen,
 }: {
   view: View;
   onNavigate: (v: View) => void;
   onCollapse: () => void;
+  onOpenSettings: () => void;
+  settingsOpen: boolean;
 }) {
   return (
     <nav className="material flex w-56 shrink-0 flex-col border-r border-border">
@@ -124,11 +134,16 @@ function Sidebar({
         style={{ ["--wails-draggable" as string]: "drag" }}
       >
         <span className="w-[72px] shrink-0" aria-hidden="true" />
-        <div className="flex min-w-0 flex-1 items-center gap-2">
-          <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-accent text-white shadow-sm shadow-accent/30">
-            <Sparkles size={13} />
-          </span>
-          <span className="truncate text-md font-semibold">CachePal</span>
+        <div className="flex min-w-0 flex-1 items-center gap-2.5">
+          <img
+            src={mascotUrl}
+            alt="CachePal 吉祥物"
+            className="h-8 w-8 shrink-0 rounded-lg shadow-sm shadow-accent/20"
+          />
+          <div className="min-w-0 leading-tight">
+            <div className="truncate text-md font-semibold">CachePal</div>
+            <div className="truncate text-2xs text-text-muted">AI 缓存管家</div>
+          </div>
         </div>
         <ChromeButton label="收起侧边栏 (⌘\)" onClick={onCollapse}>
           <PanelLeftClose size={16} />
@@ -139,10 +154,14 @@ function Sidebar({
       <div className="flex flex-col gap-0.5 p-3 pt-2">
         {NAV.map(({ key, label, icon, view: target }) => {
           // “概览”在钻取到来源详情时保持高亮。
+          // 钻取到来源详情时，高亮回到它来自的入口（概览或缓存汇总）。
+          const fromHub = view.name === "source" && view.from === "hub";
           const isActive =
             key === "dashboard"
-              ? view.name === "dashboard" || view.name === "source"
-              : view.name === key;
+              ? view.name === "dashboard" || (view.name === "source" && !fromHub)
+              : key === "hub"
+                ? view.name === "hub" || fromHub
+                : view.name === key;
           return (
             <SidebarAction
               key={key}
@@ -157,8 +176,9 @@ function Sidebar({
 
       <div className="flex-1" />
 
-      {/* 底部：官网在上、设置在下，参考 SkillHub 侧边栏底部。 */}
-      <div className="flex flex-col gap-0.5 border-t border-border p-3">
+      {/* 底部：磁盘余量 + 官网/设置。Purrge 式的常驻磁盘状态。 */}
+      <div className="flex flex-col gap-3 border-t border-border p-3">
+        <DiskSummary />
         <SidebarAction
           icon={Globe}
           label="官网"
@@ -168,11 +188,44 @@ function Sidebar({
         <SidebarAction
           icon={SettingsIcon}
           label="设置"
-          active={view.name === "settings"}
-          onClick={() => onNavigate({ name: "settings" })}
+          active={settingsOpen}
+          onClick={onOpenSettings}
         />
       </div>
     </nav>
+  );
+}
+
+/** 侧栏左下角的磁盘余量：标签 + 数字 + 细进度条。数据来自最近一次扫描。 */
+function DiskSummary() {
+  const disk = useScanStore((s) => s.summary?.disk);
+  if (!disk) {
+    return (
+      <div className="rounded-lg bg-surface-2/60 px-3 py-2.5 text-2xs text-text-muted">
+        扫描后显示磁盘余量
+      </div>
+    );
+  }
+  const used = Math.max(0, disk.totalBytes - disk.freeBytes);
+  const pct = disk.totalBytes > 0 ? (used / disk.totalBytes) * 100 : 0;
+  const low = disk.freeBytes < 10 * 1024 * 1024 * 1024;
+  return (
+    <div className="rounded-lg bg-surface-2/60 px-3 py-2.5">
+      <div className="flex items-baseline justify-between">
+        <span className="truncate text-2xs text-text-secondary">{disk.label}</span>
+        <span className="tabular shrink-0 text-2xs font-medium tabular-nums">
+          {formatBytes(disk.freeBytes)} 可用
+        </span>
+      </div>
+      <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-border">
+        <div
+          className={`h-full rounded-full transition-[width] duration-300 ease-out ${
+            low ? "bg-destructive" : "bg-accent"
+          }`}
+          style={{ width: `${pct}%` }}
+        />
+      </div>
+    </div>
   );
 }
 
@@ -185,6 +238,7 @@ function TopBar({
   lang,
   onToggleLang,
   onCheckUpdate,
+  updateAvailable,
 }: {
   sidebarOpen: boolean;
   onExpandSidebar: () => void;
@@ -193,6 +247,7 @@ function TopBar({
   lang: "zh" | "en";
   onToggleLang: () => void;
   onCheckUpdate: () => void;
+  updateAvailable: boolean;
 }) {
   return (
     <div
@@ -209,8 +264,14 @@ function TopBar({
       )}
       {/* 占位，把右侧按钮推到最右 */}
       <div className="flex-1" />
-      <ChromeButton label="检查更新" onClick={onCheckUpdate}>
-        <RefreshCw size={16} />
+      <ChromeButton label={updateAvailable ? "有新版本可用" : "检查更新"} onClick={onCheckUpdate}>
+        {/* 有新版本（已发现、下载中或已下载）时，图标右上角显示角标。 */}
+        <span className="relative flex items-center justify-center">
+          <RefreshCw size={16} />
+          {updateAvailable && (
+            <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-accent ring-2 ring-surface" />
+          )}
+        </span>
       </ChromeButton>
       <ChromeButton
         label={theme === "light" ? "切换到深色模式" : "切换到浅色模式"}
@@ -249,6 +310,8 @@ export function App() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [undoToast, setUndoToast] = useState(false);
   const [detailOpen, setDetailOpen] = useState(false);
+  // 设置改为居中模态弹窗（背景虚化），不再是主区路由页。
+  const [settingsOpen, setSettingsOpen] = useState(false);
   // 语言切换目前只改变按钮状态，界面文案尚未国际化。
   const [lang, setLang] = useState<"zh" | "en">("zh");
   const { theme, toggle } = useTheme();
@@ -256,6 +319,17 @@ export function App() {
   const { summary } = useScanStore();
   const { selected, clear } = useSelectionStore();
   const task = useTaskStore();
+
+  // 更新：启动后开始轮询后端状态（自动检查由后端每天完成）；顶栏按钮打开弹窗。
+  const openUpdate = useUpdateStore((s) => s.openDialog);
+  const initUpdate = useUpdateStore((s) => s.init);
+  const updateAvailable = useUpdateStore((s) => {
+    const st = s.status?.state;
+    return st === "found" || st === "downloading" || st === "ready";
+  });
+  useEffect(() => {
+    void initUpdate();
+  }, [initUpdate]);
 
   // ⌘\ 切换侧边栏，与 SkillHub 快捷键一致。
   useEffect(() => {
@@ -278,12 +352,51 @@ export function App() {
     return m;
   }, [summary]);
 
-  const selectedItems = useMemo(
-    () => Array.from(selected).map((id) => itemById.get(id)).filter(Boolean) as CacheItem[],
-    [selected, itemById],
-  );
+  const kids = useChildStore((s) => s.kids);
+  const clearKids = useChildStore((s) => s.clear);
+  useEffect(() => {
+    // 新扫描会作废后端的子项快照，前端列表同步清空。
+    clearKids();
+  }, [summary, clearKids]);
+
+  // 清单行：规则键取规则名与大小；子项键取子项名与大小（来自 childStore）。
+  const selectedItems = useMemo(() => {
+    const rows: {
+      id: string;
+      displayName: string;
+      bytes: number;
+      kind: CacheItem["kind"];
+      regenerability: CacheItem["regenerability"];
+    }[] = [];
+    for (const key of selected) {
+      if (isChildKey(key)) {
+        const ruleId = ruleIdOfKey(key);
+        const parent = itemById.get(ruleId);
+        if (!parent) continue;
+        const c = (kids[ruleId] ?? []).find((x) => x.key === key);
+        const fallback = key.slice(key.indexOf(CHILD_KEY_SEP) + 1).split(/[\\/]/).pop() ?? key;
+        rows.push({
+          id: key,
+          displayName: `${parent.displayName} · ${c?.name ?? fallback}`,
+          bytes: c?.sizeBytes ?? 0,
+          kind: parent.kind,
+          regenerability: parent.regenerability,
+        });
+      } else {
+        const item = itemById.get(key);
+        if (!item) continue;
+        rows.push({
+          id: key,
+          displayName: item.displayName,
+          bytes: item.bytes,
+          kind: item.kind,
+          regenerability: item.regenerability,
+        });
+      }
+    }
+    return rows;
+  }, [selected, itemById, kids]);
   const selectedBytes = selectedItems.reduce((a, i) => a + i.bytes, 0);
-  const canClean = selected.size > 0 && task.phase !== "cleaning";
 
   return (
     <div className="flex h-full">
@@ -292,6 +405,8 @@ export function App() {
           view={view}
           onNavigate={setView}
           onCollapse={() => setSidebarOpen(false)}
+          onOpenSettings={() => setSettingsOpen(true)}
+          settingsOpen={settingsOpen}
         />
       )}
 
@@ -303,29 +418,25 @@ export function App() {
           onToggleTheme={toggle}
           lang={lang}
           onToggleLang={() => setLang((l) => (l === "zh" ? "en" : "zh"))}
-          // 更新检查需要后端提供接口，当前仅为占位。
-          onCheckUpdate={() => {}}
+          onCheckUpdate={openUpdate}
+          updateAvailable={updateAvailable}
         />
 
         <main className="relative flex min-h-0 min-w-0 flex-1 flex-col">
           {view.name === "dashboard" && (
             <Dashboard onOpenSource={(id) => setView({ name: "source", id })} />
           )}
-          {view.name === "source" && (
-            <CategoryScan
+          {view.name === "hub" && (
+            <CacheHub onOpenSource={(id) => setView({ name: "source", id, from: "hub" })} />
+          )}
+          {view.name === "source" && source && (
+            <SourceDetail
               source={source}
-              onBack={() => setView({ name: "dashboard" })}
-              selectedCount={selected.size}
-              selectedBytes={selectedBytes}
-              canClean={canClean}
+              onBack={() => setView(view.from === "hub" ? { name: "hub" } : { name: "dashboard" })}
               onOpenList={() => setDrawerOpen(true)}
             />
           )}
-          {view.name === "agents" && (
-            <AgentsView onOpenAgent={(id) => setView({ name: "source", id })} />
-          )}
           {view.name === "history" && <HistoryView />}
-          {view.name === "settings" && <SettingsView />}
 
           {/* 清理中覆盖层：在变暗的视图上显示逐项进度。 */}
           {task.phase === "cleaning" && (
@@ -420,6 +531,13 @@ export function App() {
         )}
       </div>
 
+      <UpdateDialog />
+
+      {/* 设置模态弹窗：居中 + 背景虚化（§5.2）。 */}
+      <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)}>
+        <SettingsView />
+      </SettingsModal>
+
       <Drawer open={drawerOpen} onClose={() => setDrawerOpen(false)} title="清理清单">
         <div className="mb-4 text-sm">
           共 <span className="tabular">{selectedItems.length}</span> 项 ·{" "}
@@ -455,7 +573,7 @@ export function App() {
               setDrawerOpen(false);
               const payload = Array.from(selected).map((id) => ({
                 id,
-                name: itemById.get(id)?.displayName ?? id,
+                name: selectedItems.find((i) => i.id === id)?.displayName ?? id,
               }));
               const reclaimed = await task.runClean(payload);
               clear();

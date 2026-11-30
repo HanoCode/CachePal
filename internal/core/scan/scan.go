@@ -17,6 +17,9 @@ type Candidate struct {
 	Risk rule.Risk `json:"risk"`
 	// Kind describes what the data IS, independent of which agent owns it.
 	Kind rule.Kind `json:"kind"`
+	// Category 与 Vendor 来自规则，用于汇总页按归属分组、按品牌取 logo。
+	Category string `json:"category"`
+	Vendor   string `json:"vendor"`
 	// Paths are the concrete paths measured for this candidate.
 	Paths []string `json:"paths"`
 	// SizeBytes is the total measured size across Paths.

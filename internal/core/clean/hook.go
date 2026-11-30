@@ -6,8 +6,8 @@ import (
 	"sort"
 	"sync"
 
-	"github.com/HanoCode/CachePal/internal/core/scan"
 	"github.com/HanoCode/CachePal/internal/core/safety"
+	"github.com/HanoCode/CachePal/internal/core/scan"
 )
 
 // Hook allows a rule to inject custom logic at specific points in the cleanup

@@ -21,7 +21,7 @@ frontend/bindings/
 **/.DS_Store
 # Compiled output
 /CachePal
-/CachePal.exe
+/cachepal.exe
 
 # CodeGraph local index (machine-specific SQLite, not portable)
 /.codegraph/

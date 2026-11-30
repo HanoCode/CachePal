@@ -11,6 +11,7 @@ import {
 import type { LucideIcon } from "lucide-react";
 import type { Settings } from "@/services/types";
 import { useSettingsStore } from "@/stores/settingsStore";
+import { useUpdateStore } from "@/stores/updateStore";
 import { Button } from "@/components/Button";
 import { NumberField, Segmented, Select, Switch } from "@/components/controls";
 
@@ -59,6 +60,8 @@ function Card({ title, children }: { title: string; children: React.ReactNode })
 export function SettingsView() {
   const { settings, loaded, load, update, reset } = useSettingsStore();
   const [section, setSection] = useState("general");
+  // 版本号来自后端（构建时通过 -ldflags 注入），未取到前显示占位。
+  const version = useUpdateStore((s) => s.status?.current) || "…";
 
   useEffect(() => {
     if (!loaded) void load();
@@ -95,9 +98,9 @@ export function SettingsView() {
         </Button>
       </nav>
 
-      {/* Panel */}
+      {/* Panel（在模态弹窗内随容器宽度自适应） */}
       <div className="flex-1 overflow-auto p-6">
-        <div className="mx-auto max-w-[640px]">
+        <div className="mx-auto max-w-[560px]">
           {/* ── 通用 ────────────────────────────────────────────────────────── */}
           {section === "general" && (
             <>
@@ -124,6 +127,15 @@ export function SettingsView() {
                       { value: "zh-CN", label: "简体中文" },
                       { value: "en", label: "English" },
                     ]}
+                  />
+                </Row>
+              </Card>
+              <Card title="更新">
+                <Row title="自动检查更新" description="每天检查一次新版本，发现后自动下载，重启即可更新">
+                  <Switch
+                    checked={settings.autoCheckUpdates}
+                    onChange={set("autoCheckUpdates")}
+                    label="自动检查更新"
                   />
                 </Row>
               </Card>
@@ -285,7 +297,7 @@ export function SettingsView() {
                 </Row>
               </Card>
               <p className="text-xs text-text-muted">
-                关于 CachePal · 版本 0.1.0（Wails3 + React）。确认策略不会作用于不可恢复的会话数据——这类数据永远需要二次确认。
+                关于 CachePal · 版本 {version}（Wails3 + React）。确认策略不会作用于不可恢复的会话数据——这类数据永远需要二次确认。
               </p>
             </>
           )}

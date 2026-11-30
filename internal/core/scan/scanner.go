@@ -180,13 +180,26 @@ func (s *Scanner) measureRule(ctx context.Context, r *rule.Rule, home string) (C
 	}
 
 	var paths []string
-	for _, p := range r.Paths {
-		expanded := expandHome(p, home)
-		matches, err := expandGlob(expanded)
-		if err != nil {
-			continue
+	if r.IsDiscovered() {
+		// 发现式规则：在搜索根下查找含标记文件的项目，并以其 subdir 作为测量路径。
+		roots := make([]string, 0, len(r.DiscoverRoots))
+		for _, root := range r.DiscoverRoots {
+			roots = append(roots, expandHome(root, home))
 		}
-		paths = append(paths, matches...)
+		depth := r.DiscoverDepth
+		if depth <= 0 {
+			depth = defaultDiscoverDepth
+		}
+		paths = discoverProjectDirs(ctx, roots, r.DiscoverMarker, r.DiscoverSubdir, depth)
+	} else {
+		for _, p := range r.Paths {
+			expanded := expandHome(p, home)
+			matches, err := expandGlob(expanded)
+			if err != nil {
+				continue
+			}
+			paths = append(paths, matches...)
+		}
 	}
 
 	// Safety: reject any path that violates the policy.
@@ -249,6 +262,8 @@ func (s *Scanner) measureRule(ctx context.Context, r *rule.Rule, home string) (C
 		ItemCount:   count,
 		Regenerable: r.Regenerable,
 		Impact:      r.Impact,
+		Category:    r.EffectiveCategory(),
+		Vendor:      r.Vendor,
 		HookName:    r.Hook,
 		Guide:       r.Guide,
 		Identity:    ids,
@@ -303,6 +318,7 @@ func (s *Scanner) measureGeneric(ctx context.Context, g rule.GenericCacheRoot, h
 		ItemCount:   count,
 		Regenerable: true,
 		Impact:      g.Impact,
+		Category:    g.Category,
 	}, true
 }
 

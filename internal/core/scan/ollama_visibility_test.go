@@ -29,7 +29,7 @@ func TestOllamaMeasureOnlyVisible(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadBuiltin: %v", err)
 	}
-	policy := safety.NewPolicy(home, reg.Protected, nil, false)
+	policy := safety.NewPolicy(home, reg.Protected, nil, nil, false)
 	plan, err := New(reg, policy, home).Scan(context.Background())
 	if err != nil {
 		t.Fatalf("Scan: %v", err)

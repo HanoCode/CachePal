@@ -5,6 +5,7 @@ import type {
   Regenerability,
   ScanSummary,
   Settings,
+  SourceCategory,
 } from "./types";
 import {
   TaskService,
@@ -33,7 +34,8 @@ function toScanSummary(dto: SummaryDTO): ScanSummary {
       id: s.id,
       name: s.name,
       icon: "Package", // icon resolved per-category in the view
-      category: s.category as "agents" | "devtools" | "system" | "browser",
+      category: (s.category as SourceCategory) || "other",
+      vendor: s.vendor ?? "",
       items: (s.items ?? []).map((it) => ({
         id: it.id,
         path: (it.paths ?? [])[0] ?? "",
@@ -136,6 +138,35 @@ export async function cleanItems(itemIds: string[]): Promise<{ taskId: string; r
   return { taskId: res.taskId, reclaimed: res.reclaimed };
 }
 
+/** 明细页的一层子项（文件或文件夹），由后端按需只读列出。 */
+export interface ChildEntry {
+  /** 选择键：规则 ID + 分隔符 + 绝对路径。 */
+  key: string;
+  ruleId: string;
+  path: string;
+  name: string;
+  isDir: boolean;
+  sizeBytes: number;
+  itemCount: number;
+}
+
+/**
+ * 列出某规则下每个路径的直接子项。后端会把结果登记为快照，
+ * 之后清理子项键时只接受这些已登记的路径。
+ */
+export async function listChildren(ruleId: string): Promise<ChildEntry[]> {
+  const list = (await TaskService.ListChildren(ruleId)) ?? [];
+  return list.map((c) => ({
+    key: c.key,
+    ruleId: c.ruleId,
+    path: c.path,
+    name: c.name,
+    isDir: c.isDir,
+    sizeBytes: c.sizeBytes,
+    itemCount: c.itemCount,
+  }));
+}
+
 /** Undo one clean run, restoring its files from the OS trash. */
 export async function undoClean(taskId: string): Promise<boolean> {
   return TaskService.Undo(taskId);
@@ -162,6 +193,8 @@ export const defaultSettings: Settings = {
 
   confirmPolicy: "non-regenerable",
   scanSystemCaches: false,
+
+  autoCheckUpdates: true,
 };
 
 /** Load settings from the Go SettingsService (falls back to defaults). */

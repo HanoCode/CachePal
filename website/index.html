@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>CachePal - AI 缓存清理专家</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="navbar">
+    <div class="logo">CachePal</div>
+    <nav>
+      <ul class="nav-links">
+        <li><a href="#hero">首页</a></li>
+        <li><a href="#features">功能</a></li>
+        <li><a href="#risk">风险</a></li>
+        <li><a href="#download">下载</a></li>
+        <li><a href="#about">关于</a></li>
+      </ul>
+    </nav>
+  </header>
+
+  <section id="hero" class="hero">
+    <div class="hero-container">
+      <div class="hero-badge">AI 缓存清理专家</div>
+      <h1>让您的空间<b>三秒</b>看得清</h1>
+      <p>CachePal 扫描 AI Agent 与开发工具产生的可再生缓存，精准定位哪些可以安全清理，哪些删除会产生后果。<br>所有删除经系统回收站，一键撤销，安全无忧。</p>
+      <div class="hero-cta">
+        <a href="#download" class="btn btn-primary">立即下载</a>
+        <a href="https://github.com/bws/CachePal" class="btn btn-secondary">GitHub 项目</a>
+      </div>
+    </div>
+    <div class="hero-visual">
+      <svg viewBox="0 0 500 400" class="hero-svg">
+        <defs>
+          <linearGradient id="grad1" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" style="stop-color:#6366f1;stop-opacity:0.9"/>
+            <stop offset="50%" style="stop-color:#8b5cf6;stop-opacity:0.7"/>
+            <stop offset="100%" style="stop-color:#a78bfa;stop-opacity:0.5"/>
+          </linearGradient>
+          <linearGradient id="grad2" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" style="stop-color:#ec4899;stop-opacity:0.4"/>
+            <stop offset="100%" style="stop-color:#f472b6;stop-opacity:0.3"/>
+          </linearGradient>
+          <radialGradient id="grad3" cx="50%" cy="50%" r="50%">
+            <stop offset="0%" style="stop-color:#6366f1;stop-opacity:0.3"/>
+            <stop offset="100%" style="stop-color:transparent"/>
+          </radialGradient>
+          <filter id="glow">
+            <feGaussianBlur stdDeviation="8" result="coloredBlur"/>
+            <feMerge>
+              <feMergeNode in="coloredBlur"/>
+              <feMergeNode in="SourceGraphic"/>
+            </feMerge>
+          </filter>
+        </defs>
+
+        <!-- 背景光斑 -->
+        <circle cx="100" cy="100" r="300" fill="url(#grad3)"/>
+
+        <!-- 磁盘图标 - 纯CSS绘制 -->
+        <g transform="translate(250, 200)" class="disk-icon">
+          <!-- 外层圆环 -->
+          <circle cx="0" cy="0" r="85" fill="none" stroke="rgba(255,255,255,0.2)" stroke-width="1"/>
+          <!-- 中间渐变圆 -->
+          <circle cx="0" cy="0" r="60" fill="url(#grad1)"/>
+          <!-- 圆心光点 -->
+          <circle cx="0" cy="0" r="15" fill="url(#grad2)"/>
+          <!-- 扇形片 -->
+          <g>
+            <path d="M0,-55 L30,-30 L30,-20 Z" fill="rgba(255,255,255,0.1)"/>
+            <path d="M0,-55 L-30,-30 L-30,-20 Z" fill="rgba(255,255,255,0.1)"/>
+          </g>
+          <!-- 磁盘轨迹线 -->
+          <g stroke="rgba(255,255,255,0.1)" stroke-width="0.5">
+            <line x1="0" y1="-40" x2="0" y40"/>
+            <line x1="30" y1="-30" x2="30" y30"/>
+            <line x1="-30" y1="-30" x2="-30" y30"/>
+          </g>
+        </g>
+
+        <!-- 扫描光束 -->
+        <g transform="rotate(45) translate(100, -50)">
+          <line x1="0" y1="-120" x2="0" y2="120" stroke="var(--accent)" stroke-width="2" stroke-opacity="0.5">
+            <animate attributeName="stroke-opacity" values="0.3;0.5;0.3" dur="2s" repeatCount="indefinite"/>
+          </line>
+        </g>
+
+        <!-- 标签文字 -->
+        <text x="250" y="360" text-anchor="middle" fill="rgba(255,255,255,0.5)" font-size="14">扫描 · 分析 · 清理</text>
+      </svg>
+    </div>
+  </section>
+
+  <main>
+    <section id="features" class="features-section">
+      <div class="section-header">
+        <span class="section-tag">核心功能</span>
+        <h2>三秒建立信任，一目了然</h2>
+        <p>直观展示空间去向，风险等级一目了然</p>
+      </div>
+      <div class="features-grid">
+        <div class="feature-card">
+          <svg class="card-icon" viewBox="0 0 24 24" width="48" height="48">
+            <path fill="none" stroke="var(--accent-primary)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="3" width="18" height="18" rx="2"/>
+              <line x1="3" y1="9" x2="21" y2="9"/>
+              <line x1="9" y1="21" x2="9" y2="3" />
+            </path>
+          </svg>
+          <h3>智能扫描</h3>
+          <p>深度扫描 AI Agent 缓存、开发工具缓存、模型权重与日志文件，全面掌握磁盘空间去向。</p>
+        </div>
+        <div class="feature-card">
+          <svg class="card-icon" viewBox="0 0 24 24" width="48" height="48">
+            <path fill="none" stroke="var(--accent-primary)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="3" width="18" height="18" rx="2"/>
+              <path d="M3 9h9l-3 3h9l-3-3"/>
+              <path d="M3 15h6"/>
+              <path d="M9 21h6"/>
+            </path>
+          </svg>
+          <h3>可视化报告</h3>
+          <p>直观展示空间占用大小、文件数量和风险等级，使用 tabular-nums 等宽数字精确展示。</p>
+        </div>
+        <div class="feature-card">
+          <svg class="card-icon" viewBox="0 0 24 24" width="48" height="48">
+            <path fill="var(--risk-safe)" d="M12 2L4 6l8 4-8 4 2-6L12 2zm-7 18l7-4 3 8L19 22l-7 4-3-8L7 7l3-4z"/>
+          </svg>
+          <h3>安全清理</h3>
+          <p>经系统回收站删除，所有操作可撤销。受保护路径自动锁定，永不误删配置与凭证。</p>
+        </div>
+        <div class="feature-card">
+          <svg class="card-icon" viewBox="0 0 24 24" width="48" height="48">
+            <path fill="none" stroke="var(--accent-primary)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
+              <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+              <circle cx="12" cy="7" r="3"/>
+            </path>
+          </svg>
+          <h3>风险守护</h3>
+          <p>七级风险模型（protected/sensitive/regret/confirm/safe/unknown/measure_only），预选安全项，锁定高风险项。</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="risk" class="risk-section">
+      <div class="section-header">
+        <span class="section-tag">七级风险模型</span>
+        <h2>每个风险级别决定可选性与默认选择</h2>
+        <p>基于 core/rule/rule.go 的唯一权威标准</p>
+      </div>
+      <div class="risk-grid">
+        <div class="risk-card protect">
+          <div class="risk-level">
+            <svg viewBox="0 0 24 24" width="32" height="32">
+              <path fill="var(--risk-protect)" d="M13 2L3 14h9l-1 8 9-4h-9l5 5 5-5h-9l-1-8z"/>
+            </svg>
+          </div>
+          <h3>protected</h3>
+          <p>配置/凭证/密钥/plugin 本体/正在使用版本</p>
+          <span>锁定 | 禁止清理</span>
+        </div>
+        <div class="risk-card sensitive">
+          <div class="risk-level">
+            <svg viewBox="0 0 24 24" width="32" height="32">
+              <path fill="var(--risk-sensitive)" d="M12 2c5.52 0 10 4.48 10 10s-4.48 10-10 10S2 17.52 2 12 6.48 2 12 2zM12 20c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8z"/>
+            </svg>
+          </div>
+          <h3>sensitive</h3>
+          <p>会话历史/本地模型/VM 镜像</p>
+          <span>可勾选 | 近 24h 受保护</span>
+        </div>
+        <div class="risk-card regret">
+          <div class="risk-level">
+            <svg viewBox="0 0 24 24" width="32" height="32">
+              <path fill="var(--risk-regret)" d="M9 3v2h12v2H9v2H7v2H5v-2H3v2H1v2H0v-2H3v-2h2v-2h10v-2h2v2h10v-2h2v2zM7 10l5 5L15 7"/>
+            </svg>
+          </div>
+          <h3>regret</h3>
+          <p>廉价重生成（提示词历史/文件快照/生成图片</p>
+          <span>可勾选 | 不预选</span>
+        </div>
+        <div class="risk-card confirm">
+          <div class="risk-level">
+            <svg viewBox="0 0 24 24" width="32" height="32">
+              <path fill="var(--risk-confirm)" d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 13l-5-5 5-5"/>
+            </svg>
+          </div>
+          <h3>confirm</h3>
+          <p>日志/旧版本/临时文件</p>
+          <span>可勾选 | 不预选</span>
+        </div>
+        <div class="risk-card safe">
+          <div class="risk-level">
+            <svg viewBox="0 0 24 24" width="32" height="32">
+              <path fill="var(--risk-safe)" d="M12 2L4 6l8 4-8 4 2-6L12 2zm-7 18l7-4 3 8L19 22l-7 4-3-8L7 7l3-4z"/>
+            </svg>
+          </div>
+          <h3>safe</h3>
+          <p>纯缓存，自动重生成</p>
+          <span>可勾选 | **默认预选**</span>
+        </div>
+        <div class="risk-card unknown">
+          <div class="risk-level">
+            <svg viewBox="0 0 24 24" width="32" height="32">
+              <path fill="var(--risk-unknown)" d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-3.87 0-7-3.13-7-7h2c0 2.48 1.51 4.85 3.93 6.19L9 20v-2h6v2l5.07-1.53c2.42-1.34 3.93-3.71 3.93-6.19 0-3.87-3.13-7-7-7z"/>
+            </svg>
+          </div>
+          <h3>unknown</h3>
+          <p>AI 相关但无匹配规则</p>
+          <span>只列大小 | 锁定</span>
+        </div>
+        <div class="risk-card measure_only">
+          <div class="risk-level">
+            <svg viewBox="0 0 24 24" width="32" height="32">
+              <path fill="var(--risk-measure)" d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-2.21 0-4-1.79-4-4h2c0 2.5 1.85 4.85 4 4s4-2.5 4-4h-2c0 3.31-2.69 6-6 6z"/>
+            </svg>
+          </div>
+          <h3>measure_only</h3>
+          <p>模型权重/共享 blob 层（Ollama/HF</p>
+          <span>只测量 | 引导官方命令</span>
+        </div>
+      </div>
+    </section>
+
+    <section id="download" class="download-section">
+      <div class="section-header">
+        <span class="section-tag">立即下载</span>
+        <p>macOS · Windows · Linux</p>
+      </div>
+      <div class="download-grid">
+        <div class="download-card mac">
+          <div class="card-header">
+            <svg width="56" height="56" viewBox="0 0 56 56" fill="currentColor">
+              <path d="M32 2a6 6 0 0 0-6 6v12l8 4-4 8 8-4v-6l-8-4-8 4v-14a6 6 0 0 0-6-6zM16 30a4 4 0 1 1 0-8 4 4 0 0 1 0 8zM30 16a6 6 0 0 0-6 6v8l-4-8 8-4v14a6 6 0 0 0 6-6z"/>
+            </svg>
+            <h3>macOS 下载</h3>
+          </div>
+          <p>知识工作专用，体积轻量，集成系统回收站</p>
+          <a href="#" class="download-btn">立即获取</a>
+        </div>
+        <div class="download-card windows">
+          <div class="card-header">
+            <svg width="56" height="56" viewBox="0 0 56 56" fill="currentColor">
+              <rect x="6" y="6" width="36" height="36" rx="6" ry="6"/>
+              <path d="M22 6l-8 4 8 4v14a4 4 0 0 0 8 0v-6l8-4-8-4v-14a4 4 0 0 0-8 0z"/>
+            </svg>
+            <h3>Windows 下载</h3>
+          </div>
+          <p>集成系统回收站，amd64 架构发布</p>
+          <a href="#" class="download-btn">立即获取</a>
+        </div>
+        <div class="download-card linux">
+          <div class="card-header">
+            <svg width="56" height="56" viewBox="0 0 56 56" fill="currentColor">
+              <path d="M31 2v2h14v14a2 2 0 0 1-2 2H15a2 2 0 0 1-2-2V5h14zm-9-1h2v2h2v14a2 2 0 0 1-2 2H13a2 2 0 0 1-2-2V5h2zm-7 10v2H5v2h2v10zm7-4h2v2h2v2h2v2h2v-2h2v-2h2v-2h2v-2h2v-2h2v-2h2v-2h2v-2h2v2h2zM23 17h2v2h2V17h-2zm-5 3h2v2h2v2H18zm2 3h2v2h2v2h2v2h2V23z"/>
+            </svg>
+            <h3>Linux 版本</h3>
+          </div>
+          <p>CLI 与 GUI 双模式，源码完全开放</p>
+          <a href="#" class="download-btn">立即获取</a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="footer-content">
+      <div class="footer-links">
+        <div class="footer-section">
+          <h4>产品</h4>
+          <a href="#hero">首页</a>
+          <a href="#features">功能</a>
+          <a href="#risk">风险</a>
+        </div>
+        <div class="footer-section">
+          <h4>资源</h4>
+          <a href="#download">下载</a>
+          <a href="https://github.com/bws/CachePal">GitHub</a>
+          <a href="#">文档</a>
+        </div>
+        <div class="footer-section">
+          <h4>支持</h4>
+          <a href="#">提问</a>
+          <a href="#">反馈</a>
+          <a href="#">许可证</a>
+        </div>
+      </div>
+      <div class="footer-bottom">
+        <p>© 2026 CachePal. All rights reserved.</p>
+        <p>基于 Wails3 + React + TypeScript</p>
+      </div>
+    </div>
+  </footer>
+
+  <script src="script.js"></script>
+</body>
+</html>

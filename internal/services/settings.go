@@ -43,6 +43,9 @@ type Settings struct {
 	CustomRulesDir  string `json:"customRulesDir"`
 	AutoUpdateRules bool   `json:"autoUpdateRules"`
 
+	// Updates
+	AutoCheckUpdates bool `json:"autoCheckUpdates"`
+
 	// Advanced
 	ConfirmPolicy    string `json:"confirmPolicy"`
 	ScanSystemCaches bool   `json:"scanSystemCaches"`
@@ -82,6 +85,7 @@ func (s *SettingsService) DefaultSettings() Settings {
 		AutoUpdateRules:    true,
 		ConfirmPolicy:      "non-regenerable",
 		ScanSystemCaches:   false,
+		AutoCheckUpdates:   true,
 	}
 }
 

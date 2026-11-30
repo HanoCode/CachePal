@@ -1,0 +1,16 @@
+# Go module 下载缓存。通过官方 go clean -modcache 删除，与 go-build-cache（编译产物）分开。
+# 模块文件为只读，因此只走官方命令，不做按路径删除。
+
+[[rules]]
+id = "go-modcache"
+name = "Go module 下载缓存"
+risk = "regret"
+regenerable = true
+platforms = ["darwin", "linux", "windows"]
+category = "devenv"
+vendor = "go"
+data_type = "cache"
+impact = "go 下载的模块源码。删除后下次构建需要重新下载依赖（需联网）"
+command = ["go", "clean", "-modcache"]
+paths = ["~/go/pkg/mod"]
+mode = "contents"

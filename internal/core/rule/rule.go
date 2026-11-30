@@ -117,6 +117,11 @@ type Rule struct {
 	// for this rule. Used for safe-tier items whose regeneration is expensive.
 	DefaultSelectedOverride *bool `toml:"-"`
 
+	// Category 是归属大类（agent / devenv / devtool / browser / system），仅用于汇总页分组展示。
+	Category string `toml:"category"`
+	// Vendor 是品牌标识（如 claude、codex、vscode），前端据此取对应的 logo。
+	Vendor string `toml:"vendor"`
+
 	// Path-based cleanup fields
 	Mode    PathMode `toml:"mode"`
 	Paths   []string `toml:"paths"`
@@ -137,6 +142,14 @@ type Rule struct {
 	// the engine invokes the registered hook by that name. Empty means no
 	// custom logic. See internal/core/clean/hook.go.
 	Hook string `toml:"hook"`
+
+	// Discover 字段：路径无法用固定位置描述、需在用户目录下按标记文件查找时使用（如 Rust 项目的 target/）。
+	// DiscoverRoots 为搜索根目录，DiscoverMarker 为标记文件名，DiscoverSubdir 为要测量的子目录，
+	// DiscoverDepth 为最大搜索深度（0 时取默认值）。
+	DiscoverRoots  []string `toml:"discover_roots"`
+	DiscoverMarker string   `toml:"discover_marker"`
+	DiscoverSubdir string   `toml:"discover_subdir"`
+	DiscoverDepth  int      `toml:"discover_depth"`
 }
 
 // AppliesToPlatform reports whether the rule applies on the given platform
@@ -151,6 +164,19 @@ func (r Rule) AppliesToPlatform(goos string) bool {
 		}
 	}
 	return false
+}
+
+// EffectiveCategory 返回规则的归属大类；未声明时归为 other。
+func (r Rule) EffectiveCategory() string {
+	if r.Category != "" {
+		return r.Category
+	}
+	return "other"
+}
+
+// IsDiscovered 报告该规则是否通过标记文件在用户目录下查找路径（如 Rust 项目的 target/）。
+func (r Rule) IsDiscovered() bool {
+	return len(r.DiscoverRoots) > 0 || r.DiscoverMarker != "" || r.DiscoverSubdir != ""
 }
 
 // IsCommandBased reports whether cleanup should invoke a command.

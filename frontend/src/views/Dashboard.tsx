@@ -1,79 +1,23 @@
-import {
-  Bot,
-  SquareTerminal,
-  Package,
-  Globe,
-  Database,
-  ChevronRight,
-  RefreshCw,
-  Sparkles,
-  HardDrive,
-} from "lucide-react";
-import type { LucideIcon } from "lucide-react";
-import type { CacheSource } from "@/services/types";
+import { useMemo } from "react";
+import { Sparkles, RefreshCw, HardDrive, ChevronRight } from "lucide-react";
+import mascotUrl from "@/assets/mascot.png";
 import { useScanStore } from "@/stores/scanStore";
 import { useSelectionStore } from "@/stores/selectionStore";
-import { SizeText } from "@/components/SizeText";
-import { TriStateCheckbox } from "@/components/TriStateCheckbox";
-import { RegenerabilityPill } from "@/components/pills";
-import { ProgressBar } from "@/components/ProgressBar";
-import { Button } from "@/components/Button";
+import { DiskMeterCard } from "@/components/DiskMeterCard";
+import { StatCards, TopSourceRow } from "@/components/StatCards";
 import { ScanProgressPanel } from "@/components/TaskProgressPanel";
-import { formatBytes, formatScanTime } from "@/lib/format";
+import { Button } from "@/components/Button";
+import { formatBytes } from "@/lib/format";
 
-const ICONS: Record<string, LucideIcon> = {
-  Bot,
-  SquareTerminal,
-  Package,
-  Globe,
-  Database,
-};
-
-/** Source aggregate row — checkbox selects all selectable items of the source;
-    clicking the rest of the row navigates to the category view. */
-function SourceRow({ source, onOpen }: { source: CacheSource; onOpen: () => void }) {
-  const total = source.items.reduce((a, i) => a + i.bytes, 0);
-  const Icon = ICONS[source.icon] ?? Database;
-  const { selected, selectMany, deselectMany } = useSelectionStore();
-
-  // Only core-selectable items participate in the source checkbox.
-  const selectableIds = source.items.filter((i) => i.selectable !== false).map((i) => i.id);
-  const allChecked = selectableIds.length > 0 && selectableIds.every((id) => selected.has(id));
-  const someChecked = selectableIds.some((id) => selected.has(id));
-
-  return (
-    <div className="focus-ring interactive flex h-[var(--row-h-lg)] w-full items-center gap-3 rounded-lg px-3 hover:bg-surface-2">
-      <TriStateCheckbox
-        checked={allChecked}
-        indeterminate={!allChecked && someChecked}
-        onChange={() =>
-          allChecked ? deselectMany(selectableIds) : selectMany(selectableIds)
-        }
-        label={`选择 ${source.name}`}
-      />
-      <button
-        type="button"
-        onClick={onOpen}
-        aria-label={`打开 ${source.name} 详情`}
-        className="focus-ring flex min-w-0 flex-1 items-center gap-3 text-left"
-      >
-        <Icon size={16} className="shrink-0 text-text-secondary" />
-        <span className="flex-1 truncate text-md">{source.name}</span>
-        <SizeText bytes={total} className="w-24 text-right" />
-        <RegenerabilityPill value={source.worstRegenerability} />
-        <ChevronRight size={14} className="shrink-0 text-text-muted" />
-      </button>
-    </div>
-  );
-}
-
+/**
+ * 概览（Purrge 式）：磁盘状态卡 → 扫描 CTA 横幅 → 三联 KPI → 上次扫描的大头。
+ * 全部数据来自后端 DTO；勾选语义仍由 core 决定，这里只展示与聚合。
+ */
 export function Dashboard({ onOpenSource }: { onOpenSource: (id: string) => void }) {
   const { summary, state, startScan } = useScanStore();
   const selectRegenerable = useSelectionStore((s) => s.selectRegenerable);
 
   if (!summary) {
-    // Scanning shows the real progress panel (live rule name + counter);
-    // idle shows the empty state with the start action.
     if (state === "scanning") {
       return (
         <div className="flex flex-1 items-center justify-center p-6">
@@ -84,70 +28,129 @@ export function Dashboard({ onOpenSource }: { onOpenSource: (id: string) => void
       );
     }
     return (
-      <div className="flex flex-1 flex-col items-center justify-center gap-4">
-        <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-accent-soft">
-          <HardDrive size={28} className="text-accent" />
+      <div className="flex flex-1 items-center justify-center p-6">
+        <div className="card flex w-full max-w-lg flex-col items-center gap-4 p-8 text-center">
+          <img
+            src={mascotUrl}
+            alt="CachePal 吉祥物"
+            className="h-24 w-24 rounded-2xl shadow-card"
+          />
+          {/* 吉祥物气泡话术（Purrge 式亲和力）。 */}
+          <div className="relative -mt-2 rounded-xl border border-border bg-surface px-4 py-2 shadow-sm">
+            <span className="text-sm text-text-secondary">
+              我在帮你盯着缓存空间，扫一下看看能腾出多少
+            </span>
+            <span className="absolute -top-1.5 left-1/2 h-3 w-3 -translate-x-1/2 rotate-45 border-l border-t border-border bg-surface" />
+          </div>
+          <div className="text-xs text-text-muted">
+            只清理可再生缓存，所有删除进废纸篓、可撤销
+          </div>
+          <Button variant="primary" icon={Sparkles} onClick={startScan}>
+            开始扫描
+          </Button>
         </div>
-        <div className="text-md text-text-secondary">扫描你的缓存空间</div>
-        <Button variant="primary" icon={Sparkles} onClick={startScan}>
-          开始扫描
-        </Button>
       </div>
     );
   }
 
-  const { disk } = summary;
   const allItems = summary.sources.flatMap((s) => s.items);
+
+  // 大头列表：来源聚合，取前 6，按大小降序；meter 以最大项为基准。
+  const top = useMemo(() => {
+    const rows = summary.sources
+      .map((s) => {
+        const bytes = s.items.reduce((a, i) => a + i.bytes, 0);
+        const selectable = s.items.filter((i) => i.selectable !== false);
+        const allSafe =
+          selectable.length > 0 && selectable.every((i) => i.regenerability === "regenerable");
+        return {
+          id: s.id,
+          name: s.name,
+          path: s.items[0]?.path ?? "",
+          badge: allSafe ? "可直接清理" : "需你决定",
+          tone: (allSafe ? "safe" : "review") as "safe" | "review",
+          bytes,
+        };
+      })
+      .sort((a, b) => b.bytes - a.bytes)
+      .slice(0, 6);
+    const max = rows[0]?.bytes ?? 1;
+    return rows.map((r) => ({ ...r, share: r.bytes / max }));
+  }, [summary]);
 
   return (
     <div className="flex-1 overflow-auto p-6">
-      <h1 className="mb-4 text-xl font-semibold">概览</h1>
+      <h1 className="mb-1 text-xl font-semibold">概览</h1>
+      <p className="mb-4 text-xs text-text-muted">
+        {summary.disk.label} · 共 {formatBytes(summary.disk.totalBytes)}
+      </p>
 
-      {/* Disk meter */}
-      <div className="card mb-6 p-5">
-        <div className="mb-3 flex items-baseline justify-between text-sm">
-          <span className="text-text-secondary">
-            {disk.label} · {formatBytes(disk.freeBytes)} 可用 / {formatBytes(disk.totalBytes)}
-          </span>
+      {/* 磁盘状态卡：大数字 + 四段条 + 图例 */}
+      <DiskMeterCard summary={summary} />
+
+      {/* 扫描 CTA 横幅 */}
+      <div className="card mt-4 flex items-center gap-4 p-4">
+        <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-accent-soft">
+          <HardDrive size={20} className="text-accent" />
         </div>
-        <ProgressBar value={disk.totalBytes - disk.freeBytes} max={disk.totalBytes} />
+        <div className="min-w-0 flex-1">
+          <div className="text-md font-medium">重新扫描，看看还能腾出多少</div>
+          <div className="mt-0.5 text-xs text-text-muted">
+            扫描通常几秒钟。只有你勾选确认的才会清理，全部走系统废纸篓。
+          </div>
+        </div>
+        <Button
+          variant="secondary"
+          icon={RefreshCw}
+          onClick={startScan}
+          disabled={state === "scanning"}
+        >
+          上次结果
+        </Button>
+        <Button
+          variant="primary"
+          icon={Sparkles}
+          onClick={startScan}
+          disabled={state === "scanning"}
+        >
+          扫描
+        </Button>
       </div>
 
-      {/* Reclaimable headline — hero card */}
-      <div className="card mb-6 p-5">
-        <div className="text-sm text-text-secondary">可回收空间</div>
-        <div className="stat-number tabular mt-1 text-3xl tabular-nums text-accent">
-          {formatBytes(summary.reclaimableBytes)}
-        </div>
-        <div className="mt-1 text-xs text-text-muted">
-          来自 {summary.sources.length} 个来源 · 上次扫描 {formatScanTime(summary.scannedAt)}
-        </div>
-        <div className="mt-4 flex gap-2">
-          <Button
-            variant="primary"
-            icon={Sparkles}
-            onClick={() => selectRegenerable(allItems)}
-            disabled={state === "scanning"}
-          >
-            仅勾选可再生项
-          </Button>
-          <Button
-            variant="secondary"
-            icon={RefreshCw}
-            onClick={startScan}
-            disabled={state === "scanning"}
-          >
-            重新扫描
-          </Button>
-        </div>
+      {/* 三联 KPI */}
+      <div className="mt-4">
+        <StatCards summary={summary} />
       </div>
 
-      {/* By source */}
-      <h2 className="mb-2 text-lg font-semibold">按来源</h2>
-      <div className="card p-1.5">
-        {summary.sources.map((s) => (
-          <SourceRow key={s.id} source={s} onOpen={() => onOpenSource(s.id)} />
+      {/* 上次扫描的大头 */}
+      <div className="mb-2 mt-6 flex items-baseline justify-between">
+        <h2 className="text-lg font-semibold">上次扫描的大头</h2>
+        <span className="text-2xs text-text-muted">点一项打开审查页，勾选后才会清理</span>
+      </div>
+      <div className="card overflow-hidden">
+        {top.map((r) => (
+          <TopSourceRow
+            key={r.id}
+            name={r.name}
+            path={r.path}
+            badge={r.badge}
+            badgeTone={r.tone}
+            bytes={r.bytes}
+            share={r.share}
+            onOpen={() => onOpenSource(r.id)}
+          />
         ))}
+      </div>
+
+      {/* 快捷操作：勾选全部可再生项 */}
+      <div className="mt-4 flex justify-end">
+        <Button
+          variant="secondary"
+          icon={ChevronRight}
+          onClick={() => selectRegenerable(allItems)}
+        >
+          仅勾选可再生项
+        </Button>
       </div>
     </div>
   );
