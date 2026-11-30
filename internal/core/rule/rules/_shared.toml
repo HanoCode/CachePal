@@ -1,0 +1,34 @@
+# Shared, global configuration for all CachePal rules.
+# This file holds only registry-level settings; each tool gets its own
+# <tool>.toml in this directory. The underscore prefix keeps it sorting first
+# and visually distinct from tool files.
+#
+# "protected" is the global deny-list: no rule may touch these paths or
+# anything beneath them, regardless of which file the rule lives in. The
+# safety policy enforces this as a hard invariant, so a bug in a tool file
+# cannot cause data loss outside the intended cache directories.
+#
+# Tool files may append their own protected paths; the loader merges and
+# deduplicates across all files.
+
+version = 1
+
+protected = [
+  # Credentials & secrets
+  "~/.ssh",
+  "~/.gnupg",
+  # User configuration (may contain valuable app state)
+  "~/.config",
+  # macOS user data
+  "~/Library/Mail",
+  "~/Library/Messages",
+  "~/Library/Keychains",
+  "~/Library/Application Support/AddressBook",
+]
+
+[large_scan]
+file_min_mb = 500
+dir_min_mb = 1024
+dir_roots = ["~/Downloads", "~/Desktop", "~/Documents", "~/Movies", "~/Music", "~/Pictures"]
+dir_depth = 2
+exclude_under = ["~/Library", "~/.Trash"]

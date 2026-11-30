@@ -1,0 +1,65 @@
+# AI coding agents and local model runtimes.
+#
+# The critical rule: "session" data is NOT garbage. Sessions hold conversation
+# history and context the user may want. Only cache/log/data-type targets are
+# eligible for cleanup, and they default to "optional" (not auto-selected).
+# Model weights (data_type = "model") are "keep"-tier — large but expensive to
+# re-download, so never auto-deleted.
+#
+# Each agent file below separates its own session dir (protected) from its
+# cache/log dir (cleanable).
+#
+# NOTE: TOML ordering matters. Root-level keys like "protected" must appear
+# BEFORE any [[rules]] table, otherwise they get parsed as fields of the last
+# rule. This file places "protected" at the top for that reason.
+
+# Agent-specific protected paths: config/session dirs that must never be
+# deleted, even by a buggy rule. Merged and deduplicated with _shared.toml's
+# global list.
+protected = [
+  "~/.claude",
+  "~/.codex",
+  "~/.ollama",
+]
+
+# ---- Claude Code ----
+# Sessions and configuration live under ~/.claude; logs are regenerable.
+
+[[rules]]
+id = "agent-claude-logs"
+name = "Claude Code logs"
+tier = "optional"
+regenerable = true
+platforms = ["darwin", "linux", "windows"]
+data_type = "log"
+impact = "session logs; safe to delete but may contain history you want to keep. Sessions themselves are untouched"
+paths = ["~/.claude/logs"]
+mode = "contents"
+
+# ---- Codex ----
+# ~/.codex holds config and session data (protected); cache is regenerable.
+
+[[rules]]
+id = "agent-codex-cache"
+name = "Codex runtime cache"
+tier = "optional"
+regenerable = true
+platforms = ["darwin", "linux", "windows"]
+data_type = "cache"
+impact = "runtime cache; regenerated on next run. Session/config data under ~/.codex is protected"
+paths = ["~/.codex/cache"]
+mode = "contents"
+
+# ---- Ollama (local model runtime) ----
+# Model weights are "keep" tier — never auto-deleted, shown for awareness.
+
+[[rules]]
+id = "ollama-models"
+name = "Ollama local models"
+tier = "keep"
+regenerable = false
+platforms = ["darwin", "linux", "windows"]
+data_type = "model"
+impact = "local LLM weights; large but re-downloadable. Shown for awareness, never auto-deleted"
+paths = ["~/.ollama/models"]
+mode = "contents"

@@ -1,0 +1,205 @@
+// Package rule defines CachePal's declarative cleanup rules and the loaders
+// that read them from TOML.
+//
+// Rules describe WHAT to clean (paths, patterns, risk tier, applicability);
+// internal/core/clean provides HOW (delete, trash, run official command).
+// This separation lets new cleanup targets be added by dropping in a TOML
+// file rather than changing Go code.
+package rule
+
+import (
+	"embed"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+
+	"github.com/pelletier/go-toml/v2"
+)
+
+//go:embed rules/*.toml
+var builtinFS embed.FS
+
+// ValidationError lists every problem found in a registry so rule authors can
+// fix them all at once instead of one error per run.
+type ValidationError struct {
+	RuleID string // empty for registry-level problems
+	Field  string
+	Msg    string
+}
+
+func (e ValidationError) Error() string {
+	if e.RuleID == "" {
+		return fmt.Sprintf("registry: %s %s", e.Field, e.Msg)
+	}
+	return fmt.Sprintf("rule %q: %s %s", e.RuleID, e.Field, e.Msg)
+}
+
+// Load decodes a registry from a single TOML byte slice.
+func Load(data []byte) (*Registry, error) {
+	var reg Registry
+	if err := toml.Unmarshal(data, &reg); err != nil {
+		return nil, fmt.Errorf("parse rules: %w", err)
+	}
+	return &reg, nil
+}
+
+// LoadFile reads and decodes a registry from a file on disk.
+func LoadFile(path string) (*Registry, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	return Load(data)
+}
+
+// LoadBuiltin merges every embedded rules/*.toml into a single Registry.
+// Each file is a partial registry — typically one tool per file. Shared
+// global config (version, protected, large_scan) lives in _shared.toml.
+func LoadBuiltin() (*Registry, error) {
+	var merged Registry
+	entries, err := builtinFS.ReadDir("rules")
+	if err != nil {
+		return nil, fmt.Errorf("read builtin rules: %w", err)
+	}
+
+	// Read files in name order so _shared.toml (underscore sorts first) is
+	// merged before tool files — version and large_scan come from it.
+	var names []string
+	for _, e := range entries {
+		if !e.IsDir() && filepath.Ext(e.Name()) == ".toml" {
+			names = append(names, e.Name())
+		}
+	}
+	sort.Strings(names)
+
+	for _, name := range names {
+		data, err := builtinFS.ReadFile("rules/" + name)
+		if err != nil {
+			return nil, fmt.Errorf("read %s: %w", name, err)
+		}
+		var partial Registry
+		if err := toml.Unmarshal(data, &partial); err != nil {
+			return nil, fmt.Errorf("parse %s: %w", name, err)
+		}
+		merge(&merged, &partial)
+	}
+	return &merged, nil
+}
+
+// merge folds a partial registry into the accumulator. Rules are appended;
+// protected and generic are deduplicated; version and large_scan are taken
+// from whichever file defines them (later files do not overwrite an earlier
+// non-zero value, so _shared.toml wins).
+func merge(dst, src *Registry) {
+	dst.Rules = append(dst.Rules, src.Rules...)
+
+	protectedSeen := map[string]bool{}
+	for _, p := range dst.Protected {
+		protectedSeen[p] = true
+	}
+	for _, p := range src.Protected {
+		if !protectedSeen[p] {
+			protectedSeen[p] = true
+			dst.Protected = append(dst.Protected, p)
+		}
+	}
+
+	genericSeen := map[string]bool{}
+	for _, g := range dst.Generic {
+		genericSeen[g.Root] = true
+	}
+	for _, g := range src.Generic {
+		if !genericSeen[g.Root] {
+			genericSeen[g.Root] = true
+			dst.Generic = append(dst.Generic, g)
+		}
+	}
+
+	if src.Version > 0 {
+		dst.Version = src.Version
+	}
+	if src.LargeScan.FileMinMB > 0 || src.LargeScan.DirMinMB > 0 || len(src.LargeScan.DirRoots) > 0 {
+		dst.LargeScan = src.LargeScan
+	}
+}
+
+// Validate checks a registry for structural and semantic problems. It
+// accumulates all errors rather than stopping at the first, so a rule file
+// can be corrected in one pass.
+func (r *Registry) Validate() []ValidationError {
+	var errs []ValidationError
+	seen := map[string]bool{}
+
+	if r.Version < 1 {
+		errs = append(errs, ValidationError{Field: "version", Msg: "must be >= 1"})
+	}
+
+	for i := range r.Rules {
+		ru := &r.Rules[i]
+		if ru.ID == "" {
+			errs = append(errs, ValidationError{Field: "id", Msg: "is required"})
+			continue
+		}
+		if seen[ru.ID] {
+			errs = append(errs, ValidationError{RuleID: ru.ID, Field: "id", Msg: "is duplicated"})
+		}
+		seen[ru.ID] = true
+
+		if ru.Name == "" {
+			errs = append(errs, ValidationError{RuleID: ru.ID, Field: "name", Msg: "is required"})
+		}
+		switch ru.Tier {
+		case TierPrimary, TierOptional, TierKeep:
+		default:
+			errs = append(errs, ValidationError{RuleID: ru.ID, Field: "tier", Msg: fmt.Sprintf("must be one of %q, %q, %q", TierPrimary, TierOptional, TierKeep)})
+		}
+
+		// A rule must have either paths (path-based) or command (command-based).
+		// Paths may accompany a command (used only for size measurement), but
+		// "mode" is required only for pure path-based rules.
+		hasPaths := len(ru.Paths) > 0
+		hasCommand := ru.IsCommandBased()
+		if !hasPaths && !hasCommand {
+			errs = append(errs, ValidationError{RuleID: ru.ID, Field: "paths/command", Msg: "at least one is required"})
+		}
+		if hasPaths && !hasCommand && ru.Mode == "" {
+			errs = append(errs, ValidationError{RuleID: ru.ID, Field: "mode", Msg: "is required for path-based rules"})
+		}
+		if hasPaths && ru.Mode != "" && ru.Mode != PathModeContents && ru.Mode != PathModeWhole && ru.Mode != PathModeGlob {
+			errs = append(errs, ValidationError{RuleID: ru.ID, Field: "mode", Msg: fmt.Sprintf("must be one of %q, %q, %q", PathModeContents, PathModeWhole, PathModeGlob)})
+		}
+
+		// Command-based rules must not interpolate shell strings; require a
+		// bare argv array whose first element is an absolute or resolvable
+		// binary name (no shell metacharacters anywhere in the argv).
+		for _, a := range ru.Command {
+			if !safeArgvElement(a) {
+				errs = append(errs, ValidationError{RuleID: ru.ID, Field: "command", Msg: fmt.Sprintf("element %q contains shell metacharacters", a)})
+			}
+		}
+
+		// protected-tier and keep-tier rules must not be command-based
+		// (commands are for real cleanup; keep is display-only).
+		if ru.Tier == TierKeep && hasCommand {
+			errs = append(errs, ValidationError{RuleID: ru.ID, Field: "command", Msg: "keep-tier rules cannot run commands"})
+		}
+	}
+
+	return errs
+}
+
+// safeArgvElement rejects shell metacharacters so a rule can never smuggle in
+// a shell string, even if validation is bypassed.
+func safeArgvElement(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, c := range s {
+		switch c {
+		case ';', '&', '|', '`', '$', '(', ')', '<', '>', '\n', '\r', '\\', '"', '\'', '*', '?', '[', ']', '{', '}', '!', '#':
+			return false
+		}
+	}
+	return true
+}

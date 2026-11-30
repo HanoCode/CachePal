@@ -1,0 +1,18 @@
+# Generic OS cache directories.
+# These are catch-all cache roots. The scanner lists their immediate children
+# (e.g. ~/Library/Caches/<AppName>) individually. When no explicit rule covers
+# an entry, it becomes a generic candidate. Entries already claimed by a
+# specific rule (npm-cache, chrome-cache, go-build-cache, etc.) are excluded
+# to prevent double-counting.
+
+[[generic]]
+root = "~/Library/Caches"
+min_mb = 150
+tier = "optional"
+impact = "app caches; first launch of each app may be slower, accounts and files unaffected"
+
+[[generic]]
+root = "~/.cache"
+min_mb = 150
+tier = "optional"
+impact = "XDG app caches; generally safe, individual apps re-create as needed"

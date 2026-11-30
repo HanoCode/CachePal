@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Name=CachePal
+Comment=A desktop app built with Go and Wails3.
+# The Exec line includes %u to pass the URL to the application
+Exec=/usr/local/bin/cachepal %u
+Terminal=false
+Type=Application
+Icon=cachepal
+Categories=Utility;
+StartupWMClass=cachepal
+
+ 

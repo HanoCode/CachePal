@@ -1,0 +1,14 @@
+# pip package cache.
+# `pip cache purge` removes the entire HTTP + wheel cache; pip re-fetches
+# wheels on the next install. Paths are for measurement only.
+
+[[rules]]
+id = "pip-cache"
+name = "pip cache"
+tier = "primary"
+regenerable = true
+platforms = ["darwin", "linux", "windows"]
+data_type = "cache"
+impact = "pip wheel/source cache; safe to clear, re-fetches on next install"
+command = ["pip", "cache", "purge"]
+paths = ["~/Library/Caches/pip", "~/.cache/pip"]

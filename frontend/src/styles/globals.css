@@ -1,0 +1,120 @@
+@import "tailwindcss";
+@import "./tokens.css";
+
+/* Map semantic vars into Tailwind utilities. `inline` keeps var() references
+   so utilities follow the active [data-theme] at runtime. */
+@theme inline {
+    --color-bg: var(--bg);
+    --color-surface: var(--surface);
+    --color-surface-2: var(--surface-2);
+    --color-border: var(--border);
+    --color-border-strong: var(--border-strong);
+
+    --color-text: var(--text);
+    --color-text-secondary: var(--text-secondary);
+    --color-text-muted: var(--text-muted);
+
+    --color-accent: var(--accent);
+    --color-accent-hover: var(--accent-hover);
+    --color-accent-soft: var(--accent-soft);
+
+    --color-regenerable: var(--regenerable);
+    --color-regenerable-soft: var(--regenerable-soft);
+    --color-redownload: var(--redownload);
+    --color-redownload-soft: var(--redownload-soft);
+    --color-destructive: var(--destructive);
+    --color-destructive-soft: var(--destructive-soft);
+
+    --radius-sm: var(--radius-sm);
+    --radius-md: var(--radius-md);
+    --radius-lg: var(--radius-lg);
+
+    --font-ui: var(--font-ui);
+    --font-mono: var(--font-mono);
+
+    /* Type scale → text-{size} utilities. */
+    --text-2xs: var(--text-2xs);
+    --text-xs: var(--text-xs);
+    --text-sm: var(--text-sm);
+    --text-md: var(--text-md);
+    --text-lg: var(--text-lg);
+    --text-xl: var(--text-xl);
+    --text-2xl: var(--text-2xl);
+    --text-3xl: var(--text-3xl);
+    --leading-tight: var(--leading-tight);
+    --leading-normal: var(--leading-normal);
+
+    /* Control heights → h-{size} utilities. */
+    --spacing-control-h-sm: var(--control-h-sm);
+    --spacing-control-h: var(--control-h);
+    --spacing-control-h-lg: var(--control-h-lg);
+    --spacing-row-h: var(--row-h);
+    --spacing-row-h-lg: var(--row-h-lg);
+
+    /* Icon sizes → w-/h-{icon-*}. */
+    --spacing-icon-sm: var(--icon-sm);
+    --spacing-icon-md: var(--icon-md);
+    --spacing-icon-lg: var(--icon-lg);
+}
+
+@layer base {
+    html,
+    body,
+    #root {
+        height: 100%;
+        margin: 0;
+    }
+
+    body {
+        background: var(--bg);
+        color: var(--text);
+        font-family: var(--font-ui);
+        font-size: var(--text-sm);
+        line-height: var(--leading-normal);
+        -webkit-font-smoothing: antialiased;
+        -webkit-user-select: none;
+        user-select: none;
+        --wails-draggable: no-drag;
+        overflow: hidden;
+    }
+
+    /* Equal-width numerals for every size/count anywhere in the app. */
+    .tabular,
+    .tabular * {
+        font-variant-numeric: tabular-nums;
+    }
+
+    ::selection {
+        background: var(--accent-soft);
+    }
+}
+
+/* Focus rings only during keyboard navigation (§5 edge cases). */
+@layer utilities {
+    .focus-ring:focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 2px;
+        border-radius: var(--radius-sm);
+    }
+}
+
+/* Drawer slide-in (§6). Short, ease-out, no bounce. */
+@keyframes drawerIn {
+    from {
+        transform: translateX(16px);
+        opacity: 0;
+    }
+    to {
+        transform: translateX(0);
+        opacity: 1;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        animation-duration: 0.01ms !important;
+        transition-duration: 0.01ms !important;
+    }
+}

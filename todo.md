@@ -1,0 +1,187 @@
+# CachePal 清理功能 TODO
+
+对标参考项目 `~/code/github/agent-cache-clean`（**SenseScrub**，Go，核心约 5.7k 行，
+同为 Go + Wails 同栈，可近乎直接移植）。本清单只列 CachePal **尚未集成**的能力；
+CachePal 已具备的（声明式 TOML 规则 + 多文件 loader、core 分层、protected 路径
+deny-list、符号链接被动拒绝、并行可取消扫描、dry-run、hook 桥接机制）不重复列出。
+
+SenseScrub 的一句话模型：`agent → component → target → candidate`，由五级风险
+（`Risk`）**唯一**决定一个候选项是被预选 / 被提供 / 还是结构性锁定。每个 TODO
+下方标注「参考实现」，指向可直接对照阅读的 SenseScrub 源码位置。
+
+---
+
+## 一、五级风险模型（Risk）—— 架构地基，最高优先级
+
+CachePal 现在是三级 `Tier`（primary/optional/keep）。SenseScrub 是五级 + 2 个
+结构性不可勾选桶，且 `Selectable()` / `DefaultSelected()` 在 **domain 层**强制，
+任何 UI/CLI 都无法意外解锁保护项。
+
+- [ ] 用五级 `Risk` 取代三级 `Tier`：
+  - `protected` — 配置/凭证/密钥/plugin 本体/正在使用版本。绝不提供清理，UI 锁定
+  - `sensitive` — 会话历史/本地模型/VM 镜像。提供但绝不预选，近 24h 受保护
+  - `regret` — 廉价重生成的（提示词历史/文件快照/生成图片）。提供不预选
+  - `confirm` — 日志/旧版本/临时文件。提供不预选
+  - `safe` — 自动重生成的纯缓存。预选
+  - `unknown` — 像 AI 相关但无匹配规则。列出大小但不提供清理（不隐藏任何东西）
+  - `measure_only` — 模型权重/共享 blob 层。只读测量 + 引导官方命令（见第六节）
+- [ ] `Selectable()` / `DefaultSelected()` 下沉到 domain/Rule 层强制执行
+- [ ] 引入 `Kind`（数据内在类型，与属于哪个 agent 无关）驱动分组与按 kind 安全规则
+- [ ] `Target.DefaultSelected *bool` 例外机制：重建代价高的 safe 项可自降为不预选
+
+**参考实现**
+- `internal/domain/domain.go:15` — `type Risk string` 及 7 个常量（:20–:47）
+- `internal/domain/domain.go:53` — `func (r Risk) Selectable() bool`（protected/unknown/measure_only → false）
+- `internal/domain/domain.go:66` — `func (r Risk) DefaultSelected() bool { return r == RiskSafe }`
+- `internal/domain/domain.go:71` — `type Kind`；`:109 type Target`；`:125 DefaultSelected *bool`
+
+## 二、安全层补强（safety）—— 四件套
+
+CachePal 已有路径 deny-list + symlink 被动拒绝。SenseScrub 还有四层：
+
+- [ ] **`ProtectedNames`** — 按 basename 强制保护，无论出现在哪个目录
+  （`.credentials.json`/`auth.json`/`oauth_creds.json`/`settings.json`/`mcp.json`/`CLAUDE.md`…）
+  典型：`contents` 清空允许清的目录时，这些文件名也要单独跳过
+- [ ] **`ProtectedExtensions`** — 模型权重等替换代价高的二进制扩展名
+- [ ] **24h recency guard** — mtime 比 `24h` 新的视为「用户可能还在工作」，默认不动
+- [ ] **`deniedByOSTree`** — OS 级保护树额外拒绝
+- [ ] **symlink jail 主动检测** — 不只「不跟随」，而是检测候选是否越狱到 root 之外
+- [ ] **用户自定义排除规则**（user exclusion rules，注入 `NewGuard` 的 `extra`）
+
+**参考实现**
+- `internal/safety/safety.go:19` — `var ProtectedNames`
+- `internal/safety/safety.go:55` — `var ProtectedExtensions`
+- `internal/safety/safety.go:69` — `const Recency = 24 * time.Hour`
+- `internal/safety/safety.go:152` — `func (g *Guard) Judge(absPath, modTime, size) (Verdict, string)`（判定顺序：name → ext → OS tree → recency）
+- `internal/safety/safety.go:111` — `func IsSymlinkJailBroken(root, candidate, isLink) (bool, error)`
+- `internal/safety/safety.go:187` — `func (g *Guard) deniedByOSTree(absPath) bool`
+
+## 三、删除执行 —— 两阶段 + TOCTOU 身份复检 + undo（最严谨处）
+
+CachePal 现在 dry-run only。SenseScrub 的删除有三道防线：
+
+- [ ] **plan / clean 分离**：先出 `CleanupPlan`，用户确认，再执行
+- [ ] **删除前身份复检（TOCTOU 防御）**：扫描到删除之间文件可能已被替换。执行时用
+  `FileIdentity`（dev+inode，Unix `Lstat`；Windows file index）与扫描快照比对，
+  不一致则**只中止该路径**，不中止整个运行
+- [ ] **默认回收站，绝不硬删**：trash 后端 `Available()==false` 时**整体拒绝执行**
+  （宁可不删，也不降级为硬删）
+- [ ] **undo / history**：记录 `original → trashedName` 映射，`Undo(record)` 支持撤销
+
+**参考实现**
+- `internal/domain/domain.go:261` — `type FileIdentity`；`:272 IsZero()`；`:314 PathSnapshot`；`:325 CleanupPlan`；`:340 CleanupRecord`
+- `internal/clean/clean.go:61` — `func (e *Executor) Run(ctx, plan) (*Report, error)`（逐项 verify，单路径失败只中止该项）
+- `internal/clean/clean.go:128` — `func verify(snap PathSnapshot) (string, bool)`
+- `internal/clean/clean.go:163` — `func liveIdentity(fi) FileIdentity`（从已 stat 的 FileInfo 读身份，零额外 syscall）
+- `internal/plan/identity_unix.go:19` — `platformIdentity(path)`（用 Lstat，符号链接捕获自身身份，绝不捕获 target）
+- `internal/clean/clean.go:197` — `func (e *Executor) Undo(rec) *UndoReport`
+- `internal/trash/trash.go:20` — `type Trash interface`（`Name`/`Available`/`Move`）
+- `internal/trash/trash_darwin.go:27` — `Available()`；`:32 Move(ctx, paths)`
+
+## 四、策略授权层（policy）—— 能力模型
+
+CachePal 无独立授权抽象，「能否删」散在业务里。SenseScrub 用 `Capability` 显式建模：
+
+- [ ] **`Authorizer` + `Capability`**：host 启动时授予一组能力，每次运行构造一个 Authorizer
+- [ ] **`AuthorizeAll(cands, requireSensitiveConfirm)` → (deletable, skipped)**：
+  sensitive 项需显式确认，与 safe 区分
+- [ ] **能力门控**：`requireSensitiveConfirm` 未授予则 sensitive 整体跳过
+- [ ] **纵深四闸门**：每次删除都要过 policy.Authorize（安全判定 + 能力 + 预算记账）
+
+**参考实现**
+- `internal/policy/policy.go:27` — `type Capability`（`CapReadHome`/`CapTrashMove`/`CapHardDelete`/`CapProcessList`/`CapAutostart`/`CapNotify`）
+- `internal/policy/policy.go:63` — `type Input`（含 `Granted map[Capability]bool`）
+- `internal/policy/policy.go:96` — `type Decision`；`:82 type Effect`
+- `internal/policy/policy.go:103` — `type Authorizer`（含并发预算记账）
+- `internal/policy/policy.go:117` — `func New(guard, in) *Authorizer`
+
+## 五、进程占用检测（guard）—— 后台守护，非每次才查
+
+CachePal 的 hook 机制刚建好，这是落地场景。SenseScrub 做成**持续后台守护**：
+
+- [ ] **agent 注册表带进程名 + 安装检测**（home / PATH / desktop app 三者合取）
+- [ ] **跨平台进程检测**（`tasklist` on Windows / `pgrep` on unix）
+- [ ] **后台 `Guard`**：`Start/Stop` 周期检测，`Check(ctx)` 返回 Status，缓存 `LastStatus`
+- [ ] 检测到运行 → PreCheck veto + UI 提示「请先退出 X」
+- [ ] **修正前一轮教训**：不用「有没有 node 进程」这种宽泛信号，要检测
+  **目标 agent 自身进程**（`claude`/`Cursor`/`ollama`）
+
+**参考实现**
+- `internal/guard/guard.go:98` — `func New(cfg Config) *Guard`
+- `internal/guard/guard.go:104` — `func (g *Guard) Check(ctx) (Status, error)`
+- `internal/guard/guard.go:149/157/172` — `LastStatus()` / `Start(ctx)` / `Stop()`
+- `internal/guard/guard.go:183` — `func (g *Guard) loop(ctx)`（后台周期循环）
+- `internal/registry/registry.go:36` — `func Builtins(env) *Registry`（安装检测：home 存在 ∧/∨ PATH ∧/∨ desktop app）
+- `internal/proc/` — `proc_darwin.go` / `proc_windows.go` 跨平台进程枚举
+
+## 六、模型权重的「策略 B」—— 只读测量 + 引导官方命令
+
+SenseScrub 最聪明的设计，CachePal 应直接采纳：
+
+- [ ] **`measure_only` 风险**：Ollama blobs/manifests 有 digest 索引、被多 tag 共享、
+  硬链接层被多工具引用 —— 手删会破坏索引或误删保留模型
+- [ ] 本体只做**只读测量** + **引导用户在终端跑官方命令**（`ollama rm` / `hf cache rm`）
+- [ ] 在 domain 层就设为结构性不可勾选，**从根上杜绝**它进入 policy→clean 删除流水线
+- [ ] 同理处理 Hugging Face / LM Studio / oMLX / 共享 blob 层
+
+**参考实现**
+- `internal/domain/domain.go:40-47` — `RiskMeasureOnly` 的设计注释（解释为何绝不路径删除）
+- `internal/domain/domain.go:53` — `Selectable()` 把 measure_only 归为 false
+
+## 七、扫描健壮性与去重
+
+- [ ] **硬链接去重**：同一 inode 多路径只统计一次（避免重复计数，也避免重复删）
+- [ ] **磁盘概览**：总/已用/可用，首页概览用
+- [ ] **有界并行 + 可取消**：CachePal 已有，确认 worker 上界与 UI 取消打通
+- [ ] **FAKE_ROOT 固定夹具**：全路径指向假根，测试不碰真实数据（对齐 testdata/fakeroot）
+
+**参考实现**
+- `internal/scan/scan.go`（761 行，最大的单文件）— 有界 worker、可取消、不跟随链接
+- `internal/disk/disk.go` + `disk/stat_windows.go` — 跨平台磁盘用量
+- `internal/testdata/fakeroot/` — 固定假根夹具（`.claude`/`.codex`/`.npm` 真实结构）
+
+## 八、AI-first CLI（可在 GUI 之前先落地）
+
+SenseScrub 在 GUI 之前先把 CLI 跑通，价值是**不依赖 GUI 即可验证 core 全链路**：
+
+- [ ] `agents` — 列出已安装 agent 及检测到的安装位置
+- [ ] `scan` — 只读扫描，输出带风险标签的 JSON
+- [ ] `schema` — 导出规则/候选 schema
+- [ ] `clean` / `undo` — 执行与撤销
+
+**参考实现**
+- `internal/cli/main.go`、`clean_cmd.go`、`undo_cmd.go`、`schema.go`
+
+## 九、UI 数据契约（为 Wails 前端做准备）
+
+- [ ] `Candidate` 补充字段：`risk`/`kind`/`agent`/`component`/`recency`/
+  `selectable`/`defaultSelected`/`measure_only`
+- [ ] 按 agent → component → target 层级聚合视图
+- [ ] 可回收空间按 risk / kind / agent 多维聚合
+- [ ] `Decision` + `SkipReport` 直接驱动「可删 / 已跳过及原因」展示
+
+**参考实现**
+- `internal/domain/domain.go:202 type Candidate`（含全部 UI 字段）
+- `internal/domain/domain.go:96 type Decision`（Effect + 原因）
+
+---
+
+## 优先级建议
+
+1. **五级 Risk 模型 + Selectable 下沉**（一）— 所有后续的地基，决定 UI/CLI/plan/clean 一致性
+2. **安全四件套**（二）— ProtectedNames / ProtectedExtensions / 24h recency / symlink jail，成本低收益高
+3. **回收站 + TOCTOU 身份复检 + undo**（三）— 让真实删除可安全上线
+4. **进程检测做成后台 Guard**（五）— hook 机制的第一个真实用途
+5. **measure_only 策略 B**（六）— 直接采纳，处理最大可回收池（模型权重）
+6. **policy 能力层 + CLI + UI 契约**（四、八、九）— 解耦与接入
+
+> **核心设计约束**（与参考项目一致）：扫描与清理共用同一套 target 展开 +
+> 身份快照逻辑。plan/clean 分离后，执行端必须能拿扫描端的 `FileIdentity` 做
+> 复检，这是 TOCTOU 防御的前提，两侧类型要在 domain 层共享。
+
+## 已完成的清理
+
+- [x] 删除错误的 npm flock 钩子（`internal/core/clean/builtin/`，flock 方案
+  与 npm 实际用的 `proper-lockfile` 不符，`O_CREATE` 会凭空建锁文件永远误报没锁）
+- [x] 移除 `rules/npm.toml` 里指向已删钩子的 `hook = "npm"` 字段
+- [x] 保留 `clean/hook.go` + `hook_test.go`（通用桥接机制本身正确）

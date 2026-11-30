@@ -1,0 +1,111 @@
+/* CachePal design tokens — single source of truth for color/spacing/type.
+   See DESIGN.md §4. Semantic vars are declared on :root (dark default) and
+   overridden under [data-theme="light"]; the @theme inline block below maps
+   them into Tailwind utilities so `bg-surface` etc. resolve via var() and
+   therefore follow the active theme. */
+
+:root {
+    /* Surfaces — three levels, no more. */
+    --bg: #0d0f12;
+    --surface: #14171c;
+    --surface-2: #1b1f26;
+    --border: #262b33;
+    --border-strong: #343a44;
+
+    /* Text */
+    --text: #e6e8ec;
+    --text-secondary: #9aa2ae;
+    --text-muted: #5f6773;
+
+    /* Brand accent — main action + focus ONLY. Never for risk. */
+    --accent: #4f8cff;
+    --accent-hover: #6b9dff;
+    --accent-soft: rgba(79, 140, 255, 0.12);
+
+    /* Regenerability (risk) — name matches semantics, per DESIGN.md §2.1. */
+    --regenerable: #3fb950;
+    --regenerable-soft: rgba(63, 185, 80, 0.12);
+    --redownload: #d29922;
+    --redownload-soft: rgba(210, 153, 34, 0.12);
+    --destructive: #f85149;
+    --destructive-soft: rgba(248, 81, 73, 0.12);
+
+    /* Radii — two levels (+ sm for pills). */
+    --radius-sm: 6px;
+    --radius-md: 10px;
+    --radius-lg: 14px;
+
+    /* Titlebar height — consumed by the drag region + layout. */
+    --titlebar-h: 44px;
+
+    /* ── Type scale ────────────────────────────────────────────────────────
+       A single staircase. Body = 13px; meta/pills = 11px; titles step up.
+       Every text-[..px] in the app should come from this scale. */
+    --text-2xs: 11px;  /* pills, dense meta */
+    --text-xs: 12px;   /* secondary labels, tooltips */
+    --text-sm: 13px;   /* body default */
+    --text-md: 14px;   /* row titles, emphasized */
+    --text-lg: 16px;   /* section headers */
+    --text-xl: 20px;   /* page title */
+    --text-2xl: 28px;  /* big stat */
+    --text-3xl: 36px;  /* hero number */
+
+    /* Leading pairs the scale. */
+    --leading-tight: 1.25;
+    --leading-normal: 1.5;
+
+    /* ── Control heights ─────────────────────────────────────────────────── */
+    --control-h-sm: 24px;  /* pills, checkbox */
+    --control-h: 32px;     /* buttons, inputs, selects */
+    --control-h-lg: 36px;  /* nav items */
+    --row-h: 40px;         /* compact list row */
+    --row-h-lg: 56px;      /* detailed list row (source rows) */
+
+    /* ── Spacing scale (4px base) — the only margins/paddings allowed ────── */
+    --space-1: 4px;
+    --space-2: 8px;
+    --space-3: 12px;
+    --space-4: 16px;
+    --space-5: 20px;
+    --space-6: 24px;
+    --space-8: 32px;
+    --space-10: 40px;
+
+    /* Icon sizes — pick from these three only. */
+    --icon-sm: 14px;
+    --icon-md: 16px;
+    --icon-lg: 20px;
+
+    /* Fonts: system UI stack + monospace for numbers/paths. */
+    --font-ui: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei",
+        system-ui, sans-serif;
+    --font-mono: ui-monospace, "SF Mono", "Cascadia Code", "Menlo", monospace;
+
+    color-scheme: dark;
+}
+
+:root[data-theme="light"] {
+    --bg: #ffffff;
+    --surface: #f6f7f9;
+    --surface-2: #eceef2;
+    --border: #e2e5ea;
+    --border-strong: #cdd2da;
+
+    --text: #1a1d21;
+    --text-secondary: #5a6270;
+    --text-muted: #8a93a1;
+
+    --accent: #2f6fe0;
+    --accent-hover: #2559b8;
+    --accent-soft: rgba(47, 111, 224, 0.1);
+
+    /* Soft backgrounds drop opacity on light to avoid looking dirty (§4). */
+    --regenerable: #1a7f37;
+    --regenerable-soft: rgba(26, 127, 55, 0.1);
+    --redownload: #9a6700;
+    --redownload-soft: rgba(154, 103, 0, 0.1);
+    --destructive: #cf222e;
+    --destructive-soft: rgba(207, 34, 46, 0.1);
+
+    color-scheme: light;
+}

@@ -1,0 +1,27 @@
+.task
+bin
+frontend/dist
+frontend/node_modules
+build/linux/appimage/build
+build/windows/nsis/MicrosoftEdgeWebview2Setup.exe
+# Mobile generated (per-machine; overlays hold absolute paths)
+build/ios/xcode/overlay.json
+build/ios/xcode/gen/
+build/android/overlay.json
+build/android/gen/
+
+# Wails generated TypeScript bindings (regenerate with `wails3 generate bindings`)
+frontend/bindings/
+
+# Reference / scratch repositories kept locally, not part of this project
+/temp/
+
+# macOS
+.DS_Store
+**/.DS_Store
+# Compiled output
+/CachePal
+/CachePal.exe
+
+# CodeGraph local index (machine-specific SQLite, not portable)
+/.codegraph/

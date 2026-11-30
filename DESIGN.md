@@ -1,0 +1,200 @@
+# CachePal 设计规范
+
+本文件是前端落地前的**决策依据**，不是设计草图。凡出现"必须 / 禁止 / 永远"的条目为硬约束，后续加视图不得偏离；"建议"条目为默认值，可按实现成本调整。
+
+定位一句话：**开发者仪表盘，不是安全卫士。** 所有交互围绕"让用户三秒内建立'空间去哪了、哪些能安全删、删了会发生什么'的信任"。
+
+---
+
+## 0. 与模板现状的偏差（落地时必须处理）
+
+仓库当前是 Wails3 `beta.27` react-ts 模板原样状态，以下均需改造：
+
+| 现状 | 目标 |
+|---|---|
+| `public/style.css` neon-red 模板（`--accent:#ff4d4d`、golden-ratio 间距、`bg-desktop.jpg`） | 整体替换为本文件 token 体系 |
+| 窗口 `1000×618`（`app.go:52`） | `1180×760`，最小 `960×620`，加 `SetMinSize` |
+| `@wailsio/runtime: "latest"` | **pin 到 `beta.27` 对应的确定版本**，禁止 `latest` |
+| `body { --wails-draggable: drag }` + 交互元素逐个 no-drag | **反转**：只有标题栏是 drag 区，body 恢复 no-drag |
+| 前端无 Tailwind / router / Zustand / shadcn | 见 §6 技术栈 |
+
+---
+
+## 1. 三条设计原则
+
+1. **数字优先**：大小、文件数、天数一律 `tabular-nums` 等宽数字；精确字节在 hover tooltip 给出（`1,234,567,890 字节 · 342 文件 · 最近修改 2026-11-20`），列表内只给人类可读值（`1.24 GB`）。大小列右对齐。**大小在后端算好随 DTO 下发，前端只做展示。**
+
+2. **风险克制编码**：颜色只出现在徽章、确认页、进度失败态。列表行本身保持中性，靠徽章区分。红色**只**用于 `destructive` 后果，禁止用红标注"缓存"——缓存不是错误。
+
+3. **删除前必有清单**：任何清理动作可下钻到精确路径。确认页是**分组清单**（含总大小、文件数、后果提示块），不是一句"确定吗"。
+
+---
+
+## 2. 风险模型：两轴，不是三级色
+
+原三级色（safe/moderate/caution）把**后果严重度**和**数据类型**混在一个轴上，导致答不上"为什么这是红的"。改为正交两轴：
+
+### 2.1 可再生性轴（决定删除风险，**有颜色**）
+
+| 值 | 语义 | 示例 | 颜色 |
+|---|---|---|---|
+| `regenerable` | 命令重建，零成本，无信息损失 | npm cache、构建缓存 | 中性 / 绿 soft |
+| `re-download` | 需重新下载，花时间/流量 | Codex 模型缓存 | 琥珀 soft |
+| `destructive` | 不可再生，会话/无备份 | Claude `*.jsonl` 会话 | 红 soft |
+
+色名与语义**一一对应**（`regenerable / re-download / destructive`），禁止沿用 caution/danger 等易混名。
+
+### 2.2 类型轴（纯中性，**无颜色**）
+
+`cache / session / model / log` —— 用中性 pill 展示，只描述"这是什么"，不携带风险暗示。放在行尾独立列，宽度固定。
+
+**删除风险只由可再生性决定。** 这条是用户信任的地基。
+
+---
+
+## 3. 三条硬性安全决策
+
+1. **默认不预勾选任何项。** 提供显式的"仅勾选可再生项"快捷按钮作为路径。禁止"自动勾选 safe 项 + safe 项跳过确认"叠加——这正是 CCleaner 一键误删模式，与本项目定位冲突。
+
+2. **agent 会话数据永久豁免批量清理。** `~/.claude/projects/*.jsonl` 等会话是 `destructive`，且"N 天未使用"对对话历史是**坏**删除信号（人不一定天天用同一项目）。会话类永远是独立 opt-in 类别，任何"推荐清理"批量操作都不触碰。
+
+3. **确认策略分层**：
+   - `regenerable`：经清单抽屉确认一次后，可在设置开"不再询问"
+   - `re-download`：永远二次确认
+   - `destructive` / 永久删除：永远二次确认，确认按钮用 `destructive` **描边**而非填充（填充红按钮易误点）
+
+---
+
+## 4. 设计 Token
+
+CSS 变量 + 语义层，React 侧只引用语义 token。暗色为主，浅色可切。
+
+```css
+:root[data-theme="dark"] {
+  /* 表面：3 级足够 */
+  --bg:            #0d0f12;
+  --surface:       #14171c;
+  --surface-2:     #1b1f26;   /* hover / 输入框 / 表头 */
+  --border:        #262b33;
+  --border-strong: #343a44;
+
+  --text:          #e6e8ec;
+  --text-secondary:#9aa2ae;
+  --text-muted:    #5f6773;
+
+  /* 品牌蓝：只用于主操作和焦点，不用于风险 */
+  --accent:        #4f8cff;
+  --accent-hover:  #6b9dff;
+  --accent-soft:   rgba(79,140,255,.12);
+
+  /* 可再生性（仅此三个，命名=语义） */
+  --regenerable:      #3fb950;  --regenerable-bg:  rgba(63,185,80,.12);
+  --re-download:      #d29922;  --re-download-bg:  rgba(210,153,34,.12);
+  --destructive:      #f85149;  --destructive-bg:  rgba(248,81,73,.12);
+
+  /* 间距 4 的倍数；圆角两级 */
+  --r-sm: 6px; --r-md: 10px; --r-lg: 14px;
+  --space-1:4px; --space-2:8px; --space-3:12px;
+  --space-4:16px; --space-5:24px; --space-6:32px;
+
+  --font-ui: -apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+  --font-mono: ui-monospace,"SF Mono","Cascadia Code",monospace;
+}
+```
+
+约束：
+- 主操作**永远只有一个** accent 按钮（底栏"清理"），其余为描边或纯文字按钮。
+- 动画只用于展开/折叠、进度、状态切换，150–200ms ease-out，**不做弹跳**。
+- 浅色主题：`*-bg` soft 底降透明度（否则发脏），保证对比度 ≥ 4.5:1。
+
+---
+
+## 5. 框架与页面
+
+### 5.1 布局
+
+`自定义标题栏(44px) + 侧栏(200px) + 主区 + 底栏(64px 常驻)`。
+
+- 默认 `1180×760`，最小 `960×620`。窄窗口（<1100）侧栏折叠为图标 56px。
+- **平台差异**：Mac 用隐藏 inset 标题栏（`MacTitleBarHiddenInset`，当前 `app.go` 已 80% 到位）+ 半透明材质；**Windows / Linux v1 保留系统标题栏**，不做自定义窗口控件（frameless + snap layout 成本过高，非主干）。
+- 底栏常驻：是**唯一的全局选择反馈**，跨页存在。选中项 > 0 才激活主按钮，否则显示"未选择任何项"且按钮禁用。
+
+### 5.2 页面
+
+1. **概览**：磁盘条（总/可用/可回收，可回收段用 accent 软色叠加）→ 可回收大字（48px）+ "来自 N 来源 · 上次扫描 x 前" → 两个操作（"仅勾选可再生项"accent / "重新扫描"描边）→ 来源聚合列表（图标+名 / 大小 / 可再生性徽章+类型 pill+展开箭头），点行进扫描结果视图**而非弹窗**。
+   - **禁止**：环形图/仪表盘指针图（分类占比用横向条+列表）、"一键加速""系统评分""绿色对勾表示已优化"。
+2. **扫描结果（分类详情）**：面包屑 + 工具栏（全选/按大小/按可再生性筛选/搜索）+ 树形列表（来源主行=聚合大小+最高可再生性等级，子行=具体缓存项独立勾选，三态复选框联动）+ 右侧 320px 可选详情面板（精确路径列表、文件类型分布、**该清理动作的具体说明**）。子项默认折叠，>50 条虚拟化。
+3. **Agents 专项**：表格（Agent / 会话 / 缓存 / 模型 / 最近活动 / 可再生性），列可排序。顶部"闲置超过 N 天"筛选（默认 30）——agent 清理按闲置时间而非单纯大小推荐。
+4. **清理历史**：每行=时间/来源/释放/删除·跳过项数/可恢复性，可展开看逐项结果与失败原因。**不是装饰，是用户第二次信任的依据。**
+5. **设置**：分组卡片或二级导航，不一长条。分区=通用（语言/主题/关闭行为）/ 清理（回收站 vs 永久默认、保留 N 天、确认策略）/ 通知 / 规则目录 / 关于。
+
+---
+
+## 6. 核心流程（状态机）
+
+`idle → scanning → preview → cleaning → done`，后端 TaskService 唯一真相源，前端 store 只镜像状态 + 选择集（`Set<itemId>`）。Wails 事件按 task id 过滤。
+
+- **扫描中**：结果流式分批推送，每批 120ms 淡入插入，**不整页 loading**。顶部"已扫描 4/6 来源"，可取消。骨架屏仅首屏。
+- **完成**：**不预勾选**（见 §3.1），底栏激活，概览数字更新。空结果给明确文案（"未发现可清理 · npm 缓存 1 小时前被使用"）。
+- **清单抽屉**：底栏"查看清单"→ 右侧抽屉（保留上下文）。按来源分组、总大小、总文件数、后果提示块（`re-download`/`destructive` 才出现，列"将执行官方命令 / 需重新下载 / 不可恢复"）、删除方式选择。
+- **执行中**：底栏变进度条 + 当前项 + 取消。逐项打勾/标红。**禁止关闭窗口**（或提示"清理中"）。可后台化到托盘。
+- **完成**：轻量结果面板（**非全屏庆祝动画**）："已释放 X · 跳过 Y"，失败项及原因，附"打开历史/再次扫描" + 系统通知。
+
+### 边界情况（决定像不像成品）
+
+- `scanning / cleaning / idle` 全局互斥可见（底栏或标题栏指示器）。
+- 权限不足：**行内**提示 + "以管理员身份清理此项"次级入口，不让整个扫描失败。
+- 文件占用：失败项标"文件正在使用"，不笼统报错。
+- 规则匹配 0 文件：静默跳过，不弹错。
+- 单来源 > 5000 项：只显前 N + "查看全部路径"，列表虚拟化。
+- 键盘：⌘K 全局搜索 / 空格切换勾选 / ↑↓ 移动 / Enter 展开 / Esc 关抽屉。焦点环用 `--accent`，**仅键盘导航时显示**。
+
+---
+
+## 7. 无障碍（硬约束，非加分项）
+
+本工具本质是"一大列复选框 + 键盘导航"，a11y 是核心契约：
+
+- `TriStateCheckbox`：`role="checkbox"` + `aria-checked="mixed"`（半选态）。
+- 树形行：`aria-expanded` / `aria-level`。
+- 扫描/清理进度：`aria-live="polite"` 播报状态变更。
+- **优先用 Radix/shadcn 白拿这些契约**，禁止手搓 checkbox/dialog/tooltip/scrollarea 的 a11y 行为。
+
+---
+
+## 8. 技术栈与结构
+
+**选型**：Tailwind（映射 §4 token）+ Radix/shadcn 无头组件（Dialog/Tooltip/Checkbox/Popover/ScrollArea）+ `lucide-react` 图标 + Zustand store + `@tanstack/react-virtual`。**禁止**整套重型 UI 库、ECharts 等图表库（最多轻量横条）。
+
+```
+frontend/src/
+├── app/          App.tsx、router（hash router 或简单 view state）
+├── components/   Badge、SizeText、RegenerabilityPill、TypePill、
+│                 TriStateCheckbox、DataRow、Drawer、ProgressBar
+├── views/        Dashboard、CategoryScan、Agents、History、Settings
+├── stores/       scanStore、selectionStore、taskStore
+├── services/     wails 绑定封装 + 事件订阅（按 task id 过滤）
+└── styles/       tokens.css、globals.css
+```
+
+**性能**：列表 `@tanstack/react-virtual`；事件高频推送用 `requestAnimationFrame` 合批，不逐事件 setState。
+
+**Go 侧（待建，当前仅 `GreetService`）**：TaskService 为唯一真相源；大小统计在后端完成；事件注册从示例 `RegisterEvent[string]("time")` 扩展为带 task id 的结构化事件。
+
+---
+
+## 9. 落地顺序
+
+1. **主干（覆盖 80% 使用）**：token 替换 + 窗口参数 + Dashboard + CategoryScan + 底栏 + 确认抽屉。
+2. Agents 专项视图 + 清理历史。
+3. 设置页 + 浅色主题 + 平台细节收尾。
+
+第一版把 token 和组件规范定死，后续加视图即拼装，不走形。
+
+---
+
+## 10. 参考与避坑
+
+**可借鉴**：DaisyDisk（磁盘条+下钻）、DevCleaner（Xcode 缓存分类粒度）、Activity Monitor（数字排版+克制配色）、CleanSys（风险徽章+侧栏实时大小）、agent-cleaner（会话 vs 附属分组、默认不勾选）。
+
+**禁止**：环形图/仪表盘指针；绿色对勾表示"已优化"；"推荐清理"做成不可审查黑盒（必须可下钻到路径）；用红标"缓存"；底栏主按钮无选中可点；首屏堆"清理注册表/加速开机"等越界暗示。
