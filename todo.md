@@ -152,6 +152,10 @@ SenseScrub 最聪明的设计，CachePal 应直接采纳：
 
 ## 八、AI-first CLI（可在 GUI 之前先落地）
 
+> 状态：已实现（`internal/cli` + `cmd/cachepal`）。stdout 只输出 JSON、诊断走
+> stderr、默认只读（clean 需 `--yes`）、每次调用独立；支持 `--home` 供测试/CI。
+> 与参考实现的差异：暂无 `agents`、`plan`、`history`、`undo` 子命令。
+
 SenseScrub 在 GUI 之前先把 CLI 跑通，价值是**不依赖 GUI 即可验证 core 全链路**：
 
 - [ ] `agents` — 列出已安装 agent 及检测到的安装位置
