@@ -13,13 +13,16 @@
 # BEFORE any [[rules]] table, otherwise they get parsed as fields of the last
 # rule. This file places "protected" at the top for that reason.
 
-# Agent-specific protected paths: config/session dirs that must never be
-# deleted, even by a buggy rule. Merged and deduplicated with _shared.toml's
+# Agent-specific protected paths: config/session dirs and key files that must
+# never be deleted, even by a buggy rule. Merged and deduplicated with _shared.toml's
 # global list.
 protected = [
   "~/.claude",
   "~/.codex",
-  "~/.ollama",
+  # Ollama 的服务端私钥受保护；模型目录 ~/.ollama/models 不在保护范围内，
+  # 由 measure_only 规则只读测量，且结构上不可选。
+  "~/.ollama/id_ed25519",
+  "~/.ollama/id_ed25519.pub",
 ]
 
 # ---- Claude Code ----

@@ -109,6 +109,14 @@ func (e *localExecutor) Execute(ctx context.Context, candidates []scan.Candidate
 			FreedBytes: c.SizeBytes,
 		}
 
+		// 0. 风险闸门：不可选风险（protected / unknown / measure_only）
+		// 无论调用方传入什么，都在结构上被拒绝。
+		if !c.Selectable() {
+			res.Err = fmt.Errorf("risk %q is not selectable; refusing to clean %s", c.Risk, c.RuleID)
+			results = append(results, res)
+			continue
+		}
+
 		// 1. Safety gate: runs before hooks so no hook can bypass it.
 		if err := e.policy.CheckAll(c.Paths); err != nil {
 			res.Err = err

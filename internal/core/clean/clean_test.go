@@ -85,6 +85,41 @@ func TestDryRunDoesNotDelete(t *testing.T) {
 	}
 }
 
+// TestNonSelectableRiskRefused 验证执行器会拒绝不可选风险的候选项
+// （protected / unknown / measure_only），即使调用方直接传入。
+// 这些候选项不得进入回收站。
+func TestNonSelectableRiskRefused(t *testing.T) {
+	home := t.TempDir()
+	target := filepath.Join(home, "models")
+	if err := os.MkdirAll(target, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f := filepath.Join(target, "weights.bin")
+	if err := os.WriteFile(f, make([]byte, 1024), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	policy := safety.NewPolicy(home, nil, nil, false)
+	for _, r := range []rule.Risk{rule.RiskMeasureOnly, rule.RiskProtected, rule.RiskUnknown} {
+		cand := newCandidate(t, target)
+		cand.Risk = r
+		ft := &fakeTrash{available: true}
+		results := NewLocal(policy, ft).Execute(context.Background(), []scan.Candidate{cand}, false)
+		if len(results) != 1 {
+			t.Fatalf("risk %q: results = %d, want 1", r, len(results))
+		}
+		if results[0].Err == nil {
+			t.Errorf("risk %q: expected refusal, got success", r)
+		}
+		if len(ft.moved) != 0 {
+			t.Errorf("risk %q: trash received %v, want nothing", r, ft.moved)
+		}
+	}
+	if _, err := os.Stat(f); err != nil {
+		t.Fatalf("non-selectable candidate was removed: %v", err)
+	}
+}
+
 // TestProtectedPathRefused confirms the executor's safety gate blocks a
 // candidate pointing at a protected directory, in dry-run and for real.
 func TestProtectedPathRefused(t *testing.T) {

@@ -31,13 +31,14 @@ func TestLoadBuiltinValidates(t *testing.T) {
 // TestAgentProtectedPathsMerge guards against the TOML-ordering gotcha where a
 // root-level "protected" key placed AFTER a [[rules]] table gets swallowed into
 // the last rule instead of the document. The agent protected paths (~/.claude,
-// ~/.codex, ~/.ollama) must appear in the merged registry.
+// ~/.codex, ~/.ollama/id_ed25519) must appear in the merged registry.
+// ~/.ollama 整体不再保护，否则其下的 models/ 无法被只读测量。
 func TestAgentProtectedPathsMerge(t *testing.T) {
 	reg, err := rule.LoadBuiltin()
 	if err != nil {
 		t.Fatalf("LoadBuiltin: %v", err)
 	}
-	for _, want := range []string{"~/.claude", "~/.codex", "~/.ollama"} {
+	for _, want := range []string{"~/.claude", "~/.codex", "~/.ollama/id_ed25519"} {
 		found := false
 		for _, p := range reg.Protected {
 			if p == want {
