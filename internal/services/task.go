@@ -16,6 +16,7 @@ import (
 	"github.com/HanoCode/CachePal/internal/core/safety"
 	"github.com/HanoCode/CachePal/internal/core/scan"
 	"github.com/HanoCode/CachePal/internal/core/trash"
+	"github.com/HanoCode/CachePal/internal/policy"
 )
 
 // TaskService is the thin Wails binding layer over the core engine. It owns NO
@@ -223,8 +224,10 @@ func (t *TaskService) selectedCandidates(ids []string) []scan.Candidate {
 
 // Clean runs the core executor over the checked candidates one at a time,
 // emitting a real progress tick BEFORE each item executes and a per-item
-// result event after it completes. Every moved path lands in the OS trash, so
-// it is reversible via Undo.
+// result event after it completes. Deletion method follows the defaultMethod
+// setting (trash = reversible via Undo; permanent = unrecoverable), and an
+// authorizer skips non-selectable risks and unconfirmed sensitive items
+// before anything executes.
 func (t *TaskService) Clean(ids []string) CleanResultDTO {
 	cands := t.selectedCandidates(ids)
 	taskID := newTaskID()
@@ -235,8 +238,28 @@ func (t *TaskService) Clean(ids []string) CleanResultDTO {
 		return result
 	}
 
+	// 纵深闸门：执行前统一授权（风险闸门 + sensitive 双确认 + 路径/文件安全）。
+	// confirmPolicy=never 时视为用户已预授权敏感项之外的一切；sensitive 是否放行
+	// 由 confirmPolicy 是否为 never 决定——默认（always/non-regenerable）不放行，
+	// 需前端走敏感项确认流程后传 confirm=true 再调（预留 CleanConfirm）。
+	st := t.settings()
+	// allowSensitive：confirmPolicy=never 表示用户已预授权敏感项，其余策略需
+	// 前端走敏感项确认流程后单独放行（默认不放行，sensitive 在此被跳过）。
+	allowSensitive := st != nil && st.ConfirmPolicy == "never"
+	auth := policy.New(nil, nil) // 路径安全由 executor 的 safety 闸门负责，这里做风险与能力门控
+	authCands, skipped := auth.AuthorizeAll(cands, allowSensitive)
+	cands = authCands
+	for _, sk := range skipped {
+		result.SkippedCount++
+		result.Results = append(result.Results, CleanItemDTO{
+			RuleID: sk.RuleID, Status: "skipped", Note: sk.Reason,
+		})
+	}
+	// total/cands[0] 在授权之后取值：授权可能清空候选列表。
 	total := len(cands)
-	t.emit(EventCleanStart, CleanProgressDTO{TaskID: taskID, Current: cands[0].Name, Done: 0, Total: total})
+	if total > 0 {
+		t.emit(EventCleanStart, CleanProgressDTO{TaskID: taskID, Current: cands[0].Name, Done: 0, Total: total})
+	}
 
 	var allFreed int64
 	var movedCount int

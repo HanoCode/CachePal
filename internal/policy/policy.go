@@ -52,19 +52,20 @@ func (a *Authorizer) Granted(c Capability) bool {
 }
 
 // AuthorizeAll 对每个候选做授权判定，返回可删除项与被跳过项（含原因）。
+// allowSensitive 为 true 时放行 RiskSensitive（用户已显式确认或策略预授权）；
+// 为 false 时 sensitive 一律跳过。
 //
 // 判定顺序：
 //  1. 风险闸门：不可选风险（protected / unknown / measure_only）直接跳过。
-//  2. 能力门控：RiskSensitive 需要 requireSensitiveConfirm 为 true 且已授予
-//     CapDeleteSensitive，否则整体跳过。
+//  2. 敏感门控：RiskSensitive 仅在 allowSensitive 为 true 时放行。
 //  3. 路径安全：safety.CheckAll（deny-list、符号链接等）。
 //  4. 文件级安全：safety.Judge 的 VerdictDenied（受保护文件名/扩展名）。
 //
 // 注意：VerdictNeedsReview（最近 24h 修改）在此不作拒绝，也不影响勾选，
 // 保持与现有行为一致。该问题记录在 todo 中单独处理。
-func (a *Authorizer) AuthorizeAll(cands []scan.Candidate, requireSensitiveConfirm bool) (deletable []scan.Candidate, skipped []Skip) {
+func (a *Authorizer) AuthorizeAll(cands []scan.Candidate, allowSensitive bool) (deletable []scan.Candidate, skipped []Skip) {
 	for _, c := range cands {
-		if reason := a.check(c, requireSensitiveConfirm); reason != "" {
+		if reason := a.check(c, allowSensitive); reason != "" {
 			skipped = append(skipped, Skip{RuleID: c.RuleID, Reason: reason})
 			continue
 		}
@@ -74,18 +75,13 @@ func (a *Authorizer) AuthorizeAll(cands []scan.Candidate, requireSensitiveConfir
 }
 
 // check 返回拒绝原因；空字符串表示允许。
-func (a *Authorizer) check(c scan.Candidate, requireSensitiveConfirm bool) string {
+func (a *Authorizer) check(c scan.Candidate, allowSensitive bool) string {
 	if !c.Selectable() {
 		return fmt.Sprintf("风险 %q 不可清理", c.Risk)
 	}
 
-	if c.Risk == rule.RiskSensitive {
-		if !requireSensitiveConfirm {
-			return "sensitive 项需显式确认"
-		}
-		if !a.granted[CapDeleteSensitive] {
-			return "未授予 delete_sensitive 能力"
-		}
+	if c.Risk == rule.RiskSensitive && !allowSensitive {
+		return "sensitive 项需显式确认"
 	}
 
 	if a.safety == nil {

@@ -43,28 +43,27 @@ func TestNonSelectableRisksSkipped(t *testing.T) {
 	}
 }
 
-// TestSensitiveNeedsBothConfirmAndGrant 验证 sensitive 必须同时满足显式确认与能力授予。
-func TestSensitiveNeedsBothConfirmAndGrant(t *testing.T) {
+// TestSensitiveGate 验证 sensitive 仅在 allowSensitive=true 时放行。
+// 旧的两道确认（显式确认 + 能力授予）已合并为一个布尔参数：确认由调用方
+// （settings.ConfirmPolicy / 前端敏感项确认流程）汇总后再传入。
+func TestSensitiveGate(t *testing.T) {
 	home := t.TempDir()
 	dir := mkCache(t, home, "Sess")
 	sp := safety.NewPolicy(home, nil, nil, false)
 	c := cand("s", rule.RiskSensitive, dir)
 
 	cases := []struct {
-		name    string
-		granted bool
-		confirm bool
-		want    bool
+		name           string
+		allowSensitive bool
+		want           bool
 	}{
-		{"无确认无授予", false, false, false},
-		{"有授予无确认", true, false, false},
-		{"有确认无授予", false, true, false},
-		{"确认且授予", true, true, true},
+		{"未允许 sensitive", false, false},
+		{"允许 sensitive", true, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			a := New(sp, map[Capability]bool{CapDeleteSensitive: tc.granted})
-			ok, _ := a.AuthorizeAll([]scan.Candidate{c}, tc.confirm)
+			a := New(sp, nil)
+			ok, _ := a.AuthorizeAll([]scan.Candidate{c}, tc.allowSensitive)
 			if got := len(ok) == 1; got != tc.want {
 				t.Errorf("放行 = %v，期望 %v", got, tc.want)
 			}
