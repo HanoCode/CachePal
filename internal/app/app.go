@@ -6,12 +6,19 @@ import (
 	"embed"
 
 	"log"
+	"sync/atomic"
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/events"
 
 	"github.com/HanoCode/CachePal/internal/services"
 )
+
+// trayIcon 是系统托盘图标（build/appicon.png 的副本），由 embed 打包进二进制。
+//
+//go:embed tray.png
+var trayIcon []byte
 
 // Run builds and starts the CachePal desktop application. The embedded
 // frontend is passed in from package main, which owns the //go:embed
@@ -36,6 +43,10 @@ func Run(assets embed.FS) {
 	taskSvc := &services.TaskService{Settings: settingsSvc}
 	updateSvc := &services.UpdateService{Settings: settingsSvc}
 
+	// quitting 在托盘「退出」时置位：退出会对所有窗口发出 WindowClosing，
+	// 此时关闭拦截必须放行，否则应用无法退出。
+	var quitting atomic.Bool
+
 	wailsApp := application.New(application.Options{
 		Name:        "CachePal",
 		Description: "CachePal — a desktop assistant built with Go and Wails3",
@@ -57,7 +68,7 @@ func Run(assets embed.FS) {
 	// 'Mac' options tailor the window when running on macOS.
 	// 'BackgroundColour' is the background colour of the window.
 	// 'URL' is the URL that will be loaded into the webview.
-	wailsApp.Window.NewWithOptions(application.WebviewWindowOptions{
+	mainWin := wailsApp.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title: "CachePal",
 		// DESIGN.md §5.1: default 1180x760, minimum 960x620.
 		Width:     1180,
@@ -75,6 +86,33 @@ func Run(assets embed.FS) {
 		BackgroundColour: application.NewRGB(13, 15, 18),
 		URL:              "/",
 	})
+
+	// 关闭按钮行为由设置 closeAction 决定：tray 隐藏到托盘，quit 直接退出。
+	// 每次关闭时读取最新设置，设置页改动即时生效。
+	mainWin.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
+		if !quitting.Load() && settingsSvc.LoadSettings().CloseAction == "tray" {
+			e.Cancel()
+			mainWin.Hide()
+		}
+	})
+
+	// 系统托盘：左键显示窗口，菜单提供「打开」与「退出」。退出调用 Quit，不经过关闭拦截。
+	showMain := func() {
+		mainWin.Show()
+		mainWin.Focus()
+	}
+	tray := wailsApp.SystemTray.New()
+	tray.SetIcon(trayIcon)
+	tray.SetTooltip("CachePal")
+	menu := wailsApp.NewMenu()
+	menu.Add("打开 CachePal").OnClick(func(*application.Context) { showMain() })
+	menu.AddSeparator()
+	menu.Add("退出 CachePal").OnClick(func(*application.Context) {
+		quitting.Store(true)
+		application.InvokeAsync(wailsApp.Quit)
+	})
+	tray.SetMenu(menu)
+	tray.OnClick(showMain)
 
 	// Emit a "time" event every second so the frontend can display a live clock.
 	go func() {
