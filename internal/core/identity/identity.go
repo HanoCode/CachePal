@@ -53,7 +53,12 @@ func Verify(path string, snap FileIdentity) error {
 		if live.Dev != snap.Dev || live.Inode != snap.Inode {
 			return fmt.Errorf("identity changed (inode %d→%d): file was replaced", snap.Inode, live.Inode)
 		}
-	} else if live.Size != snap.Size || !live.ModTime.Equal(snap.ModTime) {
+		return nil
+	}
+	// 快照无 inode（Windows 或捕获失败）。全零快照意味着扫描时就没有身份
+	// 可比对——此时不能拿零值 mtime 去否定真实文件，否则每个未捕获身份的
+	// 路径都会被误判为"已修改"。只做单向防御：live 的 size 变了才拒绝。
+	if !snap.ModTime.IsZero() && (live.Size != snap.Size || !live.ModTime.Equal(snap.ModTime)) {
 		return fmt.Errorf("size/mtime changed: file was modified since scan")
 	}
 	return nil

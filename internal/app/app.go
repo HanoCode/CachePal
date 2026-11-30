@@ -17,21 +17,30 @@ import (
 // frontend is passed in from package main, which owns the //go:embed
 // directive so that frontend/dist resolves relative to the module root.
 func Run(assets embed.FS) {
-	// Register a custom event whose associated data type is string. The
-	// binding generator picks up registered events and provides a strongly
-	// typed JS/TS API for them.
-	application.RegisterEvent[string]("time")
+	// Register the task events the frontend subscribes to. The binding
+	// generator picks these up; payloads are the services-layer DTOs.
+	application.RegisterEvent[string]("task:error")
+	application.RegisterEvent[services.ScanProgressDTO]("task:scan:progress")
+	application.RegisterEvent[services.SummaryDTO]("task:scan:done")
+	application.RegisterEvent[services.CleanProgressDTO]("task:clean:start")
+	application.RegisterEvent[services.CleanProgressDTO]("task:clean:item")
+	application.RegisterEvent[services.CleanResultDTO]("task:clean:done")
 
 	// Create a new Wails application by providing the necessary options.
 	// 'Name' and 'Description' are application metadata.
 	// 'Assets' configures the asset server pointing at the frontend files.
 	// 'Services' is the list of Go structs whose methods the frontend can call.
+	// Settings 先构造并注入 TaskService：清理/扫描行为（删除方式、确认策略、
+	// 保留天数、自定义规则目录）由设置驱动，每次 Scan/Clean 读取最新值。
+	settingsSvc := &services.SettingsService{}
+	taskSvc := &services.TaskService{Settings: settingsSvc}
+
 	wailsApp := application.New(application.Options{
 		Name:        "CachePal",
 		Description: "CachePal — a desktop assistant built with Go and Wails3",
 		Services: []application.Service{
-			application.NewService(&services.TaskService{}),
-			application.NewService(&services.SettingsService{}),
+			application.NewService(taskSvc),
+			application.NewService(settingsSvc),
 		},
 		Assets: application.AssetOptions{
 			Handler: application.AssetFileServerFS(assets),

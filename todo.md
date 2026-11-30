@@ -1,7 +1,9 @@
 # CachePal 清理功能 TODO
 
 > **进度**:第一节(五级 Risk 模型)、第二节(安全四件套)、第三节(回收站 + TOCTOU
-> 两阶段删除 + undo)已完成。见文末「已完成」。
+> 两阶段删除 + undo)、第四节(policy 能力层)、第五节(进程守护)、第七节(扫描健壮性)、
+> 第八节(CLI)、设置接线(keepRecentDays / defaultMethod / customRulesDir)已完成。
+> 见文末「已完成」。
 
 对标参考项目 `~/code/github/agent-cache-clean`（**SenseScrub**，Go，核心约 5.7k 行，
 同为 Go + Wails 同栈，可近乎直接移植）。本清单只列 CachePal **尚未集成**的能力；
@@ -85,11 +87,12 @@ CachePal 现在 dry-run only。SenseScrub 的删除有三道防线：
 
 CachePal 无独立授权抽象，「能否删」散在业务里。SenseScrub 用 `Capability` 显式建模：
 
-- [ ] **`Authorizer` + `Capability`**：host 启动时授予一组能力，每次运行构造一个 Authorizer
-- [ ] **`AuthorizeAll(cands, requireSensitiveConfirm)` → (deletable, skipped)**：
+- [x] **`Authorizer` + `Capability`**：host 启动时授予一组能力，每次运行构造一个 Authorizer（`internal/policy`）
+- [x] **`AuthorizeAll(cands, requireSensitiveConfirm)` → (deletable, skipped)**：
   sensitive 项需显式确认，与 safe 区分
-- [ ] **能力门控**：`requireSensitiveConfirm` 未授予则 sensitive 整体跳过
-- [ ] **纵深四闸门**：每次删除都要过 policy.Authorize（安全判定 + 能力 + 预算记账）
+- [x] **能力门控**：`requireSensitiveConfirm` 未授予则 sensitive 整体跳过；未授予 `CapDeleteSensitive` 同样跳过
+- [ ] **纵深四闸门**：每次删除都要过 policy.Authorize（安全判定 + 能力 + 预算记账）。当前仅完成安全判定 + 能力门控，**预算记账未实现**
+- [ ] **待验证：recency 默认勾选**：`safety.Judge` 对 24h 内修改的文件返回 `VerdictNeedsReview`，但 `scanner.go` 的 measure 循环（`verdict, _ :=`）丢弃了结果；`Selected` 仅由 `Risk.DefaultSelected()` 决定。最近修改的 RiskSafe 项是否因此被默认勾选，**尚未复现**。现有 `TestRecentlyModifiedNotBlocked` 只记录当前行为，不是 bug 复现测试。
 
 **参考实现**
 - `internal/policy/policy.go:27` — `type Capability`（`CapReadHome`/`CapTrashMove`/`CapHardDelete`/`CapProcessList`/`CapAutostart`/`CapNotify`）
@@ -252,3 +255,32 @@ SenseScrub 在 GUI 之前先把 CLI 跑通，价值是**不依赖 GUI 即可验�
 - [x] 顺带清理：删除 `internal/services/` 下一批绕过 core 分层的半成品文件
   （dto.go/scan.go/task.go/staging.go/volume*.go，含语法错误且引用未定义符号），
   保留自洽的 `copytree.go` 与已提交的 `greet.go`/`services.go`
+
+## 已完成 —— 设置接线（设置项不再是摆设）
+
+此前 15 个设置字段全部只保存、无一处被读取。本轮接通核心三项（其余见「待办」）：
+
+- [x] **keepRecentDays → scan**：`TaskService` 持有注入的 `SettingsService`，每次
+  Scan 读取最新值，经 `scan.WithMinAge(n)` 排除最近 N 天修改的顶层条目。
+  新增 `WithMinAge` 选项 + `TestWithMinAgeSkipsRecentEntries`
+- [x] **defaultMethod → clean**：`clean.Executor.Execute` 增加 `Method` 参数
+  （trash=默认可恢复 / permanent=显式永久删除）。permanent 跳过回收站闸门，
+  其余闸门（风险/安全/TOCTOU/进程否决）不变。`Clean` 每次读最新设置选择方式
+- [x] **customRulesDir → rules**：`loadRegistry()` 合并内置规则 + 自定义目录下
+  `*.toml`（按 ID 去重、内置优先；解析失败记事件不中断；目录不存在是常态）
+- [x] 顺带修复 `identity.Verify` 缺陷：全零快照（扫描时未捕获身份）时错误地
+  用零值 mtime 对比真实文件，导致所有未捕获身份的路径被误判"已修改"而跳过
+- [x] 测试：`TestKeepRecentDaysSettingAffectsScan` / `TestDefaultMethodSettingDrivesExecutor`
+  / `TestCustomRulesDirMerged` 证明设置真正驱动行为
+
+## 设置项待办（已核实未接线，逐项排期）
+
+- [ ] **language**：无 i18n 依赖，"English" 下拉无效。需引入 i18n + 翻译字典
+- [ ] **theme**：`lib/theme.ts` 是独立 useState，不读设置
+- [ ] **closeAction**：无托盘/退出逻辑读取
+- [ ] **confirmPolicy**：前端无按此字段的确认分支（页脚承诺的行为未实现）
+- [ ] **autoClean / autoCleanSchedule**：无定时任务
+- [ ] **notifyOnComplete / lowDiskThresholdGb**：无通知代码；磁盘概览在另一会话
+- [ ] **autoUpdateRules**：无更新机制
+- [ ] **scanSystemCaches**：无系统级规则，开关暂无内容可扫
+- [ ] policy 预算记账（第四节剩余）

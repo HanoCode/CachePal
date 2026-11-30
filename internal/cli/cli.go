@@ -188,7 +188,7 @@ func cmdClean(args []string) int {
 		return 5
 	}
 
-	results := e.executor.Execute(ctx, cands, !*yes)
+	results := e.executor.Execute(ctx, cands, !*yes, clean.MethodTrash)
 	var reclaimed int64
 	for _, r := range results {
 		for _, m := range r.Moved {

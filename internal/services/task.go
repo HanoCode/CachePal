@@ -2,6 +2,10 @@ package services
 
 import (
 	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -20,6 +24,11 @@ import (
 // risk semantics live in core; this layer never re-derives them.
 type TaskService struct {
 	ctx context.Context
+
+	// Settings 由 app.go 注入；Scan/Clean 每次读取最新值，
+	// 使 keepRecentDays / confirmPolicy / defaultMethod / customRulesDir
+	// 等设置即时生效，无需重启。
+	Settings *SettingsService
 
 	mu       sync.Mutex
 	executor clean.Executor
@@ -50,6 +59,64 @@ func (t *TaskService) ServiceStartup(ctx context.Context, _ application.ServiceO
 	return nil
 }
 
+// settings 返回当前设置；服务未注入或未初始化时返回 nil（调用方需容忍）。
+func (t *TaskService) settings() *Settings {
+	if t.Settings == nil {
+		return nil
+	}
+	st := t.Settings.LoadSettings()
+	return &st
+}
+
+// loadRegistry 加载内置规则，并把 customRulesDir 下的 *.toml 合并进来。
+// 目录不存在或为空时只用内置规则；解析失败的文件记为错误事件但不中断。
+func (t *TaskService) loadRegistry() (*rule.Registry, error) {
+	reg, err := rule.LoadBuiltin()
+	if err != nil {
+		return nil, err
+	}
+	st := t.settings()
+	if st == nil || st.CustomRulesDir == "" {
+		return reg, nil
+	}
+	dir := st.CustomRulesDir
+	if strings.HasPrefix(dir, "~") {
+		dir = filepath.Join(homeDir(), strings.TrimPrefix(dir, "~"))
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return reg, nil // 目录不存在是常态，不是错误
+	}
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".toml") {
+			continue
+		}
+		partial, err := rule.LoadFile(filepath.Join(dir, e.Name()))
+		if err != nil {
+			t.emit(EventError, fmt.Sprintf("自定义规则 %s 解析失败: %v", e.Name(), err))
+			continue
+		}
+		mergeRegistry(reg, partial)
+	}
+	return reg, nil
+}
+
+// mergeRegistry 把 src 的规则与保护路径并入 dst（按 ID 去重，内置规则优先）。
+func mergeRegistry(dst, src *rule.Registry) {
+	have := map[string]bool{}
+	for _, r := range dst.Rules {
+		have[r.ID] = true
+	}
+	for _, r := range src.Rules {
+		if !have[r.ID] {
+			dst.Rules = append(dst.Rules, r)
+		}
+	}
+	for _, p := range src.Protected {
+		dst.Protected = append(dst.Protected, p)
+	}
+}
+
 // newPolicy builds the safety policy from the builtin registry's protected
 // list plus its own defaults. Symlinks are never followed (passive refusal).
 func newPolicy() *safety.Policy {
@@ -67,10 +134,27 @@ func newPolicy() *safety.Policy {
 const (
 	EventScanProgress = "task:scan:progress"
 	EventScanDone     = "task:scan:done"
+	EventCleanStart   = "task:clean:start"
 	EventCleanItem    = "task:clean:item"
 	EventCleanDone    = "task:clean:done"
 	EventError        = "task:error"
 )
+
+// ScanProgressDTO is one streaming progress tick for a scan run.
+type ScanProgressDTO struct {
+	Current string `json:"current"` // rule name just measured
+	Done    int    `json:"done"`
+	Total   int    `json:"total"`
+}
+
+// CleanProgressDTO is one streaming tick for a clean run: the item being
+// processed right now, plus running counters.
+type CleanProgressDTO struct {
+	TaskID  string `json:"taskId"`
+	Current string `json:"current"` // rule name being cleaned
+	Done    int    `json:"done"`
+	Total   int    `json:"total"`
+}
 
 func (t *TaskService) emit(name string, payload interface{}) {
 	app := application.Get()
@@ -81,17 +165,25 @@ func (t *TaskService) emit(name string, payload interface{}) {
 }
 
 // Scan measures all cleanup candidates on the real filesystem via core/scan,
-// streaming per-rule progress, and returns the dashboard summary.
+// streaming a REAL per-rule progress tick as each measurement finishes (the
+// scanner runs rules 8-at-a-time; done/total is an atomic counter), then
+// returns the dashboard summary.
 func (t *TaskService) Scan() SummaryDTO {
 	scannedAt := timeNow().Format("2006-01-02T15:04:05")
 
-	reg, err := rule.LoadBuiltin()
+	reg, err := t.loadRegistry()
 	if err != nil {
 		t.emit(EventError, err.Error())
 		return SummaryDTO{}
 	}
 	policy := newPolicy()
-	scanner := scan.New(reg, policy, homeDir())
+	scanner := scan.New(reg, policy, homeDir()).WithProgress(func(done, total int, name string) {
+		t.emit(EventScanProgress, ScanProgressDTO{Current: name, Done: done, Total: total})
+	})
+	// keepRecentDays：最近 N 天内使用过的缓存不推荐清理（0 = 不过滤）。
+	if st := t.settings(); st != nil && st.KeepRecentDays > 0 {
+		scanner = scanner.WithMinAge(st.KeepRecentDays)
+	}
 
 	plan, err := scanner.Scan(t.ctx)
 	if err != nil {
@@ -104,12 +196,6 @@ func (t *TaskService) Scan() SummaryDTO {
 	t.mu.Unlock()
 
 	summary := toSummary(plan, scannedAt)
-
-	// Stream a lightweight progress tick per source so the UI can show which
-	// tool is being measured (§6: stream, don't block on the return value).
-	for _, s := range summary.Sources {
-		t.emit(EventScanProgress, map[string]any{"current": s.Name})
-	}
 	t.emit(EventScanDone, summary)
 	return summary
 }
@@ -135,8 +221,10 @@ func (t *TaskService) selectedCandidates(ids []string) []scan.Candidate {
 	return out
 }
 
-// Clean runs the core executor over the checked candidates, streaming per-item
-// results. Every moved path lands in the OS trash, so it is reversible.
+// Clean runs the core executor over the checked candidates one at a time,
+// emitting a real progress tick BEFORE each item executes and a per-item
+// result event after it completes. Every moved path lands in the OS trash, so
+// it is reversible via Undo.
 func (t *TaskService) Clean(ids []string) CleanResultDTO {
 	cands := t.selectedCandidates(ids)
 	taskID := newTaskID()
@@ -147,16 +235,31 @@ func (t *TaskService) Clean(ids []string) CleanResultDTO {
 		return result
 	}
 
-	results := t.executor.Execute(t.ctx, cands, false)
+	total := len(cands)
+	t.emit(EventCleanStart, CleanProgressDTO{TaskID: taskID, Current: cands[0].Name, Done: 0, Total: total})
+
 	var allFreed int64
 	var movedCount int
-	for _, r := range results {
+	var allResults []clean.Result
+	for i, c := range cands {
+		// Progress tick before the item runs — real sequencing, not a replay.
+		t.emit(EventCleanItem, CleanProgressDTO{
+			TaskID: taskID, Current: c.Name, Done: i, Total: total,
+		})
+
+		// Execute one candidate: full safety gate + TOCTOU re-check + trash.
+		method := clean.MethodTrash
+		if st := t.settings(); st != nil && st.DefaultMethod == "permanent" {
+			method = clean.MethodPermanent
+		}
+		results := t.executor.Execute(t.ctx, []scan.Candidate{c}, false, method)
+		r := results[0]
+		allResults = append(allResults, r)
 		if r.Err != nil {
 			result.FailedCount++
 			result.Results = append(result.Results, CleanItemDTO{
 				RuleID: r.RuleID, Status: "failed", Note: r.Err.Error(),
 			})
-			t.emit(EventCleanItem, result.Results[len(result.Results)-1])
 			continue
 		}
 		for _, s := range r.Skipped {
@@ -167,16 +270,18 @@ func (t *TaskService) Clean(ids []string) CleanResultDTO {
 		}
 		allFreed += r.FreedBytes
 		movedCount += len(r.Moved)
-		result.DeletedCount += len(r.Moved)
-		result.Results = append(result.Results, CleanItemDTO{
-			RuleID: r.RuleID, Status: "deleted",
-		})
+		if len(r.Moved) > 0 {
+			result.DeletedCount += len(r.Moved)
+			result.Results = append(result.Results, CleanItemDTO{
+				RuleID: r.RuleID, Status: "deleted",
+			})
+		}
 	}
 	result.Reclaimed = allFreed
 
 	// Remember this run's results so Undo can reverse exactly this clean.
 	t.mu.Lock()
-	t.taskRuns[taskID] = results
+	t.taskRuns[taskID] = allResults
 	t.history = append([]HistoryDTO{{
 		ID:             taskID,
 		StartedAt:      timeNow().Format("2006-01-02 15:04:05"),

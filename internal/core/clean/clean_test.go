@@ -69,7 +69,7 @@ func TestDryRunDoesNotDelete(t *testing.T) {
 	cand := scan.Candidate{
 		RuleID: "t", Paths: []string{target}, SizeBytes: 1024, Risk: rule.RiskSafe,
 	}
-	results := NewLocal(policy, &fakeTrash{available: true}).Execute(context.Background(), []scan.Candidate{cand}, true)
+	results := NewLocal(policy, &fakeTrash{available: true}).Execute(context.Background(), []scan.Candidate{cand}, true, MethodTrash)
 	if len(results) != 1 {
 		t.Fatalf("results = %d, want 1", len(results))
 	}
@@ -104,7 +104,7 @@ func TestNonSelectableRiskRefused(t *testing.T) {
 		cand := newCandidate(t, target)
 		cand.Risk = r
 		ft := &fakeTrash{available: true}
-		results := NewLocal(policy, ft).Execute(context.Background(), []scan.Candidate{cand}, false)
+		results := NewLocal(policy, ft).Execute(context.Background(), []scan.Candidate{cand}, false, MethodTrash)
 		if len(results) != 1 {
 			t.Fatalf("risk %q: results = %d, want 1", r, len(results))
 		}
@@ -137,7 +137,7 @@ func TestProtectedPathRefused(t *testing.T) {
 		RuleID: "evil", Paths: []string{protected}, SizeBytes: 1, Risk: rule.RiskSafe,
 	}
 	for _, dry := range []bool{true, false} {
-		results := NewLocal(policy, &fakeTrash{available: true}).Execute(context.Background(), []scan.Candidate{cand}, dry)
+		results := NewLocal(policy, &fakeTrash{available: true}).Execute(context.Background(), []scan.Candidate{cand}, dry, MethodTrash)
 		if len(results) != 1 {
 			t.Fatalf("dry=%v: results = %d, want 1", dry, len(results))
 		}
@@ -163,7 +163,7 @@ func TestTrashUnavailableRefusesToDelete(t *testing.T) {
 	policy := safety.NewPolicy(home, nil, nil, false)
 	cand := newCandidate(t, f)
 
-	results := NewLocal(policy, &fakeTrash{available: false}).Execute(context.Background(), []scan.Candidate{cand}, false)
+	results := NewLocal(policy, &fakeTrash{available: false}).Execute(context.Background(), []scan.Candidate{cand}, false, MethodTrash)
 	if len(results) != 1 || results[0].Err == nil {
 		t.Fatalf("want refusal error, got %+v", results)
 	}
@@ -184,7 +184,7 @@ func TestTwoPhaseDeleteMovesUnchanged(t *testing.T) {
 	ft := &fakeTrash{available: true}
 	cand := newCandidate(t, f)
 
-	results := NewLocal(policy, ft).Execute(context.Background(), []scan.Candidate{cand}, false)
+	results := NewLocal(policy, ft).Execute(context.Background(), []scan.Candidate{cand}, false, MethodTrash)
 	if len(results) != 1 {
 		t.Fatalf("results = %d", len(results))
 	}
@@ -224,7 +224,7 @@ func TestIdentityDriftAbortsOnlyThatPath(t *testing.T) {
 	cand.Identity[1] = identity.Capture(other)
 
 	ft := &fakeTrash{available: true}
-	results := NewLocal(policy, ft).Execute(context.Background(), []scan.Candidate{cand}, false)
+	results := NewLocal(policy, ft).Execute(context.Background(), []scan.Candidate{cand}, false, MethodTrash)
 	if len(results) != 1 {
 		t.Fatalf("results = %d", len(results))
 	}
@@ -289,7 +289,7 @@ func TestUndoRestoresMovedFiles(t *testing.T) {
 	policy := safety.NewPolicy(home, nil, nil, false)
 	cand := newCandidate(t, f)
 
-	results := NewLocal(policy, undoTrash{}).Execute(context.Background(), []scan.Candidate{cand}, false)
+	results := NewLocal(policy, undoTrash{}).Execute(context.Background(), []scan.Candidate{cand}, false, MethodTrash)
 	if _, err := os.Stat(f); !os.IsNotExist(err) {
 		t.Fatal("file was not moved in the first place")
 	}
@@ -337,7 +337,7 @@ func TestNilTrashFailsClosed(t *testing.T) {
 	}
 	policy := safety.NewPolicy(home, nil, nil, false)
 	cand := newCandidate(t, f)
-	results := NewLocal(policy, nil).Execute(context.Background(), []scan.Candidate{cand}, false)
+	results := NewLocal(policy, nil).Execute(context.Background(), []scan.Candidate{cand}, false, MethodTrash)
 	if len(results) != 1 || results[0].Err == nil {
 		t.Fatalf("nil trash must fail closed, got %+v", results)
 	}

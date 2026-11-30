@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/HanoCode/CachePal/internal/core/identity"
 	"github.com/HanoCode/CachePal/internal/core/safety"
@@ -39,9 +40,9 @@ type Result struct {
 	Moved []trash.Entry `json:"moved,omitempty"`
 	// Skipped lists paths the executor refused, with reasons (identity drift,
 	// trash unavailable, partial move failure).
-	Skipped []Skip      `json:"skipped,omitempty"`
+	Skipped []Skip `json:"skipped,omitempty"`
 	// Err is non-nil if the candidate could not be cleaned.
-	Err error           `json:"-"`
+	Err error `json:"-"`
 }
 
 // Skip is a path the executor refused to move, with the reason.
@@ -55,12 +56,24 @@ type Skip struct {
 // changing callers.
 type Executor interface {
 	// Execute cleans the given candidates. When dry is true it only
-	// reports what would happen. ctx allows cancellation and is passed to
-	// any rule-level hooks.
-	Execute(ctx context.Context, candidates []scan.Candidate, dry bool) []Result
+	// reports what would happen. method chooses the deletion strategy
+	// (MethodTrash keeps items recoverable; MethodPermanent removes them).
+	// ctx allows cancellation and is passed to any rule-level hooks.
+	Execute(ctx context.Context, candidates []scan.Candidate, dry bool, method Method) []Result
 	// Undo restores the items a previous Execute moved to trash.
 	Undo(results []Result) *UndoReport
 }
+
+// Method 选择删除策略。默认 MethodTrash（可恢复）。
+type Method string
+
+const (
+	// MethodTrash 移入回收站，可撤销。
+	MethodTrash Method = "trash"
+	// MethodPermanent 永久删除。只在调用方显式传入时生效；
+	// 永久删除不再经过回收站闸门，但其余闸门（风险/安全/TOCTOU）不变。
+	MethodPermanent Method = "permanent"
+)
 
 // localExecutor runs cleanup in-process with normal user permissions.
 type localExecutor struct {
@@ -100,7 +113,7 @@ func NewLocalWithVetoer(policy *safety.Policy, bin trash.Trash, vetoer Vetoer) E
 //  5. Identity re-check per path (TOCTOU) — abort only drifted paths.
 //  6. Move survivors to trash.
 //  7. Hook PostRun — follow-up after a successful cleanup.
-func (e *localExecutor) Execute(ctx context.Context, candidates []scan.Candidate, dry bool) []Result {
+func (e *localExecutor) Execute(ctx context.Context, candidates []scan.Candidate, dry bool, method Method) []Result {
 	results := make([]Result, 0, len(candidates))
 	for _, c := range candidates {
 		res := Result{
@@ -143,6 +156,9 @@ func (e *localExecutor) Execute(ctx context.Context, candidates []scan.Candidate
 		}
 
 		res.Action = ActionTrash
+		if method == MethodPermanent {
+			res.Action = ActionDelete
+		}
 
 		if dry {
 			res.DryRun = true
@@ -151,7 +167,8 @@ func (e *localExecutor) Execute(ctx context.Context, candidates []scan.Candidate
 		}
 
 		// 4. Trash-availability gate. Offer nothing rather than hard-delete.
-		if e.bin == nil || !e.bin.Available() {
+		// 永久删除不经回收站，其余闸门不变；identity 复检仍先行。
+		if method != MethodPermanent && (e.bin == nil || !e.bin.Available()) {
 			res.Err = fmt.Errorf("trash backend %q unavailable; refusing to delete (no hard-delete fallback)", e.trashName())
 			results = append(results, res)
 			continue
@@ -159,7 +176,13 @@ func (e *localExecutor) Execute(ctx context.Context, candidates []scan.Candidate
 
 		// 5+6. Two-phase delete: re-verify each path's identity, move only the
 		// unchanged ones. A drifted path is recorded as a Skip, not an error.
-		moved, skipped := e.trashVerified(ctx, c)
+		var moved []trash.Entry
+		var skipped []Skip
+		if method == MethodPermanent {
+			moved, skipped = e.permanentVerified(ctx, c)
+		} else {
+			moved, skipped = e.trashVerified(ctx, c)
+		}
 		res.Moved = moved
 		res.Skipped = append(res.Skipped, skipped...)
 		if len(moved) == 0 && len(skipped) == 0 {
@@ -176,6 +199,36 @@ func (e *localExecutor) Execute(ctx context.Context, candidates []scan.Candidate
 		results = append(results, res)
 	}
 	return results
+}
+
+// permanentVerified re-checks every path's identity and permanently removes the
+// unchanged ones. Used only when the caller explicitly passes MethodPermanent.
+// Identity drift aborts just that path, same as the trash path.
+func (e *localExecutor) permanentVerified(ctx context.Context, c scan.Candidate) (moved []trash.Entry, skipped []Skip) {
+	for i, p := range c.Paths {
+		if ctx.Err() != nil {
+			return moved, append(skipped, Skip{Path: p, Reason: ctx.Err().Error()})
+		}
+		var snap identity.FileIdentity
+		if i < len(c.Identity) {
+			snap = c.Identity[i]
+		}
+		if err := identity.Verify(p, snap); err != nil {
+			skipped = append(skipped, Skip{Path: p, Reason: err.Error()})
+			continue
+		}
+		fi, statErr := os.Stat(p)
+		var sz int64
+		if statErr == nil && !fi.IsDir() {
+			sz = fi.Size()
+		}
+		if err := os.RemoveAll(p); err != nil {
+			skipped = append(skipped, Skip{Path: p, Reason: err.Error()})
+			continue
+		}
+		moved = append(moved, trash.Entry{OriginalPath: p, TrashedName: "", Size: sz, MovedAt: time.Now().UTC().Format(time.RFC3339)})
+	}
+	return moved, skipped
 }
 
 // trashVerified re-checks every path's identity and moves the unchanged ones to

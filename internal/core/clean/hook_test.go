@@ -61,7 +61,7 @@ func TestHookVetoIsolation(t *testing.T) {
 	targeted := scan.Candidate{RuleID: "a", HookName: "veto", Risk: rule.RiskSafe}
 	untouched := scan.Candidate{RuleID: "b", HookName: "", Risk: rule.RiskSafe}
 
-	results := ex.Execute(context.Background(), []scan.Candidate{targeted, untouched}, true)
+	results := ex.Execute(context.Background(), []scan.Candidate{targeted, untouched}, true, MethodTrash)
 	if len(results) != 2 {
 		t.Fatalf("results = %d, want 2", len(results))
 	}
@@ -97,7 +97,7 @@ func TestPreCheckOnlyCannotBypassSafety(t *testing.T) {
 	policy := safety.NewPolicy(home, []string{protected}, nil, false)
 	cand := scan.Candidate{RuleID: "x", HookName: "bypass", Paths: []string{protected}, Risk: rule.RiskSafe}
 
-	results := NewLocal(policy, &fakeTrash{available: true}).Execute(context.Background(), []scan.Candidate{cand}, true)
+	results := NewLocal(policy, &fakeTrash{available: true}).Execute(context.Background(), []scan.Candidate{cand}, true, MethodTrash)
 	if len(results) != 1 {
 		t.Fatalf("results = %d, want 1", len(results))
 	}

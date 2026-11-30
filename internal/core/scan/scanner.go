@@ -16,6 +16,8 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/HanoCode/CachePal/internal/core/identity"
 	"github.com/HanoCode/CachePal/internal/core/rule"
@@ -30,11 +32,46 @@ type Scanner struct {
 	// here) so "~" expansion has a single source of truth shared with the
 	// safety policy, and so tests can point it at a temp tree.
 	home string
+	// onProgress, when non-nil, is invoked once per rule as its measurement
+	// finishes (name + done/total). It is called from multiple goroutines and
+	// must be safe for concurrent use. Errors are never propagated through it.
+	onProgress func(done, total int, name string)
+	// minAgeDays 排除最近 N 天内修改过的顶层条目（0 = 不过滤）。
+	// 用于设置里的 keepRecentDays：最近使用过的缓存不推荐清理。
+	minAgeDays int
 }
 
 // New returns a Scanner for reg, guarded by policy, expanding "~" against home.
 func New(reg *rule.Registry, policy *safety.Policy, home string) *Scanner {
 	return &Scanner{reg: reg, policy: policy, home: home}
+}
+
+// WithProgress returns a copy of the scanner that reports per-rule progress.
+func (s *Scanner) WithProgress(fn func(done, total int, name string)) *Scanner {
+	cp := *s
+	cp.onProgress = fn
+	return &cp
+}
+
+// WithMinAge returns a copy of the scanner that skips cache entries modified
+// within the last n days (0 disables the filter). It backs the keepRecentDays
+// setting: recently used caches are not recommended for cleanup.
+func (s *Scanner) WithMinAge(days int) *Scanner {
+	cp := *s
+	cp.minAgeDays = days
+	return &cp
+}
+
+// recentEnough 报告 path 的修改时间是否落在 recent 窗口内（保持现状则 false）。
+func recentEnough(path string, days int, now time.Time) bool {
+	if days <= 0 {
+		return false
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		return false
+	}
+	return now.Sub(fi.ModTime()) < time.Duration(days)*24*time.Hour
 }
 
 // Scan measures all rules applicable to the current platform and returns a
@@ -56,6 +93,8 @@ func (s *Scanner) Scan(ctx context.Context) (*Plan, error) {
 	results := make([]Candidate, len(applicable))
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, 8) // bound concurrency for many rules
+	var done atomic.Int64
+	total := len(applicable)
 
 	for i, r := range applicable {
 		wg.Add(1)
@@ -65,6 +104,9 @@ func (s *Scanner) Scan(ctx context.Context) (*Plan, error) {
 			defer func() { <-sem }()
 
 			cand, ok := s.measureRule(ctx, ru, home)
+			if s.onProgress != nil {
+				s.onProgress(int(done.Add(1)), total, ru.Name)
+			}
 			if !ok {
 				results[idx] = Candidate{} // omitted; filtered below
 				return
@@ -153,6 +195,22 @@ func (s *Scanner) measureRule(ctx context.Context, r *rule.Rule, home string) (C
 		// skip it. This is the hard invariant — even a buggy rule file
 		// cannot produce a protected candidate.
 		return Candidate{}, false
+	}
+
+	// keepRecentDays（minAgeDays）：最近 N 天内修改过的顶层条目不推荐清理，
+	// 整条路径都被过滤时该规则不出现在候选中。
+	if s.minAgeDays > 0 {
+		now := time.Now()
+		var fresh []string
+		for _, p := range paths {
+			if !recentEnough(p, s.minAgeDays, now) {
+				fresh = append(fresh, p)
+			}
+		}
+		paths = fresh
+		if len(paths) == 0 {
+			return Candidate{}, false
+		}
 	}
 
 	var total int64
