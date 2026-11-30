@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Bot,
   MessagesSquare,
@@ -8,7 +8,6 @@ import {
   Clock,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import type { AgentStats } from "@/services/types";
 import { useScanStore } from "@/stores/scanStore";
 import { SizeText } from "@/components/SizeText";
 import { RegenerabilityPill } from "@/components/pills";
@@ -26,17 +25,21 @@ const FILTERS = [
 ] as const;
 
 export function AgentsView({ onOpenAgent }: { onOpenAgent: (id: string) => void }) {
-  const { summary } = useScanStore();
+  const { agents, loadAgents } = useScanStore();
   const [sort, setSort] = useState<{ key: SortKey; asc: boolean }>({ key: "active", asc: true });
   const [filter, setFilter] = useState<string>("all");
 
-  const agents = summary ? deriveAgents(summary) : [];
+  // Load from the backend on mount if a scan hasn't populated them yet.
+  useEffect(() => {
+    if (agents === null) void loadAgents();
+  }, [agents, loadAgents]);
+
+  const rows = agents ?? [];
 
   const filtered = useMemo(() => {
     const maxDays = FILTERS.find((f) => f.key === filter)?.days ?? Number.MAX_SAFE_INTEGER;
-    const rows = agents.filter((a) => a.lastActiveDaysAgo >= maxDays);
     const dir = sort.asc ? 1 : -1;
-    return [...rows].sort((a, b) => {
+    return [...rows].filter((a) => a.lastActiveDaysAgo >= maxDays).sort((a, b) => {
       switch (sort.key) {
         case "name":
           return a.name.localeCompare(b.name) * dir;
@@ -50,12 +53,14 @@ export function AgentsView({ onOpenAgent }: { onOpenAgent: (id: string) => void 
           return (a.lastActiveDaysAgo - b.lastActiveDaysAgo) * dir;
       }
     });
-  }, [agents, sort, filter]);
+  }, [rows, sort, filter]);
 
   const toggleSort = (key: SortKey) =>
     setSort((s) => (s.key === key ? { key, asc: !s.asc } : { key, asc: key === "name" }));
 
-  if (!summary) return <div className="flex flex-1 items-center justify-center text-text-muted">暂无数据</div>;
+  if (rows.length === 0) {
+    return <div className="flex flex-1 items-center justify-center text-text-muted">暂无数据</div>;
+  }
 
   return (
     <div className="flex-1 overflow-auto p-6">
@@ -68,7 +73,7 @@ export function AgentsView({ onOpenAgent }: { onOpenAgent: (id: string) => void 
               key={f.key}
               type="button"
               onClick={() => setFilter(f.key)}
-              className={`focus-ring h-[var(--control-h)] rounded-md px-2.5 text-2xs font-medium ${
+              className={`focus-ring interactive h-[var(--control-h)] rounded-lg px-2.5 text-2xs font-medium ${
                 filter === f.key ? "bg-accent-soft text-accent" : "text-text-secondary hover:bg-surface-2"
               }`}
             >
@@ -78,7 +83,7 @@ export function AgentsView({ onOpenAgent }: { onOpenAgent: (id: string) => void 
         </div>
       </div>
 
-      <div className="overflow-hidden rounded-lg border border-border">
+      <div className="card overflow-hidden">
         <table className="w-full text-sm">
           <thead>
             <tr className="bg-surface-2 text-xs text-text-muted">
@@ -158,25 +163,4 @@ export function AgentsView({ onOpenAgent }: { onOpenAgent: (id: string) => void 
       </p>
     </div>
   );
-}
-
-/** Derive AgentStats from the scan summary (mirrors backend logic). */
-function deriveAgents(summary: NonNullable<ReturnType<typeof useScanStore.getState>["summary"]>): AgentStats[] {
-  return summary.sources
-    .filter((s) => s.category === "agents")
-    .map((s) => ({
-      id: s.id,
-      name: s.name,
-      icon: s.icon,
-      sessionBytes: sumKind(s, "session"),
-      cacheBytes: sumKind(s, "cache"),
-      modelBytes: sumKind(s, "model"),
-      lastActiveDaysAgo: Math.min(...s.items.map((i) => i.lastUsedDaysAgo ?? Number.MAX_SAFE_INTEGER)),
-      worstRegenerability: s.worstRegenerability,
-    }));
-}
-
-function sumKind(s: { items: { kind: string; bytes: number }[] }, kind: string): number | null {
-  const total = s.items.filter((i) => i.kind === kind).reduce((a, i) => a + i.bytes, 0);
-  return total > 0 ? total : null;
 }

@@ -33,7 +33,7 @@ function Row({
   children: React.ReactNode;
 }) {
   return (
-    <div className="flex min-h-[var(--row-h-lg)] items-center justify-between gap-6 px-4 py-3">
+    <div className="flex min-h-[var(--row-h-lg)] items-center justify-between gap-6 px-5 py-3.5">
       <div className="min-w-0 flex-1">
         <div className="text-md">{title}</div>
         {description && <div className="mt-0.5 text-xs text-text-muted">{description}</div>}
@@ -43,12 +43,13 @@ function Row({
   );
 }
 
-/** Card with a section title above a bordered control group. */
+/** Card with a section title above a bordered control group (SkillHub style:
+    white card, hairline border, soft shadow, rounded-xl group). */
 function Card({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <section className="mb-6">
-      <h2 className="mb-2 text-sm font-medium text-text-secondary">{title}</h2>
-      <div className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-surface">
+      <h2 className="mb-2 px-1 text-sm font-medium text-text-secondary">{title}</h2>
+      <div className="card divide-y divide-border overflow-hidden rounded-xl">
         {children}
       </div>
     </section>
@@ -78,9 +79,9 @@ export function SettingsView() {
             key={key}
             type="button"
             onClick={() => setSection(key)}
-            className={`focus-ring flex h-[var(--control-h-lg)] items-center gap-2 rounded-md px-3 text-sm ${
+            className={`focus-ring interactive flex h-[var(--control-h-lg)] items-center gap-2 rounded-lg px-3 text-sm ${
               section === key
-                ? "bg-accent-soft text-accent"
+                ? "bg-accent-soft font-medium text-accent"
                 : "text-text-secondary hover:bg-surface-2 hover:text-text"
             }`}
           >

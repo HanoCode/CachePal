@@ -7,6 +7,9 @@ type Size = "sm" | "md";
 /**
  * Unified button. All buttons share height (--control-h), radius, type and
  * focus ring. Icon + label gap is fixed. Variant controls color only.
+ *
+ * Primary follows the SkillHub brand blue with a soft shadow; secondary is a
+ * white card-style button with hairline border.
  */
 export function Button({
   variant = "secondary",
@@ -23,9 +26,12 @@ export function Button({
   iconRight?: LucideIcon;
 }) {
   const variants: Record<Variant, string> = {
-    primary: "bg-accent text-white hover:bg-accent-hover",
-    secondary: "border border-border text-text hover:bg-surface-2",
-    danger: "border border-destructive text-destructive hover:bg-destructive-soft",
+    primary:
+      "bg-accent text-white hover:bg-accent-hover shadow-sm shadow-accent/25",
+    secondary:
+      "bg-surface border border-border text-text hover:bg-surface-2 shadow-sm",
+    danger:
+      "border border-destructive/30 text-destructive hover:bg-destructive-soft",
     ghost: "text-text-secondary hover:bg-surface-2 hover:text-text",
   };
   const sizes: Record<Size, string> = {
@@ -35,7 +41,7 @@ export function Button({
   return (
     <button
       type="button"
-      className={`focus-ring inline-flex items-center justify-center gap-1.5 rounded-md font-medium transition-colors disabled:opacity-40 disabled:pointer-events-none ${variants[variant]} ${sizes[size]} ${className}`}
+      className={`focus-ring interactive inline-flex items-center justify-center gap-1.5 rounded-lg font-medium disabled:opacity-40 disabled:pointer-events-none ${variants[variant]} ${sizes[size]} ${className}`}
       {...rest}
     >
       {Icon && <Icon size={14} />}

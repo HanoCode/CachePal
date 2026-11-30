@@ -30,38 +30,64 @@
 
 ---
 
-## 2. 风险模型：两轴，不是三级色
+## 2. 风险模型（以 core 为准，7 级 Risk）
 
-原三级色（safe/moderate/caution）把**后果严重度**和**数据类型**混在一个轴上，导致答不上"为什么这是红的"。改为正交两轴：
+> **本文件以 `internal/core/rule/rule.go` 的 `Risk` 为唯一权威。** core 在 domain 层强制
+> `Risk.Selectable()` / `Risk.DefaultSelected()`，任何 UI/CLI 都无法解锁保护项——前端
+> 不得重写这些语义，只能做**颜色映射**。早期草案的"两轴三级"模型已废弃。
 
-### 2.1 可再生性轴（决定删除风险，**有颜色**）
+core 的 7 级 Risk，每个风险在 **domain 层**决定了它是否可勾选、是否默认勾选：
 
-| 值 | 语义 | 示例 | 颜色 |
-|---|---|---|---|
-| `regenerable` | 命令重建，零成本，无信息损失 | npm cache、构建缓存 | 中性 / 绿 soft |
-| `re-download` | 需重新下载，花时间/流量 | Codex 模型缓存 | 琥珀 soft |
-| `destructive` | 不可再生，会话/无备份 | Claude `*.jsonl` 会话 | 红 soft |
+| Risk | 语义 | Selectable | DefaultSelected | 前端颜色映射 |
+|---|---|---|---|---|
+| `protected` | 配置/凭证/密钥/plugin 本体/使用中版本 | **锁定** | 否 | destructive 红 |
+| `sensitive` | 会话历史/本地模型/VM 镜像 | 可勾选 | **否**（近 24h 受保护） | redownload 琥珀 |
+| `regret` | 廉价重生成（提示词历史/快照/生成图） | 可勾选 | 否 | redownload 琥珀 |
+| `confirm` | 日志/旧版本/临时文件 | 可勾选 | 否 | destructive 红 |
+| `safe` | 纯缓存，自动重生成 | 可勾选 | **是** | regenerable 绿 |
+| `unknown` | 像 AI 相关但无匹配规则 | **锁定**（只列大小） | 否 | 中性 |
+| `measure_only` | 模型权重/共享 blob 层（Ollama/HF） | **锁定**（只测量+引导官方命令） | 否 | 中性 |
 
-色名与语义**一一对应**（`regenerable / re-download / destructive`），禁止沿用 caution/danger 等易混名。
+### 前端颜色映射（唯一允许的前端风险逻辑）
 
-### 2.2 类型轴（纯中性，**无颜色**）
+前端 `services/api.ts` 的 `riskToRegenerability()` 把 7 级 Risk 折叠成 3 个**展示色**
+（`regenerable` 绿 / `redownload` 琥珀 / `destructive` 红），映射必须与 Go 侧
+`regenerabilityFor()`（internal/services/task_dto.go）**完全一致**：safe→绿；
+sensitive/regret→琥珀；confirm/unknown/measure_only/protected→红。这**不改变**勾选语义
+——勾选与否完全由 core 的 `Selectable()` / `DefaultSelected()` 决定，前端只是展示。
+后端已在每个 ItemDTO 上预计算 `regenerability`，前端仅在后端字段缺失时用它兜底。
 
-`cache / session / model / log` —— 用中性 pill 展示，只描述"这是什么"，不携带风险暗示。放在行尾独立列，宽度固定。
+### 类型轴（纯中性，无颜色）
 
-**删除风险只由可再生性决定。** 这条是用户信任的地基。
+core 的 `Kind`（`session / plugin / skill / mcp / codegraph / depcache / log / temp /
+worktree / model / config / credential / other`）用中性 pill 展示，只描述"这是什么"，
+不携带风险暗示。放在行尾独立列，宽度固定。
+
+**删除风险由 core 的 Risk 决定，前端只负责展示颜色。** 这条是用户信任的地基。
 
 ---
 
 ## 3. 三条硬性安全决策
 
-1. **默认不预勾选任何项。** 提供显式的"仅勾选可再生项"快捷按钮作为路径。禁止"自动勾选 safe 项 + safe 项跳过确认"叠加——这正是 CCleaner 一键误删模式，与本项目定位冲突。
+1. **预勾选由 core 决定，前端不得覆盖。** `safe` 项按 `Risk.DefaultSelected()` 默认勾选，
+   其余默认不勾。core 在 domain 层强制 `Selectable()`，前端 checkbox 对不可选风险（
+   `protected / unknown / measure_only`）必须禁用。禁止"跳过确认自动执行"的叠加——
+   任何清理都先过确认清单抽屉。
 
-2. **agent 会话数据永久豁免批量清理。** `~/.claude/projects/*.jsonl` 等会话是 `destructive`，且"N 天未使用"对对话历史是**坏**删除信号（人不一定天天用同一项目）。会话类永远是独立 opt-in 类别，任何"推荐清理"批量操作都不触碰。
+2. **agent 会话数据永久豁免批量清理。** 会话是 `sensitive`，core 已确保 `DefaultSelected()==false`
+   且近 24h 受保护（`safety.Recency = 24h`）；会话类永远是独立 opt-in 类别，任何
+   "推荐清理"批量操作都不触碰。
 
-3. **确认策略分层**：
-   - `regenerable`：经清单抽屉确认一次后，可在设置开"不再询问"
-   - `re-download`：永远二次确认
-   - `destructive` / 永久删除：永远二次确认，确认按钮用 `destructive` **描边**而非填充（填充红按钮易误点）
+3. **确认策略分层**（与 core Risk 对齐）：
+   - `safe` / `regret`：经清单抽屉确认一次后，可在设置开"不再询问"
+   - `sensitive` / `confirm`：永远二次确认
+   - 永久删除：永远二次确认，确认按钮用 `destructive` **描边**而非填充（填充红按钮易误点）
+
+### 后置可撤销（Apple Agency/Forgiveness）
+
+**所有清理走系统回收站（`core/trash`），不是硬删除。** 清理完成后前端显示
+"已释放 X · 文件已移到废纸篓 · [撤销]"，撤销调 `TaskService.Undo(taskID)` 从回收站还原。
+`protected` 路径永远不会进入任何清理流程——core 的 safety deny-list 在删除前逐层拦截。
 
 ---
 
@@ -179,7 +205,21 @@ frontend/src/
 
 **性能**：列表 `@tanstack/react-virtual`；事件高频推送用 `requestAnimationFrame` 合批，不逐事件 setState。
 
-**Go 侧（待建，当前仅 `GreetService`）**：TaskService 为唯一真相源；大小统计在后端完成；事件注册从示例 `RegisterEvent[string]("time")` 扩展为带 task id 的结构化事件。
+**Go 侧（已建成，见 `internal/`）**：
+- **`internal/core/`** — 领域层，含全部风险/安全语义，是**唯一真相源**：
+  - `scan`（并行扫描 + glob 展开 + 去重 + ctx 取消）
+  - `clean`（执行器：safety gate → hook → 回收站，TOCTOU 身份校验，`Undo()`）
+  - `rule`（声明式 TOML 规则引擎 + 7 级 Risk，`Selectable()`/`DefaultSelected()` 在 domain 层强制）
+  - `safety`（protected deny-list + symlink jail + recency guard）
+  - `trash`（系统回收站抽象，darwin/windows/other）
+- **`internal/services/`** — 薄 Wails 绑定层，**只组合 core，不重写领域逻辑**：
+  - `TaskService`：`Scan()` / `Clean(ids)` / `Undo(taskID)` / `GetHistory()` / `Agents()`，
+    事件按 task 推送（`task:scan:progress` / `task:scan:done` / `task:clean:item` /
+    `task:clean:done` / `task:error`）
+  - `SettingsService`：`LoadSettings()` / `SaveSettings()` / `DefaultSettings()`
+
+大小统计全部在后端（core 扫描）完成，前端 `api.ts` 只做展示。前端**不包含任何 mock 数据**
+——所有数据经 Wails bindings 来自真实文件系统扫描。
 
 ---
 

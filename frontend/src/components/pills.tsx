@@ -10,7 +10,7 @@ import {
 import type { LucideIcon } from "lucide-react";
 import type { ItemKind, Regenerability } from "@/services/types";
 
-/** Pill shell: fixed height (--control-h-sm), uniform type. */
+/** Pill shell: fixed height (--control-h-sm), uniform type, rounded capsule. */
 function Pill({
   tone,
   children,
@@ -31,7 +31,7 @@ function Pill({
   return (
     <span
       title={title}
-      className={`inline-flex h-[var(--control-h-sm)] items-center gap-1 rounded-sm px-1.5 text-2xs font-medium whitespace-nowrap ${tones[tone]}`}
+      className={`inline-flex h-[var(--control-h-sm)] items-center gap-1 rounded-full px-2 text-2xs font-medium whitespace-nowrap ${tones[tone]}`}
     >
       {Icon && <Icon size={10} />}
       {children}
@@ -58,7 +58,9 @@ export function RegenerabilityPill({ value }: { value: Regenerability }) {
   );
 }
 
-/** Type pill — neutral, carries NO risk color (§2.2). */
+/** Type pill — neutral, carries NO risk color (§2.2). Labels cover ALL core
+    Kind values (internal/core/scan/scanner.go); unknown kinds fall back to the
+    raw value so the pill is never blank. */
 const KIND_LABEL: Record<ItemKind, string> = {
   cache: "缓存",
   session: "会话",
@@ -66,17 +68,11 @@ const KIND_LABEL: Record<ItemKind, string> = {
   log: "日志",
 };
 
-const KIND_ICON: Record<ItemKind, LucideIcon> = {
-  cache: Folder,
-  session: MessagesSquare,
-  model: Cpu,
-  log: ScrollText,
-};
-
 export function TypePill({ value }: { value: ItemKind }) {
+  const icon = { cache: Folder, session: MessagesSquare, model: Cpu, log: ScrollText }[value];
   return (
-    <Pill tone="neutral" icon={KIND_ICON[value]}>
-      {KIND_LABEL[value]}
+    <Pill tone="neutral" icon={icon}>
+      {KIND_LABEL[value] ?? value}
     </Pill>
   );
 }

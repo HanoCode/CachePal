@@ -1,40 +1,149 @@
-import type { AgentStats, CleanRecord, ScanSummary, Settings } from "./types";
-import { mockAgents, mockHistory, mockSummary } from "./mockData";
+import type {
+  AgentStats,
+  CleanRecord,
+  ItemKind,
+  Regenerability,
+  ScanSummary,
+  Settings,
+} from "./types";
+import {
+  TaskService,
+  SettingsService,
+} from "../../bindings/github.com/HanoCode/CachePal/internal/services";
+import type { SummaryDTO } from "../../bindings/github.com/HanoCode/CachePal/internal/services/models.js";
 
 /**
- * Service boundary. Today backed by mocks; the Go TaskService bindings replace
- * the bodies behind the same signatures (DESIGN.md §8) — callers don't change.
+ * Service boundary — backed by the real Go TaskService over Wails. The frontend
+ * stores mirror task state and never re-stat the filesystem (DESIGN.md §1, §8).
  */
 
-const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
+// Local type mirrors for the generated DTOs (keeps the import surface small).
+type Source = NonNullable<SummaryDTO["sources"]>[number];
 
-export async function fetchScanSummary(): Promise<ScanSummary> {
-  // Simulates the streaming scan completing. Real impl subscribes to
-  // per-task Wails events and resolves when the backend signals done.
-  await delay(700);
-  return mockSummary;
+/** Map a Go SummaryDTO to the frontend ScanSummary shape. */
+function toScanSummary(dto: SummaryDTO): ScanSummary {
+  return {
+    disk: {
+      label: dto.disk?.label ?? "系统盘",
+      totalBytes: dto.disk?.totalBytes ?? 0,
+      freeBytes: dto.disk?.freeBytes ?? 0,
+      reclaimableBytes: dto.disk?.reclaimableBytes ?? dto.reclaimableBytes,
+    },
+    sources: (dto.sources ?? []).map((s: Source) => ({
+      id: s.id,
+      name: s.name,
+      icon: "Package", // icon resolved per-category in the view
+      category: s.category as "agents" | "devtools" | "system" | "browser",
+      items: (s.items ?? []).map((it) => ({
+        id: it.id,
+        path: (it.paths ?? [])[0] ?? "",
+        paths: it.paths ?? [],
+        displayName: it.name,
+        bytes: it.sizeBytes,
+        fileCount: it.itemCount,
+        // Recency + kind + regenerability come pre-computed from the backend —
+        // the frontend never re-derives risk or re-stats the filesystem (§1).
+        lastUsedDaysAgo: it.lastUsedDaysAgo >= 0 ? it.lastUsedDaysAgo : null,
+        kind: (it.kind as ItemKind) ?? "cache",
+        regenerability: (it.regenerability as Regenerability) ?? riskToRegenerability(it.risk),
+        deleteEffect: it.impact,
+        selectable: it.selectable,
+        defaultChecked: it.defaultChecked,
+        risk: it.risk,
+      })),
+      worstRegenerability: worstOf(
+        (s.items ?? []).map((i) => (i.regenerability as Regenerability) ?? riskToRegenerability(i.risk)),
+      ),
+    })),
+    reclaimableBytes: dto.reclaimableBytes,
+    scannedAt: dto.scannedAt,
+    history: [],
+  };
 }
 
-export async function fetchAgents(): Promise<AgentStats[]> {
-  await delay(200);
-  return mockAgents;
+/**
+ * Map a core 7-level Risk to the 3-value regenerability the UI colors by.
+ * MUST stay identical to Go's regenerabilityFor (internal/services/task_dto.go):
+ * safe → regenerable; sensitive/regret → redownload; the rest → destructive.
+ * The backend pre-computes `regenerability` per item; this is the fallback
+ * for agents DTOs and malformed payloads only.
+ */
+function riskToRegenerability(risk: string): "regenerable" | "redownload" | "destructive" {
+  switch (risk) {
+    case "safe":
+      return "regenerable";
+    case "sensitive":
+    case "regret":
+      return "redownload";
+    default:
+      // confirm/unknown/measure_only/protected → destructive for color
+      return "destructive";
+  }
+}
+
+function worstOf(vals: ("regenerable" | "redownload" | "destructive")[]) {
+  const rank = { regenerable: 0, redownload: 1, destructive: 2 } as const;
+  return vals.reduce((w, v) => (rank[v] > rank[w] ? v : w), "regenerable" as const);
+}
+
+export async function fetchScanSummary(): Promise<ScanSummary> {
+  const dto = await TaskService.Scan();
+  return toScanSummary(dto);
+}
+
+/** Per-agent breakdown for the Agents view. Returns null when nothing scanned yet. */
+export async function fetchAgents(): Promise<AgentStats[] | null> {
+  const agents = await TaskService.Agents();
+  if (!agents || agents.length === 0) return null;
+  return agents.map((a) => ({
+    id: a.id,
+    name: a.name,
+    icon: a.icon,
+    sessionBytes: a.sessionBytes > 0 ? a.sessionBytes : null,
+    cacheBytes: a.cacheBytes > 0 ? a.cacheBytes : null,
+    modelBytes: a.modelBytes > 0 ? a.modelBytes : null,
+    lastActiveDaysAgo: 0,
+    worstRegenerability: riskToRegenerability(a.worstRegenerability),
+  }));
 }
 
 export async function fetchHistory(): Promise<CleanRecord[]> {
-  await delay(200);
-  return mockHistory;
+  const hist = (await TaskService.GetHistory()) ?? [];
+  return hist.map((h) => ({
+    id: h.id,
+    startedAt: h.startedAt,
+    sources: [],
+    reclaimedBytes: h.reclaimedBytes,
+    deletedCount: h.deletedCount,
+    skippedCount: h.skippedCount,
+    failedCount: h.failedCount,
+    method: (h.method === "permanent" ? "permanent" : "trash") as "trash" | "permanent",
+    results: (h.results ?? []).map((r) => ({
+      label: r.ruleId,
+      status: (r.status === "failed" ? "failed" : r.status === "skipped" ? "skipped" : "deleted") as
+        | "deleted"
+        | "skipped"
+        | "failed",
+      note: r.note,
+    })),
+    undoable: h.undoable,
+  }));
 }
 
-/** Fake per-item clean. Real impl invokes TaskService.Clean(itemIds). */
-export async function cleanItems(itemIds: string[]): Promise<void> {
-  await delay(400);
-  void itemIds;
+/** Clean the given rule IDs; every moved path lands in the OS trash (reversible). */
+export async function cleanItems(itemIds: string[]): Promise<{ taskId: string; reclaimed: number } | null> {
+  const res = await TaskService.Clean(itemIds);
+  return { taskId: res.taskId, reclaimed: res.reclaimed };
+}
+
+/** Undo one clean run, restoring its files from the OS trash. */
+export async function undoClean(taskId: string): Promise<boolean> {
+  return TaskService.Undo(taskId);
 }
 
 /* ── Settings ─────────────────────────────────────────────────────────────────── */
 
-const SETTINGS_KEY = "cachepal.settings.v1";
-
+// Kept for the store's initial value; the backend owns persistence.
 export const defaultSettings: Settings = {
   language: "zh-CN",
   theme: "light",
@@ -55,20 +164,12 @@ export const defaultSettings: Settings = {
   scanSystemCaches: false,
 };
 
-/** Load settings; falls back to defaults and persists them. */
+/** Load settings from the Go SettingsService (falls back to defaults). */
 export async function loadSettings(): Promise<Settings> {
-  await delay(150);
-  try {
-    const raw = localStorage.getItem(SETTINGS_KEY);
-    if (raw) return { ...defaultSettings, ...JSON.parse(raw) };
-  } catch {
-    // ignore corrupt storage
-  }
-  return defaultSettings;
+  return (await SettingsService.LoadSettings()) as unknown as Settings;
 }
 
-/** Persist settings. Real impl calls TaskService.SaveSettings(settings). */
+/** Persist settings via the Go SettingsService. */
 export async function saveSettings(settings: Settings): Promise<void> {
-  await delay(120);
-  localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+  await SettingsService.SaveSettings(settings as never);
 }

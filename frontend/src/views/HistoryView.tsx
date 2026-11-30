@@ -97,35 +97,35 @@ export function HistoryView() {
 
       {/* Summary cards */}
       <div className="mb-5 grid grid-cols-3 gap-3">
-        <div className="rounded-lg border border-border bg-surface p-4">
+        <div className="card p-4">
           <div className="mb-1 flex items-center gap-1.5 text-xs text-text-muted">
             <HardDriveDownload size={12} /> 累计释放
           </div>
-          <div className="tabular text-2xl font-semibold tabular-nums">{formatBytes(totalReclaimed)}</div>
+          <div className="stat-number tabular text-2xl tabular-nums">{formatBytes(totalReclaimed)}</div>
         </div>
-        <div className="rounded-lg border border-border bg-surface p-4">
+        <div className="card p-4">
           <div className="mb-1 flex items-center gap-1.5 text-xs text-text-muted">
             <Check size={12} /> 累计清理项
           </div>
-          <div className="tabular text-2xl font-semibold tabular-nums">{formatCount(totalCount)}</div>
+          <div className="stat-number tabular text-2xl tabular-nums">{formatCount(totalCount)}</div>
         </div>
-        <div className="rounded-lg border border-border bg-surface p-4">
+        <div className="card p-4">
           <div className="mb-1 flex items-center gap-1.5 text-xs text-text-muted">
             <HistoryIcon size={12} /> 清理次数
           </div>
-          <div className="tabular text-2xl font-semibold tabular-nums">{formatCount(history.length)}</div>
+          <div className="stat-number tabular text-2xl tabular-nums">{formatCount(history.length)}</div>
         </div>
       </div>
 
       {/* Records */}
       {history.length > 0 ? (
-        <div className="overflow-hidden rounded-lg border border-border">
+        <div className="card overflow-hidden">
           {history.map((r) => (
             <HistoryRow key={r.id} record={r} />
           ))}
         </div>
       ) : (
-        <div className="flex h-40 items-center justify-center rounded-lg border border-border text-text-muted">
+        <div className="card flex h-40 items-center justify-center text-text-muted">
           还没有清理记录
         </div>
       )}

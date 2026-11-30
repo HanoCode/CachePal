@@ -33,6 +33,8 @@ export interface CacheItem {
   id: string;
   /** Absolute path, shown in tooltip / detail panel. */
   path: string;
+  /** All concrete paths measured for this item (may span multiple globs). */
+  paths?: string[];
   displayName: string;
   bytes: number;
   fileCount: number;
@@ -41,6 +43,12 @@ export interface CacheItem {
   regenerability: Regenerability;
   /** Human explanation of what deleting does — the trust builder (§5.2). */
   deleteEffect: string;
+  /** The raw core 7-level risk label, shown in the detail panel. */
+  risk?: string;
+  /** Whether the user may toggle this item at all (core enforces). */
+  selectable?: boolean;
+  /** Core's derived default checkbox state (Risk.DefaultSelected). */
+  defaultChecked?: boolean;
 }
 
 /** A source row aggregates its child items. */
@@ -83,6 +91,8 @@ export interface CleanRecord {
   method: "trash" | "permanent";
   /** Per-item outcomes for the expandable detail. */
   results: { label: string; status: "deleted" | "skipped" | "failed"; note?: string }[];
+  /** Whether this run can still be undone (files still in the OS trash). */
+  undoable?: boolean;
 }
 
 /** Aggregated numbers shown on the dashboard. */

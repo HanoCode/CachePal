@@ -46,8 +46,18 @@ const (
 	Destructive Regenerability = "destructive"
 )
 
+// DiskDTO is the dashboard disk meter. Total/Free come from the real volume
+// (services/disk_*.go); Reclaimable is the scanned non-protected cache total.
+type DiskDTO struct {
+	Label            string `json:"label"`
+	TotalBytes       int64  `json:"totalBytes"`
+	FreeBytes        int64  `json:"freeBytes"`
+	ReclaimableBytes int64  `json:"reclaimableBytes"`
+}
+
 // SummaryDTO is the dashboard payload.
 type SummaryDTO struct {
+	Disk             DiskDTO     `json:"disk"`
 	Sources          []SourceDTO `json:"sources"`
 	ReclaimableBytes int64       `json:"reclaimableBytes"`
 	ScannedAt        string      `json:"scannedAt"`
@@ -126,6 +136,17 @@ func regenerabilityFor(r rule.Risk) Regenerability {
 	}
 }
 
+// regenFor refines the risk-derived regenerability with the rule's own
+// `regenerable` flag: a `confirm`-risk rule that declares itself cheaply
+// regenerable (generic OS caches) is redownload, not destructive. The Risk
+// still governs selection; this only corrects the DISPLAY color.
+func regenFor(c scan.Candidate, derived Regenerability) Regenerability {
+	if c.Regenerable && derived == Destructive && c.Risk == rule.RiskConfirm {
+		return Redownload
+	}
+	return derived
+}
+
 // iconFor maps a core Kind to a lucide icon key the frontend view resolves.
 // Agents get a bot glyph; the rest map to a category-appropriate icon.
 func iconFor(kind string) string {
@@ -174,7 +195,7 @@ func toSummary(plan *scan.Plan, scannedAt string) SummaryDTO {
 			Name:            c.Name,
 			Risk:            string(c.Risk),
 			Kind:            string(c.Kind),
-			Regenerability:  string(regen),
+			Regenerability:  string(regenFor(c, regen)),
 			Selectable:      c.Selectable(),
 			DefaultChecked:  c.Selected,
 			SizeBytes:       c.SizeBytes,
@@ -192,7 +213,18 @@ func toSummary(plan *scan.Plan, scannedAt string) SummaryDTO {
 	for _, id := range order {
 		sources = append(sources, *bySource[id])
 	}
+	total, free, ok := diskStats()
+	label := diskLabel()
+	if !ok {
+		label = "系统盘"
+	}
 	return SummaryDTO{
+		Disk: DiskDTO{
+			Label:            label,
+			TotalBytes:       total,
+			FreeBytes:        free,
+			ReclaimableBytes: reclaimable,
+		},
 		Sources:          sources,
 		ReclaimableBytes: reclaimable,
 		ScannedAt:        scannedAt,

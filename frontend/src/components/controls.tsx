@@ -22,12 +22,15 @@ export function Switch({
       aria-checked={checked}
       aria-label={label}
       onClick={() => onChange(!checked)}
-      className="focus-ring relative h-5 w-9 shrink-0 rounded-full transition-colors"
-      style={{ background: checked ? "var(--accent)" : "var(--border-strong)" }}
+      className="focus-ring interactive relative h-[22px] w-10 shrink-0 rounded-full border-2 border-transparent transition-colors"
+      style={{
+        background: checked ? "var(--accent)" : "var(--border-strong)",
+        boxShadow: checked ? "0 1px 2px var(--accent-soft)" : "none",
+      }}
     >
       <span
-        className="absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-transform"
-        style={{ left: checked ? "18px" : "2px" }}
+        className="absolute left-0.5 top-1/2 h-4 w-4 rounded-full bg-white shadow-sm transition-transform"
+        style={{ transform: `translate(${checked ? "16px" : "0"}, -50%)` }}
       />
     </button>
   );
@@ -51,7 +54,7 @@ export function Select<T extends string>({
         aria-label={label}
         value={value}
         onChange={(e) => onChange(e.target.value as T)}
-        className="focus-ring h-[var(--control-h)] appearance-none rounded-md border border-border bg-surface-2 pl-3 pr-8 text-sm text-text"
+        className="focus-ring h-[var(--control-h)] appearance-none rounded-lg border border-border bg-surface pl-3 pr-8 text-sm text-text shadow-sm"
         {...rest}
       >
         {options.map((o) => (
@@ -81,7 +84,7 @@ export function NumberField({
   max?: number;
 }) {
   return (
-    <div className="flex h-[var(--control-h)] items-center rounded-md border border-border bg-surface-2">
+    <div className="flex h-[var(--control-h)] items-center rounded-lg border border-border bg-surface shadow-sm">
       <input
         type="number"
         aria-label={label}
@@ -92,7 +95,7 @@ export function NumberField({
           const n = Number(e.target.value);
           if (!Number.isNaN(n)) onChange(Math.min(max, Math.max(min, n)));
         }}
-        className="focus-ring h-full w-16 rounded-md bg-transparent px-2 text-right text-sm tabular-nums text-text [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+        className="focus-ring h-full w-16 rounded-lg bg-transparent px-2 text-right text-sm tabular-nums text-text [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
       />
       {unit && <span className="pr-2.5 text-2xs text-text-muted">{unit}</span>}
     </div>
@@ -115,7 +118,7 @@ export function Segmented<T extends string>({
     <div
       role="radiogroup"
       aria-label={label}
-      className="inline-flex h-[var(--control-h)] rounded-md border border-border bg-surface-2 p-0.5"
+      className="inline-flex h-[var(--control-h)] rounded-lg border border-border bg-surface-2 p-0.5"
     >
       {options.map((o) => (
         <button
@@ -124,7 +127,7 @@ export function Segmented<T extends string>({
           role="radio"
           aria-checked={value === o.value}
           onClick={() => onChange(o.value)}
-          className={`focus-ring rounded-[5px] px-2.5 text-2xs font-medium ${
+          className={`focus-ring interactive rounded-md px-2.5 text-2xs font-medium ${
             value === o.value ? "bg-surface text-text shadow-sm" : "text-text-secondary hover:text-text"
           }`}
         >

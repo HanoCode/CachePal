@@ -55,6 +55,11 @@
     --spacing-icon-sm: var(--icon-sm);
     --spacing-icon-md: var(--icon-md);
     --spacing-icon-lg: var(--icon-lg);
+
+    /* Card shadows → shadow-{card,card-hover,pop}. */
+    --shadow-card: var(--shadow-card);
+    --shadow-card-hover: var(--shadow-card-hover);
+    --shadow-pop: var(--shadow-pop);
 }
 
 @layer base {
@@ -72,10 +77,14 @@
         font-size: var(--text-sm);
         line-height: var(--leading-normal);
         -webkit-font-smoothing: antialiased;
+        -moz-osx-font-smoothing: grayscale;
         -webkit-user-select: none;
         user-select: none;
         --wails-draggable: no-drag;
         overflow: hidden;
+        /* Ease the light↔dark switch so it isn't an abrupt brightness jump (§14).
+           Scoped to color/bg (not transform) to avoid interfering with .interactive. */
+        transition: background-color 200ms ease-out, color 200ms ease-out;
     }
 
     /* Equal-width numerals for every size/count anywhere in the app. */
@@ -96,18 +105,90 @@
         outline-offset: 2px;
         border-radius: var(--radius-sm);
     }
+
+    /* Apple "response" principle: feedback on pointer-DOWN, not release.
+       Opt a tappable into instant press feedback by giving it .interactive.
+       Reduced-motion users get the color/status change but no scale. */
+    .interactive {
+        transition:
+            transform 100ms ease-out,
+            background-color 120ms ease-out,
+            color 120ms ease-out,
+            box-shadow 160ms ease-out,
+            opacity 120ms ease-out;
+    }
+    .interactive:active {
+        transform: scale(0.97);
+    }
 }
 
-/* Drawer slide-in (§6). Short, ease-out, no bounce. */
-@keyframes drawerIn {
-    from {
-        transform: translateX(16px);
-        opacity: 0;
+/* Large stat number: tight leading + negative tracking as it grows (§15).
+   Pair with .tabular for equal-width digits. */
+@layer utilities {
+    .stat-number {
+        font-weight: 600;
+        letter-spacing: -0.02em;
+        line-height: 1.05;
     }
-    to {
-        transform: translateX(0);
-        opacity: 1;
+}
+
+/* Material: translucent chrome layer (§12). Content scrolls under it; a subtle
+   saturate+blur reads as a real material. Disabled for reduced-transparency. */
+@layer utilities {
+    .material {
+        background: color-mix(in srgb, var(--surface) 72%, transparent);
+        backdrop-filter: blur(24px) saturate(180%);
     }
+}
+
+/* Card series — SkillHub apple card: white surface, soft layered shadow,
+   hairline border. Hover lifts with a deeper shadow. */
+@layer utilities {
+    .card {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-md);
+        box-shadow: var(--shadow-card);
+    }
+    .card-hover {
+        transition:
+            box-shadow 200ms ease-out,
+            transform 160ms ease-out,
+            border-color 200ms ease-out;
+    }
+    .card-hover:hover {
+        box-shadow: var(--shadow-card-hover);
+        transform: translateY(-1px);
+        border-color: var(--border-strong);
+    }
+}
+
+/* Frosted modal glass (SkillHub .modal-glass): near-opaque surface + heavy
+   blur, big drop shadow. */
+@layer utilities {
+    .glass-panel {
+        background: color-mix(in srgb, var(--surface) 92%, transparent);
+        backdrop-filter: blur(24px) saturate(180%);
+        border: 1px solid var(--border);
+        box-shadow: var(--shadow-pop);
+    }
+}
+
+/* Indeterminate shimmer for scan progress (§6). */
+@keyframes shimmer {
+    0% { transform: translateX(-100%); }
+    100% { transform: translateX(100%); }
+}
+.shimmer {
+    background: linear-gradient(
+        90deg,
+        transparent 0%,
+        var(--accent-soft) 25%,
+        var(--accent) 50%,
+        var(--accent-soft) 75%,
+        transparent 100%
+    );
+    animation: shimmer 1.4s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -116,5 +197,38 @@
     *::after {
         animation-duration: 0.01ms !important;
         transition-duration: 0.01ms !important;
+    }
+    /* No scale on press for vestibular safety; color/status feedback remains. */
+    .interactive:active {
+        transform: none;
+    }
+    .card-hover:hover {
+        transform: none;
+    }
+}
+
+/* Reduced transparency → frostier/solid surfaces, drop the blur (§14). */
+@media (prefers-reduced-transparency: reduce) {
+    .material {
+        background: var(--surface);
+        backdrop-filter: none;
+    }
+    .glass-panel {
+        background: var(--surface);
+        backdrop-filter: none;
+    }
+}
+
+/* Higher contrast → solid surfaces with a defined border (§14). */
+@media (prefers-contrast: more) {
+    .material {
+        background: var(--surface);
+        backdrop-filter: none;
+        border-color: var(--border-strong);
+    }
+    .glass-panel {
+        background: var(--surface);
+        backdrop-filter: none;
+        border-color: var(--border-strong);
     }
 }
