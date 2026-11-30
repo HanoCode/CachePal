@@ -139,7 +139,7 @@ SenseScrub 最聪明的设计，CachePal 应直接采纳：
 
 - [x] **硬链接去重**（unix 已实现；Windows 因标准库不暴露文件索引暂未去重，见 hardlink_windows.go）：同一 inode 多路径只统计一次（避免重复计数，也避免重复删）
 - [ ] **磁盘概览**：总/已用/可用，首页概览用
-- [ ] **有界并行 + 可取消**：CachePal 已有，确认 worker 上界与 UI 取消打通
+- [x] **有界并行 + 可取消**：worker 上界为 8（sem），ctx 取消在扫描前与 worker 内部均生效（TestScanHonoursCancellation）；UI 取消由 services 层传入 t.ctx 打通
 - [ ] **FAKE_ROOT 固定夹具**：全路径指向假根，测试不碰真实数据（对齐 testdata/fakeroot）
 
 **参考实现**
