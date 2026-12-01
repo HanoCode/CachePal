@@ -54,6 +54,11 @@ type TaskService struct {
 	// activeCleanTasks 是本进程正在执行的清理 taskID。崩溃恢复只处理
 	// 不在此集合中的台账，避免撤销同进程内并发的定时/手动清理。
 	activeCleanTasks map[string]bool
+	// progressMu 保护托盘状态行读取的扫描进度快照；progressRun 让旧扫描
+	// 结束时不会清掉后来那次扫描的进度（自动扫描与手动扫描可并发）。
+	progressMu   sync.RWMutex
+	progressRun  uint64
+	scanProgress ScanProgressSnapshot
 }
 
 var _ interface {
@@ -233,11 +238,53 @@ func (t *TaskService) emit(name string, payload interface{}) {
 	_ = app.Event.Emit(name, payload)
 }
 
+// ScanProgressSnapshot 是一次扫描的真实进度快照，供托盘状态行只读展示。
+// Total 为 0 表示规则总数还未知（扫描准备中）。
+type ScanProgressSnapshot struct {
+	Active bool
+	Done   int
+	Total  int
+}
+
+func (t *TaskService) beginScanProgress() uint64 {
+	t.progressMu.Lock()
+	defer t.progressMu.Unlock()
+	t.progressRun++
+	t.scanProgress = ScanProgressSnapshot{Active: true}
+	return t.progressRun
+}
+
+func (t *TaskService) updateScanProgress(run uint64, done, total int) {
+	t.progressMu.Lock()
+	defer t.progressMu.Unlock()
+	if t.progressRun != run {
+		return
+	}
+	t.scanProgress = ScanProgressSnapshot{Active: true, Done: done, Total: total}
+}
+
+func (t *TaskService) endScanProgress(run uint64) {
+	t.progressMu.Lock()
+	defer t.progressMu.Unlock()
+	if t.progressRun == run {
+		t.scanProgress = ScanProgressSnapshot{}
+	}
+}
+
+// ScanProgress 返回当前扫描进度快照；不触发扫描、不阻塞扫描。
+func (t *TaskService) ScanProgress() ScanProgressSnapshot {
+	t.progressMu.RLock()
+	defer t.progressMu.RUnlock()
+	return t.scanProgress
+}
+
 // Scan measures all cleanup candidates on the real filesystem via core/scan,
 // streaming a REAL per-rule progress tick as each measurement finishes (the
 // scanner runs rules 8-at-a-time; done/total is an atomic counter), then
 // returns the dashboard summary.
 func (t *TaskService) Scan() (SummaryDTO, error) {
+	run := t.beginScanProgress()
+	defer t.endScanProgress(run)
 	scanStarted := timeNow()
 	scannedAt := scanStarted.Format("2006-01-02T15:04:05")
 
@@ -263,6 +310,7 @@ func (t *TaskService) Scan() (SummaryDTO, error) {
 	reg = t.applyCategoryScope(reg)
 	policy := newPolicyFor(t.settings())
 	scanner := scan.New(reg, policy, homeDir()).WithProgress(func(done, total int, name string) {
+		t.updateScanProgress(run, done, total)
 		t.emit(EventScanProgress, ScanProgressDTO{Current: name, Done: done, Total: total})
 	})
 	// keepRecentDays：最近 N 天内使用过的缓存不推荐清理（0 = 不过滤）。

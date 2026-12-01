@@ -47,6 +47,8 @@ func Run(assets embed.FS) {
 	// Register the task events the frontend subscribes to. The binding
 	// generator picks these up; payloads are the services-layer DTOs.
 	application.RegisterEvent[string]("task:error")
+	// 托盘菜单动作：通知前端跳转视图 / 开始扫描（字符串载荷为动作名）。
+	application.RegisterEvent[string]("tray:navigate")
 	application.RegisterEvent[services.ScanProgressDTO]("task:scan:progress")
 	application.RegisterEvent[services.SummaryDTO]("task:scan:done")
 	application.RegisterEvent[services.CleanProgressDTO]("task:clean:start")
@@ -63,6 +65,7 @@ func Run(assets embed.FS) {
 	taskSvc := &services.TaskService{Settings: settingsSvc}
 	skillsSvc := &services.SkillsService{Settings: settingsSvc}
 	updateSvc := &services.UpdateService{Settings: settingsSvc}
+	panelSvc := &PanelService{}
 
 	// 主窗口在下方创建；单实例回调需要引用它，故先声明。
 	var mainWin *application.WebviewWindow
@@ -80,6 +83,7 @@ func Run(assets embed.FS) {
 			application.NewService(skillsSvc),
 			application.NewService(settingsSvc),
 			application.NewService(updateSvc),
+			application.NewService(panelSvc),
 		},
 		Assets: application.AssetOptions{
 			Handler: application.AssetFileServerFS(assets),
@@ -113,6 +117,29 @@ func Run(assets embed.FS) {
 		URL:              "/",
 	})
 
+	// 托盘弹窗：无边框 NSPanel，AttachWindow 负责按菜单栏图标居中定位、
+	// 左键切换显示、失焦隐藏；/?tray=1 让同一份前端渲染轻量面板。
+	// 高度留出内容区，圆角与页面 card 对齐；不透明背景避免 WebView 透明限制。
+	panelWin := wailsApp.Window.NewWithOptions(application.WebviewWindowOptions{
+		Name:             "TrayPanel",
+		Title:            "CachePal",
+		Hidden:           true,
+		Frameless:        true,
+		DisableResize:    true,
+		AlwaysOnTop:      true,
+		Width:            360,
+		Height:           560,
+		BackgroundColour: application.NewRGB(245, 245, 247),
+		URL:              "/?tray=1",
+		Mac: application.MacWindow{
+			Backdrop:         application.MacBackdropNormal,
+			CornerType:       application.MacWindowCornerTypeRounded,
+			CornerRadius:     16,
+			WindowClass:      application.MacWindowClassPanel,
+			PanelPreferences: application.MacPanelPreferences{FloatingPanel: true},
+		},
+	})
+
 	// 开机自启登记与设置保持一致（每次启动重写一次，可修正程序移动后的路径）。
 	if err := services.SyncAutostart(settingsSvc.LoadSettings().AutoStart); err != nil {
 		log.Println("autostart:", err)
@@ -132,12 +159,27 @@ func Run(assets embed.FS) {
 		}
 	})
 
-	// 系统托盘：左键显示窗口，菜单提供「打开」与「退出」。退出调用 Quit，不经过关闭拦截。
+	// 系统托盘：左键展开自定义面板（AttachWindow 负责定位/切换/失焦隐藏），右键保留原生菜单。
+	// 原生菜单为文字兜底：顶部两行只读状态（扫描中实时进度或可回收 / 磁盘容量），下方动作项与退出。
+	// 状态行用禁用项展示，点击不触发任何行为；退出调用 Quit，不经过关闭拦截。
 	showMain := func() {
 		mainWin.Show()
 		mainWin.Focus()
 	}
+	emitTray := func(action string) {
+		showMain()
+		_ = wailsApp.Event.Emit("tray:navigate", action)
+	}
+	panelSvc.hidePanel = func() { panelWin.Hide() }
+	panelSvc.showMain = showMain
+	panelSvc.emit = func(action string) { _ = wailsApp.Event.Emit("tray:navigate", action) }
+	panelSvc.quit = func() {
+		quitting.Store(true)
+		application.InvokeAsync(wailsApp.Quit)
+	}
 	tray := wailsApp.SystemTray.New()
+	// 左键弹自定义面板并按图标定位；右键仍显示原生菜单作为兼容入口。
+	tray.AttachWindow(panelWin).WindowOffset(6)
 	trayIcons := loadTrayIcons()
 	tray.SetIcon(trayIcons[0])
 	// 空闲态呼吸动效：8 帧 × 300ms = 2.4s 一轮，克制不抢注意力。
@@ -153,15 +195,37 @@ func Run(assets embed.FS) {
 		}()
 	}
 	tray.SetTooltip("CachePal")
+
 	menu := wailsApp.NewMenu()
-	menu.Add(services.UILabel(settingsSvc, "tray.open")).OnClick(func(*application.Context) { showMain() })
+	rows := trayStatusRows(taskSvc, settingsSvc, time.Now(), taskSvc.ScanProgress())
+	status1 := menu.Add(rows[0]).SetEnabled(false)
+	status2 := menu.Add(rows[1]).SetEnabled(false)
 	menu.AddSeparator()
-	menu.Add(services.UILabel(settingsSvc, "tray.quit")).OnClick(func(*application.Context) {
-		quitting.Store(true)
-		application.InvokeAsync(wailsApp.Quit)
-	})
+	menu.Add(services.UILabel(settingsSvc, "tray.open")).OnClick(func(*application.Context) { showMain() })
+	menu.Add(services.UILabel(settingsSvc, "tray.scan")).OnClick(func(*application.Context) { emitTray("scan") })
+	menu.Add(services.UILabel(settingsSvc, "tray.cleanSelected")).OnClick(func(*application.Context) { emitTray("clean") })
+	menu.Add(services.UILabel(settingsSvc, "tray.hub")).OnClick(func(*application.Context) { emitTray("hub") })
+	menu.Add(services.UILabel(settingsSvc, "tray.history")).OnClick(func(*application.Context) { emitTray("history") })
+	menu.AddSeparator()
+	menu.Add(services.UILabel(settingsSvc, "tray.quit")).OnClick(func(*application.Context) { panelSvc.quit() })
 	tray.SetMenu(menu)
-	tray.OnClick(showMain)
+
+	// 状态行每秒刷新以跟上扫描进度；只在文案变化时 SetLabel，空闲态不产生多余刷新。
+	// 只读取内存中的进度快照、磁盘统计与上次扫描缓存，不触发扫描。
+	go func() {
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		last := rows
+		for range ticker.C {
+			r := trayStatusRows(taskSvc, settingsSvc, time.Now(), taskSvc.ScanProgress())
+			if r == last {
+				continue
+			}
+			status1.SetLabel(r[0])
+			status2.SetLabel(r[1])
+			last = r
+		}
+	}()
 
 	// Emit a "time" event every second so the frontend can display a live clock.
 	go func() {

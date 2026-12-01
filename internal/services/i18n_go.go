@@ -8,6 +8,20 @@ import "fmt"
 var goStrings = map[string][2]string{
 	"tray.open":               {"打开 CachePal", "Open CachePal"},
 	"tray.quit":               {"退出 CachePal", "Quit CachePal"},
+	"tray.noScan":             {"尚未扫描 · 打开后开始扫描", "Not scanned yet · open to start"},
+	"tray.reclaimAt":          {"可回收 %s · 上次扫描 %s", "Reclaimable %s · scanned %s"},
+	"tray.disk":               {"磁盘 %s  可用 %s / 共 %s", "Disk %s  %s free of %s"},
+	"tray.diskNoMetrics":      {"磁盘容量已隐藏（可在设置开启）", "Disk usage hidden (enable in Settings)"},
+	"tray.justNow":            {"刚刚", "just now"},
+	"tray.minutesAgo":         {"%d 分钟前", "%d min ago"},
+	"tray.hoursAgo":           {"%d 小时前", "%d h ago"},
+	"tray.daysAgo":            {"%d 天前", "%d d ago"},
+	"tray.scan":               {"开始扫描", "Start scan"},
+	"tray.hub":                {"缓存汇总", "Cache overview"},
+	"tray.history":            {"清理历史", "Cleanup history"},
+	"tray.cleanSelected":      {"一键清理选中项", "Clean selected items"},
+	"tray.scanning":           {"扫描中 %s %d%% · %d/%d 项", "Scanning %s %d%% · %d/%d rules"},
+	"tray.scanningWait":       {"扫描中 · 准备中…", "Scanning · preparing…"},
 	"notify.cleanDone":        {"清理完成", "Cleanup finished"},
 	"notify.cleanFailed":      {"清理完成（有失败项）", "Cleanup finished (with failures)"},
 	"notify.freed":            {"已释放 %s", "Freed %s"},
@@ -60,6 +74,41 @@ func trText(lang, key string, args ...any) string {
 // UILabel 供 package app 取界面文案（托盘菜单等），按设置语言解析。
 func UILabel(ss *SettingsService, key string) string {
 	return trText(langOfSettings(ss), key)
+}
+
+// LangFor 返回设置对应的语言码（"zh"/"en"），供托盘状态行拼接相对时间等文案。
+func LangFor(ss *SettingsService) string {
+	return langOfSettings(ss)
+}
+
+// SettingBool 按名读取布尔设置项。供 package app 与 sysmaint 服务做开关判断，
+// 避免每个调用方都反序列化完整 Settings；未知键返回 false（fail-closed）。
+func SettingBool(ss *SettingsService, key string) bool {
+	if ss == nil {
+		return false
+	}
+	st := ss.LoadSettings()
+	switch key {
+	case "sysmaintMetrics":
+		return st.SysmaintMetrics
+	case "sysmaintProcess":
+		return st.SysmaintProcess
+	case "sysmaintStartup":
+		return st.SysmaintStartup
+	case "sysmaintUninstall":
+		return st.SysmaintUninstall
+	case "sysmaintRegistry":
+		return st.SysmaintRegistry
+	case "sysmaintSlim":
+		return st.SysmaintSlim
+	default:
+		return false
+	}
+}
+
+// TrText 按语言码格式化用户可见文案；参数与 goStrings 中的 %s/%d 对应。
+func TrText(lang, key string, args ...any) string {
+	return trText(lang, key, args...)
 }
 
 // localizeDiskLabel 把仪表盘磁盘标签按语言转换；非内置标签原样返回（如卷名）。

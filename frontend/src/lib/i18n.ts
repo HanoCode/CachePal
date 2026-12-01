@@ -122,6 +122,7 @@ const en: Record<string, string> = {
   "应用启动时在后台扫描一次；关闭后需手动点击扫描": "Scans once in the background at launch. Turn off to scan manually.",
   "扫描的缓存分类": "Cache categories to scan",
   "未勾选的分类不参与扫描，至少保留一个": "Unchecked categories are not scanned. Keep at least one.",
+  "请先勾选要清理的项": "Select items to clean first.",
   "AI Agent 日志、运行缓存与本地模型（模型仅测量）": "AI agent logs, runtime caches and local models (models are measured only)",
   "IDE / 编辑器缓存（VS Code、Cursor、JetBrains）": "IDE / editor caches (VS Code, Cursor, JetBrains)",
   "包管理器与构建缓存（npm、Go、Rust 等）": "Package manager and build caches (npm, Go, Rust, etc.)",
@@ -248,12 +249,12 @@ const en: Record<string, string> = {
   "点击记录展开逐项结果和失败原因。这是你第二次信任 CachePal 的依据。": "Click a record to see per-item results and failure reasons. This is how you keep trusting CachePal.",
   "确认": "Confirm",
   "确认清理": "Confirm cleanup",
-  "模型与共享缓存二次确认": "Second confirmation for model and shared caches",
-  "本次清理包含模型权重或共享缓存。按路径删除可能破坏工具的 digest 索引，或移除仍被其他工具引用的模型。":
-    "This cleanup includes model weights or shared caches. Deleting by path may break a tool's digest index or remove a model still referenced by another tool.",
-  "文件会先移入回收站，可在清理历史中撤销；工具也提供官方清理命令，建议优先使用。":
-    "Files go to the trash first and can be undone from history. Each tool also has an official cleanup command, which is recommended.",
-  "我已知晓，确认清理": "I understand, clean anyway",
+  "确认勾选仅测量项": "Confirm measure-only selection",
+  "勾选的模型权重或共享缓存可能破坏工具的 digest 索引，或移除仍被其他工具引用的模型。":
+    "Selecting model weights or shared caches may break a tool's digest index or remove a model still referenced by another tool.",
+  "确认后才会加入清理清单；文件会先移入回收站，可在清理历史中撤销。":
+    "Only confirmed items join the cleanup list. Files go to the trash first and can be undone from history.",
+  "我已知晓，确认勾选": "I understand, confirm selection",
   "该系统级位置禁止按路径删除，请通过官方命令清理。": "This system location cannot be deleted by path. Use the official command instead.",
   "详情面板提供官方命令，可复制后自行在终端执行。": "The detail panel shows the official command; copy it and run it in a terminal.",
   "重建代价：{level}": "Rebuild cost: {level}",
@@ -418,6 +419,22 @@ const en: Record<string, string> = {
   "尚无足够扫描记录": "Not enough scan history yet",
   "失效规则": "stale rule",
   "存在 APFS 本地快照，实际可回收空间可能小于显示值": "Local APFS snapshots exist; actual space freed may be smaller",
+  // 托盘弹窗
+  "有可用更新": "Update available",
+  "版本 {version}": "Version {version}",
+  "CachePal 已就绪": "CachePal is ready",
+  "一键清理选中项": "Clean selected items",
+  "打开 CachePal": "Open CachePal",
+  "主界面": "Main window",
+  "可回收": "Reclaimable",
+  "磁盘": "Disk",
+  "缓存状态": "Cache status",
+  "已就绪": "Ready",
+  "扫描中": "Scanning",
+  "清理完成通知": "Notify when cleanup finishes",
+  "后台任务结束时提醒": "Alert when a background task finishes",
+  "定时清理": "Scheduled cleanup",
+  "尚未扫描 · 打开后开始扫描": "Not scanned yet · open to start",
 };
 
 /** 按语言取文案：英文缺失回退中文，中文缺失回退键本身。{占位} 由 params 替换。 */

@@ -31,6 +31,7 @@ import { useScanStore } from "@/stores/scanStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useSelectionStore } from "@/stores/selectionStore";
 import { useTaskStore } from "@/stores/taskStore";
+import { showToast } from "@/stores/toastStore";
 import { useTheme } from "@/lib/theme";
 import { t, useT } from "@/lib/i18n";
 import { useUpdateStore } from "@/stores/updateStore";
@@ -381,6 +382,8 @@ export function App() {
   } | null>(null);
   const confirmedMeasureKeys = useRef<Set<string>>(new Set());
   const prevSelected = useRef<Set<string>>(new Set(useSelectionStore.getState().selected));
+  // 托盘事件只注册一次；用 ref 取最新的清理入口，避免 effect 依赖导致重复订阅。
+  const requestCleanRef = useRef<() => void>(() => {});
   const [undoToast, setUndoToast] = useState(false);
   const [detailOpen, setDetailOpen] = useState(false);
   const undoListRef = useScrollFade<HTMLDivElement>();
@@ -405,6 +408,7 @@ export function App() {
     setBackground: setScanBackground,
   } = useScanStore();
   const { selected, clear } = useSelectionStore();
+  const loadSettings = useSettingsStore((s) => s.load);
   const task = useTaskStore();
 
   // 更新：启动后开始轮询后端状态（自动检查由后端每天完成）；顶栏按钮打开弹窗。
@@ -418,7 +422,7 @@ export function App() {
     void initUpdate();
   }, [initUpdate]);
 
-  // 托盘菜单动作：跳转视图或开始扫描。事件载荷按 Wails3 的多种包装形式解包。
+  // 托盘菜单动作：跳转视图、开始扫描或清理选中项。事件载荷按 Wails3 的多种包装形式解包。
   useEffect(() => {
     Events.On("tray:navigate", (e: any) => {
       const raw = e?.data ?? e;
@@ -428,11 +432,24 @@ export function App() {
         void startScan();
         return;
       }
+      if (action === "clean") {
+        setView({ name: "dashboard" });
+        if (useSelectionStore.getState().selected.size === 0) {
+          showToast(t("请先勾选要清理的项"), "info");
+          return;
+        }
+        // 走现有 requestClean：按设置弹清单或直接清理，保留风险确认闸门。
+        requestCleanRef.current();
+        return;
+      }
       if (action === "hub") setView({ name: "hub" });
       if (action === "history") setView({ name: "history" });
       if (action === "dashboard") setView({ name: "dashboard" });
+      if (action === "settings") setSettingsOpen(true);
+      if (action === "update") openUpdate();
+      if (action === "settingsChanged") void loadSettings();
     });
-  }, [startScan]);
+  }, [startScan, openUpdate, loadSettings]);
 
   // 启动即取磁盘容量与上次扫描结果；两者都不触发全量扫描。
   useEffect(() => {
@@ -594,6 +611,7 @@ export function App() {
    * never：safe / regret 直接清理，其余仍弹清单。
    */
   const requestClean = () => {
+    if (selectedItems.length === 0) return;
     const policy = useSettingsStore.getState().settings.confirmPolicy;
     // 永久删除永远二次确认（DESIGN §3.3），不受确认策略影响。
     const permanent = useSettingsStore.getState().settings.defaultMethod === "permanent";
@@ -610,6 +628,7 @@ export function App() {
     if (noConfirm) void runCleanNow();
     else setDrawerOpen(true);
   };
+  requestCleanRef.current = requestClean;
 
   return (
     <div className="flex h-full">

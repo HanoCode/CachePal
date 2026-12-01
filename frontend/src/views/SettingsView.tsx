@@ -11,6 +11,7 @@ import {
   Bot,
   ChevronLeft,
   ChevronRight,
+  Wrench,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { Settings, SourceCategory } from "@/services/types";
@@ -30,6 +31,7 @@ const SECTIONS: { key: string; label: string; icon: LucideIcon }[] = [
   { key: "notifications", label: "通知", icon: Bell },
   { key: "rules", label: "规则", icon: ScrollText },
   { key: "advanced", label: "高级", icon: SlidersHorizontal },
+  { key: "sysmaint", label: "系统维护", icon: Wrench },
 ];
 
 /** 扫描分类说明文案的键；渲染时交给 t()，语言切换即时生效。 */
@@ -512,6 +514,63 @@ export function SettingsView() {
           )}
 
           {/* ── 高级 ────────────────────────────────────────────────────────── */}
+          {section === "sysmaint" && (
+            <>
+              <h1 className="mb-5 text-xl font-semibold">系统维护</h1>
+              <div className="mb-4 rounded-lg border border-border bg-surface-2 px-4 py-3 text-xs text-text-secondary">
+                这些功能不参与主清理流程，删除一律进回收站；引导类操作只提供官方命令，不会代为执行。全部默认关闭。
+              </div>
+              <Card title="菜单栏仪表盘">
+                <Row title="托盘显示磁盘余量" description="托盘菜单每秒展示磁盘可用空间与占用条，仅文案变化时刷新，空闲零开销">
+                  <Switch
+                    checked={settings.sysmaintMetrics}
+                    onChange={set("sysmaintMetrics")}
+                    label="托盘显示磁盘余量"
+                  />
+                </Row>
+              </Card>
+              <Card title="进程与启动项">
+                <Row title="进程管理" description="列出正在运行的进程，可结束当前用户的进程；结束 AI agent 进程前会额外确认">
+                  <Switch
+                    checked={settings.sysmaintProcess}
+                    onChange={set("sysmaintProcess")}
+                    label="启用进程管理"
+                  />
+                </Row>
+                <Row title="开机启动项" description="列出用户级开机启动项，可禁用/启用（macOS）；Windows 为只读查看">
+                  <Switch
+                    checked={settings.sysmaintStartup}
+                    onChange={set("sysmaintStartup")}
+                    label="启用启动项管理"
+                  />
+                </Row>
+              </Card>
+              <Card title="应用与系统">
+                <Row title="应用卸载" description="应用本体 + 12 类残留一并列清单，勾选后进回收站；系统应用不可卸载">
+                  <Switch
+                    checked={settings.sysmaintUninstall}
+                    onChange={set("sysmaintUninstall")}
+                    label="启用应用卸载"
+                  />
+                </Row>
+                <Row title="注册表清理（Windows）" description="只扫文件关联残留，铁证条件全部满足才列出；删除前自动导出 .reg 备份">
+                  <Switch
+                    checked={settings.sysmaintRegistry}
+                    onChange={set("sysmaintRegistry")}
+                    label="启用注册表清理"
+                  />
+                </Row>
+                <Row title="系统瘦身（Windows）" description="测量休眠文件与 WinSxS 占用，只提供官方命令（powercfg / DISM），不代为执行">
+                  <Switch
+                    checked={settings.sysmaintSlim}
+                    onChange={set("sysmaintSlim")}
+                    label="启用系统瘦身"
+                  />
+                </Row>
+              </Card>
+            </>
+          )}
+
           {section === "advanced" && (
             <>
               <h1 className="mb-5 text-xl font-semibold">高级</h1>

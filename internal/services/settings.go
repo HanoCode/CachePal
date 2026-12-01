@@ -98,6 +98,15 @@ type Settings struct {
 	PhotoScanLimit       int      `json:"photoScanLimit"`
 	AppResidueEnabled    bool     `json:"appResidueEnabled"`
 
+	// 系统维护模块开关（docs/sysmaint-design.md §4）：全部默认关，开启后
+	// 才渲染对应侧栏入口与服务方法可用；不进主清理链路。
+	SysmaintMetrics   bool `json:"sysmaintMetrics"`
+	SysmaintProcess   bool `json:"sysmaintProcess"`
+	SysmaintStartup   bool `json:"sysmaintStartup"`
+	SysmaintUninstall bool `json:"sysmaintUninstall"`
+	SysmaintRegistry  bool `json:"sysmaintRegistry"`
+	SysmaintSlim      bool `json:"sysmaintSlim"`
+
 	// AI analysis
 	AIExplain   bool   `json:"aiExplain"`
 	AIProvider  string `json:"aiProvider"`
@@ -219,6 +228,15 @@ func (s *SettingsService) DefaultSettings() Settings {
 		PhotoSimilarity:      0.92,
 		PhotoScanLimit:       5000,
 		AppResidueEnabled:    false,
+
+		// 系统维护模块：仪表盘为纯展示、无删除能力，默认开以保持既有托盘行为；
+		// 其余五项涉及删除/系统操作，默认关（docs/sysmaint-design.md 硬约束 2）。
+		SysmaintMetrics:   true,
+		SysmaintProcess:   false,
+		SysmaintStartup:   false,
+		SysmaintUninstall: false,
+		SysmaintRegistry:  false,
+		SysmaintSlim:      false,
 
 		AIExplain:   false,
 		AIProvider:  "ollama",

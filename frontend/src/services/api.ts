@@ -301,8 +301,8 @@ export const defaultSettings: Settings = {
   photoScanLimit: 5000,
   appResidueEnabled: false,
 
-  // 系统维护模块：全部默认关（docs/sysmaint-design.md 硬约束 2）
-  sysmaintMetrics: false,
+  // 系统维护模块：仪表盘纯展示默认开；其余默认关（docs/sysmaint-design.md 硬约束 2）
+  sysmaintMetrics: true,
   sysmaintProcess: false,
   sysmaintStartup: false,
   sysmaintUninstall: false,
