@@ -438,3 +438,13 @@ export async function fetchResidues() {
 export async function residueReinstallGuard(paths: string[]) {
   return TaskService.ResidueReinstallGuard(paths) as unknown as Promise<boolean>;
 }
+
+/** 崩溃恢复：列出上次中断、尚未确认恢复的清理（只读）。 */
+export async function fetchPendingCleans() {
+  return (await TaskService.PendingCleans()) ?? [];
+}
+
+/** 崩溃恢复：撤销中断清理中已移入回收站的项，返回恢复汇总。 */
+export async function recoverPendingCleans() {
+  return TaskService.RecoverPending();
+}

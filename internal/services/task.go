@@ -51,6 +51,9 @@ type TaskService struct {
 	history  []HistoryDTO
 	// childRefs 保存最近一次 ListChildren 登记的子项快照（键 -> 快照）。清理时只信任这里。
 	childRefs map[string]childRef
+	// activeCleanTasks 是本进程正在执行的清理 taskID。崩溃恢复只处理
+	// 不在此集合中的台账，避免撤销同进程内并发的定时/手动清理。
+	activeCleanTasks map[string]bool
 }
 
 var _ interface {
@@ -68,6 +71,7 @@ func (t *TaskService) ServiceStartup(ctx context.Context, _ application.ServiceO
 	t.guard.Start(ctx)
 	t.executor = clean.NewLocalWithVetoer(newPolicyFor(t.settings()), bin, t.guard)
 	t.taskRuns = map[string][]clean.Result{}
+	t.activeCleanTasks = map[string]bool{}
 	go t.autoScanLoop(ctx)
 	go t.autoCleanLoop(ctx)
 	return nil
@@ -443,6 +447,12 @@ func (t *TaskService) Clean(ids []string, confirmMeasureOnly bool) CleanResultDT
 	total := len(cands)
 	if total > 0 {
 		t.emit(EventCleanStart, CleanProgressDTO{TaskID: taskID, Current: cands[0].Name, Done: 0, Total: total})
+		// 崩溃恢复台账：只登记通过全部闸门的候选，写入失败不阻断清理。
+		journalMethod := clean.MethodTrash
+		if st := t.settings(); st != nil && st.DefaultMethod == "permanent" {
+			journalMethod = clean.MethodPermanent
+		}
+		t.startCleanJournal(taskID, cands, journalMethod)
 	}
 
 	var allFreed int64
@@ -462,6 +472,9 @@ func (t *TaskService) Clean(ids []string, confirmMeasureOnly bool) CleanResultDT
 		results := t.executor.Execute(t.ctx, []scan.Candidate{c}, false, method)
 		r := results[0]
 		allResults = append(allResults, r)
+		// 崩溃恢复：无论成功/失败/跳过都标记该项已处理；Moved 非空时落盘，
+		// 这样中途崩溃后重启能撤销已移入回收站的项。
+		t.checkpointCleanJournal(taskID, c.RuleID, c.Name, r.Moved)
 		if r.Err != nil {
 			result.FailedCount++
 			result.Results = append(result.Results, CleanItemDTO{
@@ -500,6 +513,10 @@ func (t *TaskService) Clean(ids []string, confirmMeasureOnly bool) CleanResultDT
 			}
 		}
 	}
+
+	// 正常结束：清除崩溃恢复台账。中断（崩溃/进程被杀）时台账保留，
+	// 下次启动由 PendingCleans 暴露给前端。
+	t.finishCleanJournal(taskID)
 
 	// Remember this run's results so Undo can reverse exactly this clean.
 	t.mu.Lock()

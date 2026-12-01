@@ -131,10 +131,14 @@ func (t *TaskService) runAutoClean(st *Settings) {
 
 	var moved int
 	var freed int64
+	// 崩溃恢复台账：定时清理同样登记，避免中途崩溃后已移动项无人知晓。
+	taskID := newTaskID()
+	t.startCleanJournal(taskID, allowed, clean.MethodTrash)
 	for _, c := range allowed {
 		// MethodTrash is forced regardless of defaultMethod.
 		results := t.executor.Execute(t.ctx, []scan.Candidate{c}, false, clean.MethodTrash)
 		for _, r := range results {
+			t.checkpointCleanJournal(taskID, c.RuleID, c.Name, r.Moved)
 			if r.Err != nil {
 				t.emit(EventError, "自动清理跳过 "+c.RuleID+"："+r.Err.Error())
 				continue
@@ -143,6 +147,7 @@ func (t *TaskService) runAutoClean(st *Settings) {
 			freed += r.FreedBytes
 		}
 	}
+	t.finishCleanJournal(taskID)
 	if moved > 0 && st.NotifyOnComplete {
 		notify(trText(langOf(st), "notify.autoScanTitle"),
 			trText(langOf(st), "notify.autoCleanBody", notifySize(freed)))

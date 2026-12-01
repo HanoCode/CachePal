@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Events } from "@wailsio/runtime";
 import { useMouseHalo } from "@/lib/mouseHaloEffect";
 import { useScrollFade } from "@/lib/useScrollFade";
 import {
@@ -58,6 +59,7 @@ import { DiskSegmentsBar } from "@/components/DiskMeterCard";
 import { BrandMark } from "@/components/BrandMark";
 import { StartupSplash } from "@/components/StartupSplash";
 import { Toast } from "@/components/Toast";
+import { RecoveryNotice } from "@/components/RecoveryNotice";
 import { HomeView } from "@/views/HomeView";
 import { SkillsView } from "@/views/SkillsView";
 
@@ -371,7 +373,14 @@ export function App() {
   const [view, setView] = useState<View>({ name: "home" });
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [measureConfirmOpen, setMeasureConfirmOpen] = useState(false);
+  // 勾选「仅测量」项时的确认：确认前先撤销勾选，确认后再放回清单。
+  const [measurePending, setMeasurePending] = useState<{
+    keys: string[];
+    labels: string[];
+    allNoPathDelete: boolean;
+  } | null>(null);
+  const confirmedMeasureKeys = useRef<Set<string>>(new Set());
+  const prevSelected = useRef<Set<string>>(new Set(useSelectionStore.getState().selected));
   const [undoToast, setUndoToast] = useState(false);
   const [detailOpen, setDetailOpen] = useState(false);
   const undoListRef = useScrollFade<HTMLDivElement>();
@@ -408,6 +417,22 @@ export function App() {
   useEffect(() => {
     void initUpdate();
   }, [initUpdate]);
+
+  // 托盘菜单动作：跳转视图或开始扫描。事件载荷按 Wails3 的多种包装形式解包。
+  useEffect(() => {
+    Events.On("tray:navigate", (e: any) => {
+      const raw = e?.data ?? e;
+      const action = Array.isArray(raw) ? raw[0] : raw;
+      if (action === "scan") {
+        setView({ name: "dashboard" });
+        void startScan();
+        return;
+      }
+      if (action === "hub") setView({ name: "hub" });
+      if (action === "history") setView({ name: "history" });
+      if (action === "dashboard") setView({ name: "dashboard" });
+    });
+  }, [startScan]);
 
   // 启动即取磁盘容量与上次扫描结果；两者都不触发全量扫描。
   useEffect(() => {
@@ -453,6 +478,40 @@ export function App() {
     // 新扫描会作废后端的子项快照，前端列表同步清空。
     clearKids();
   }, [summary, clearKids]);
+
+  // 所有勾选入口（明细页、概览、汇总、按空间勾选）统一在这里拦截：
+  // 新增的 measure_only 未确认前先撤销勾选，弹窗确认后再放回。
+  useEffect(() => {
+    const added = Array.from(selected).filter((k) => !prevSelected.current.has(k));
+    prevSelected.current = new Set(selected);
+    // 取消勾选后再次勾选仍需重新确认。
+    for (const k of Array.from(confirmedMeasureKeys.current)) {
+      if (!selected.has(k)) confirmedMeasureKeys.current.delete(k);
+    }
+    const pending = added.filter((k) => {
+      if (confirmedMeasureKeys.current.has(k)) return false;
+      const ruleId = isChildKey(k) ? ruleIdOfKey(k) : k;
+      return itemById.get(ruleId)?.risk === "measure_only";
+    });
+    if (pending.length === 0) return;
+
+    const reverted = new Set(selected);
+    pending.forEach((k) => reverted.delete(k));
+    useSelectionStore.setState({ selected: reverted });
+    prevSelected.current = reverted;
+
+    const labels = pending.map((k) => {
+      const ruleId = isChildKey(k) ? ruleIdOfKey(k) : k;
+      const parent = itemById.get(ruleId);
+      const child = isChildKey(k) ? (kids[ruleId] ?? []).find((x) => x.key === k) : undefined;
+      return child ? `${parent?.displayName ?? ruleId} · ${child.name}` : parent?.displayName ?? k;
+    });
+    const allNoPathDelete = pending.every((k) => {
+      const ruleId = isChildKey(k) ? ruleIdOfKey(k) : k;
+      return itemById.get(ruleId)?.noPathDelete === true;
+    });
+    setMeasurePending({ keys: pending, labels, allNoPathDelete });
+  }, [selected, itemById, kids]);
 
   // 清单行：规则键取规则名与大小；子项键取子项名与大小（来自 childStore）。
   const selectedItems = useMemo(() => {
@@ -516,9 +575,6 @@ export function App() {
     return rows;
   }, [selected, itemById, kids]);
   const selectedBytes = selectedItems.reduce((a, i) => a + i.bytes, 0);
-  // 系统级禁删项（WinSxS / 特权包存储）即使被勾选，也只展示官方命令。
-  const allNoPathDelete =
-    selectedItems.length > 0 && selectedItems.every((i) => i.noPathDelete);
 
   /** 执行清理（清单抽屉确认后与免确认路径共用）。 */
   const runCleanNow = async (confirmMeasureOnly = false) => {
@@ -584,6 +640,7 @@ export function App() {
         />
 
         <main className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+          <RecoveryNotice />
           {view.name === "home" && (
             <HomeView
               onNavigate={(target) =>
@@ -762,35 +819,46 @@ export function App() {
       <GuideModal open={guideOpen} onClose={() => setGuideOpen(false)} />
 
       <Modal
-        open={measureConfirmOpen}
-        onClose={() => setMeasureConfirmOpen(false)}
-        label={t("模型与共享缓存二次确认")}
+        open={measurePending !== null}
+        onClose={() => setMeasurePending(null)}
+        label={t("确认勾选仅测量项")}
         width={480}
       >
-        <h2 className="text-lg font-semibold">{t("模型与共享缓存二次确认")}</h2>
+        <h2 className="text-lg font-semibold">{t("确认勾选仅测量项")}</h2>
         <p className="mt-3 text-sm text-text-muted">
-          {allNoPathDelete
+          {measurePending?.allNoPathDelete
             ? t("该系统级位置禁止按路径删除，请通过官方命令清理。")
-            : t("本次清理包含模型权重或共享缓存。按路径删除可能破坏工具的 digest 索引，或移除仍被其他工具引用的模型。")}
+            : t("勾选的模型权重或共享缓存可能破坏工具的 digest 索引，或移除仍被其他工具引用的模型。")}
         </p>
+        {measurePending && measurePending.labels.length > 0 && (
+          <ul className="mt-2 max-h-32 space-y-1 overflow-y-auto rounded-lg bg-surface-2 px-3 py-2 text-xs text-text-secondary">
+            {measurePending.labels.map((label) => (
+              <li key={label} className="truncate">· {label}</li>
+            ))}
+          </ul>
+        )}
         <p className="mt-2 text-sm text-text-muted">
-          {allNoPathDelete
+          {measurePending?.allNoPathDelete
             ? t("详情面板提供官方命令，可复制后自行在终端执行。")
-            : t("文件会先移入回收站，可在清理历史中撤销；工具也提供官方清理命令，建议优先使用。")}
+            : t("确认后才会加入清理清单；文件会先移入回收站，可在清理历史中撤销。")}
         </p>
         <div className="mt-5 flex justify-end gap-2">
-          <Button variant="secondary" onClick={() => setMeasureConfirmOpen(false)}>
+          <Button variant="secondary" onClick={() => setMeasurePending(null)}>
             {t("取消")}
           </Button>
-          {!allNoPathDelete && (
+          {measurePending && !measurePending.allNoPathDelete && (
             <Button
               variant="danger"
-              onClick={async () => {
-                setMeasureConfirmOpen(false);
-                await runCleanNow(true);
+              onClick={() => {
+                const keys = measurePending.keys;
+                keys.forEach((k) => confirmedMeasureKeys.current.add(k));
+                const next = new Set(useSelectionStore.getState().selected);
+                keys.forEach((k) => next.add(k));
+                useSelectionStore.setState({ selected: next });
+                setMeasurePending(null);
               }}
             >
-              {t("我已知晓，确认清理")}
+              {t("我已知晓，确认勾选")}
             </Button>
           )}
         </div>
@@ -845,13 +913,8 @@ export function App() {
           <Button
             variant="danger"
             onClick={() => {
-              // measure_only 需在清单之外再确认一次（DESIGN §3.3 二次确认）。
-              if (selectedItems.some((i) => i.risk === "measure_only")) {
-                setDrawerOpen(false);
-                setMeasureConfirmOpen(true);
-                return;
-              }
-              void runCleanNow();
+              // 勾选时已做过风险确认；这里把标志传给后端闸门即可。
+              void runCleanNow(selectedItems.some((i) => i.risk === "measure_only"));
             }}
           >
             {t("确认清理")}
