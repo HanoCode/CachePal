@@ -13,6 +13,9 @@ build/android/gen/
 # Wails generated TypeScript bindings (regenerate with `wails3 generate bindings`)
 frontend/bindings/
 
+# Vite 构建锁文件（机器相关，随构建生成）
+.vite/
+
 # Reference / scratch repositories kept locally, not part of this project
 /temp/
 
