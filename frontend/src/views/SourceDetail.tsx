@@ -14,6 +14,8 @@ import { showToast } from "@/stores/toastStore";
 import { RegenerabilityPill, TypePill } from "@/components/pills";
 import { TriStateCheckbox } from "@/components/TriStateCheckbox";
 import { Drawer } from "@/components/Drawer";
+import { Modal } from "@/components/Modal";
+import { runElevatedGuide } from "@/services/api";
 import { ruleCheckState, sourceBytes, sourceCheckState } from "@/components/SourceCard";
 import { formatBytes, formatCount, formatDaysAgo } from "@/lib/format";
 import { categoryLabel, vendorLabel } from "@/lib/vendors";
@@ -639,7 +641,25 @@ function ExplanationPanel({ explanation }: { explanation?: Explanation }) {
 function TargetInfo({ target }: { target: Target }) {
   const { item, child } = target;
   const [copied, setCopied] = useState(false);
+  const [elevateConfirm, setElevateConfirm] = useState(false);
+  const [elevating, setElevating] = useState(false);
   const guide = item.guide ?? [];
+  const cmdText = guide.map((a) => (/\s/.test(a) ? JSON.stringify(a) : a)).join(" ");
+  // 与后端闸门一致：只有 system 类 measure_only + no_path_delete 项可提权。
+  const canElevate = item.risk === "measure_only" && item.noPathDelete === true && guide.length > 0;
+
+  const doElevate = async () => {
+    setElevating(true);
+    try {
+      const r = await runElevatedGuide(item.id, true);
+      showToast(r.message || "执行完成", r.ok ? "success" : "error");
+      if (r.ok) setElevateConfirm(false);
+    } catch (e) {
+      showToast(`提权执行失败：${String(e)}`, "error");
+    } finally {
+      setElevating(false);
+    }
+  };
   if (child) {
     return (
       <div className="flex flex-col">
@@ -658,7 +678,8 @@ function TargetInfo({ target }: { target: Target }) {
     );
   }
   return (
-    <div className="flex flex-col">
+    <>
+      <div className="flex flex-col">
       <InfoRow label={t("项大小")} value={formatBytes(item.bytes)} />
       <InfoRow label={t("文件数")} value={t("{n} 个", { n: formatCount(item.fileCount) })} />
       <InfoRow label={t("最近使用")} value={formatDaysAgo(item.lastUsedDaysAgo)} />
@@ -679,8 +700,7 @@ function TargetInfo({ target }: { target: Target }) {
                 variant="ghost"
                 size="sm"
                 onClick={() => {
-                  const cmd = guide.map((a) => (/\s/.test(a) ? JSON.stringify(a) : a)).join(" ");
-                  void navigator.clipboard.writeText(cmd).then(() => {
+                  void navigator.clipboard.writeText(cmdText).then(() => {
                     setCopied(true);
                     window.setTimeout(() => setCopied(false), 1500);
                   });
@@ -688,6 +708,11 @@ function TargetInfo({ target }: { target: Target }) {
               >
                 {copied ? t("已复制") : t("复制官方命令")}
               </Button>
+              {canElevate && (
+                <Button variant="danger" size="sm" onClick={() => setElevateConfirm(true)}>
+                  以管理员权限执行
+                </Button>
+              )}
             </div>
           }
         />
@@ -704,6 +729,26 @@ function TargetInfo({ target }: { target: Target }) {
           </div>
         }
       />
-    </div>
+      </div>
+
+      <Modal open={elevateConfirm} onClose={() => setElevateConfirm(false)} label="提权执行确认" width={460}>
+        <h2 className="text-base font-semibold">以管理员权限执行官方命令？</h2>
+        <p className="mt-3 text-sm text-text-secondary">
+          将由操作系统弹出授权对话框，执行以下已审核的规则命令：
+        </p>
+        <code className="mt-2 block break-all rounded bg-surface-2 p-2 font-mono text-xs">{cmdText}</code>
+        <p className="mt-2 text-xs text-text-muted">
+          此操作不经过路径删除通道，也不影响你的勾选。系统级清理不可撤销，请先确认命令含义。
+        </p>
+        <div className="mt-5 flex justify-end gap-2">
+          <Button variant="secondary" onClick={() => setElevateConfirm(false)} disabled={elevating}>
+            取消
+          </Button>
+          <Button variant="danger" onClick={() => void doElevate()} disabled={elevating}>
+            {elevating ? "执行中…" : "确认执行"}
+          </Button>
+        </div>
+      </Modal>
+    </>
   );
 }

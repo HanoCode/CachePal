@@ -168,8 +168,8 @@ type Rule struct {
 	// instead of file operations. No shell interpolation is performed.
 	Command []string `toml:"command"`
 
-	// Guide 是仅用于展示的官方命令（argv 数组），供 measure_only 项引导用户在终端执行。
-	// CachePal 永不执行它：不经过 shell，也不进入 policy→clean 删除流水线。
+	// Guide 是官方命令（argv 数组）。系统项可经 elevate 通道在二次确认后执行，
+	// 但不进入 policy→clean 路径删除流水线，也不经用户 shell。
 	Guide []string `toml:"guide"`
 
 	// NeedsOptIn marks rules that must stay hidden until the user explicitly

@@ -58,7 +58,7 @@ export interface CacheItem {
   selectable?: boolean;
   /** Core's derived default checkbox state (Risk.DefaultSelected). */
   defaultChecked?: boolean;
-  /** measure_only 项的官方命令（argv 数组）；只允许复制，永不执行。 */
+  /** 系统项的官方命令（argv 数组）；可复制，也可在二次确认后经后端提权执行。 */
   guide?: string[];
   /** 四要素说明（展示用，不影响风险/勾选）。 */
   explanation?: Explanation;
@@ -317,6 +317,14 @@ export interface Settings {
   photoSimilarity: number;
   photoScanLimit: number;
   appResidueEnabled: boolean;
+
+  // 系统维护模块开关（docs/sysmaint-design.md）：全部默认关
+  sysmaintMetrics: boolean;
+  sysmaintProcess: boolean;
+  sysmaintStartup: boolean;
+  sysmaintUninstall: boolean;
+  sysmaintRegistry: boolean;
+  sysmaintSlim: boolean;
 
   // AI analysis（默认关；启用后 provider 默认 ollama，不是 rule）
   aiExplain: boolean;

@@ -127,7 +127,7 @@ SenseScrub 最聪明的设计，CachePal 应直接采纳：
 - [x] **`measure_only` 风险**：Ollama blobs/manifests 有 digest 索引、被多 tag 共享、
   硬链接层被多工具引用 —— 手删会破坏索引或误删保留模型
 - [ ] 本体只做**只读测量** + **引导用户在终端跑官方命令**（`ollama rm` / `hf cache rm`）
-  - 设计：measure_only 项在 UI 展示「复制命令」，命令以 argv 数组声明（不经 shell），CachePal 永不执行它
+  - 设计：measure_only 项在 UI 展示「复制命令」，命令以 argv 数组声明（不经 shell）；P2-2 后仅系统项可经白名单提权通道执行，仍不经用户 shell
   - 不能复用 `command` 字段：loader 禁止不可选风险规则带 `command`。需新增仅用于展示的 `guide` 字段，校验时复用 `safeArgvElement`
   - Ollama：`ollama rm <model>`；Hugging Face：`hf cache rm`（由用户在终端确认后执行）
   - 状态：数据层已完成（rule.Guide、loader 校验、scan.Candidate.Guide）；ItemDTO 与 UI「复制命令」待做（见第十四节 P0）
@@ -351,3 +351,45 @@ SenseScrub 在 GUI 之前先把 CLI 跑通，价值是**不依赖 GUI 即可验�
 - [ ] Linux 回收站后端探测（`gio trash` / `trash-put`，不可用则拒绝执行）
 
 **明确不做**：Q 的硬删实现、cleanzo 技能升级/安装/分发、"每批清空回收站"、AI 参与删除决策、桌面一键脚本（A9）。
+
+---
+
+## 十五、系统维护模块（2026-12-01 定向偏离 DESIGN.md）
+
+> **偏离记录（AGENTS.md 修改范围约定）**：DESIGN.md 定位为"开发者仪表盘，不做系统优化、
+> 注册表清理或开机加速"，第 247 行禁止首屏堆此类越界暗示。用户于 2026-12-01 明确要求
+> 集成系统优化/注册表清理/应用卸载/进程管理/开机启动项/菜单栏仪表盘五类功能，本节为
+> 该偏离的正式决策记录。为守住原设计精神，约定：这五类**不进入主清理链路**、不出现在
+> 概览首屏与"清理"主按钮流程中，各做独立入口（侧栏页），默认全部关闭，由用户显式开启；
+> 所有删除仍走系统回收站 + 现有 safety/guard 四件套；引导类操作（DISM 等）沿用
+> measure_only 的"只测量 + 复制官方命令"模式，不代为执行。
+>
+> 参考实现：dsh-clean-mac（macOS SwiftUI，CleanRules/UninstallService/StartupService/
+> ProcessService/MetricsService）、light-c（Windows Rust，registry.rs/system_slim.rs）。
+> 详细设计见 `docs/sysmaint-design.md`（模块划分、铁证条件、实施顺序 M1-M6、测试策略）。
+
+- [ ] **注册表清理（仅 Windows）**：参考 light-c `scanner/registry.rs`。只扫
+  `HKCR\Applications` 文件关联残留（铁证条件：关联 exe 不存在 + 非系统路径；删错最多
+  丢文件关联，不影响系统稳定性），删除前 `reg.exe export` 备份为 .reg 落入回收站语义
+  的备份台账（backup_ledger），用户确认后逐项删除。不碰系统关键区域。
+- [ ] **系统瘦身（仅 Windows）**：参考 light-c `system_slim.rs`。休眠文件（hiberfil.sys
+  大小测量 + `powercfg` 引导）、WinSxS 组件清理（DISM 分析在后台跑，结果经事件推送；
+  执行引导 `Dism.exe /online /Cleanup-Image /StartComponentCleanup` 复制命令由用户
+  自行执行，不代跑）、虚拟内存迁移仅给指引。全部 measure_only 语义 + 二次确认。
+- [ ] **应用卸载（macOS 起步）**：参考 dsh `UninstallService.swift`。应用清单
+  （/Applications + ~/Applications，bundle ID 精确匹配 + 保守名称变体，>=5 字符且非
+  通用词）+ 12 类残留位置发现（HTTPStorages/Cookies/Containers/Preferences/
+  LaunchAgents/Application Support/Caches/Logs/WebKit 等）；兄弟安装位守卫：同一
+  bundle ID 仍安装在别处时跳过共享数据。卸载 = App 本体 + 残留一并列清单 → 用户勾选
+  → 回收站。ProtectionList 同类硬保护（系统应用、聊天/密码/云盘数据不列）。
+- [ ] **进程管理**：参考 dsh `ProcessService.swift`（ps/lsof，无需 root）。按名称/PID/
+  端口查询，展示 CPU/RSS/启动时间/完整命令行；仅允许结束**当前用户**进程，结束前列出
+  受影响 agent 并联动 guard veto 语义（正在被清理流程依赖的 agent 进程不可结束）。
+- [ ] **开机启动项管理（macOS 起步）**：参考 dsh `StartupService.swift`。读取用户级
+  `~/Library/LaunchAgents` plist（Label/RunAtLoad/program/loaded/disabled 状态），
+  禁用/启用经 `launchctl print-disabled` 持久化；Windows 侧复用 internal/autostart
+  的 HKCU Run 值读写扩展为"查看全部"（只读列出，不代删第三方项，给出跳转指引）。
+- [ ] **菜单栏系统仪表盘**：参考 dsh `MetricsService.swift` + 托盘现状（feat(tray)）。
+  托盘菜单展示磁盘可用空间（60s 一次 statfs，零轮询）为第一版；CPU/内存/温度留待
+  后续（macOS 温度需 IOKit HID 或 powermetrics 免密配置，成本高，先不做）。托盘仅
+  展示数字，不做"一键加速"类暗示（守住 DESIGN.md 第 247 行）。

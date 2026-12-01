@@ -301,6 +301,14 @@ export const defaultSettings: Settings = {
   photoScanLimit: 5000,
   appResidueEnabled: false,
 
+  // 系统维护模块：全部默认关（docs/sysmaint-design.md 硬约束 2）
+  sysmaintMetrics: false,
+  sysmaintProcess: false,
+  sysmaintStartup: false,
+  sysmaintUninstall: false,
+  sysmaintRegistry: false,
+  sysmaintSlim: false,
+
   aiExplain: false,
   aiProvider: "ollama",
   aiEndpoint: "http://127.0.0.1:11434",
@@ -457,4 +465,9 @@ export async function fetchProcessDiagnostics() {
 /** 终止占用白名单端口的进程；confirm 必须为 true（前端二次确认）。 */
 export async function terminatePortProcess(pid: number, port: number, confirm: boolean) {
   return TaskService.TerminatePortProcess(pid, port, confirm);
+}
+
+/** 系统项提权执行：只传 ruleID，后端查规则库白名单；confirm 必须为 true。 */
+export async function runElevatedGuide(ruleId: string, confirm: boolean) {
+  return TaskService.RunElevatedGuide(ruleId, confirm);
 }

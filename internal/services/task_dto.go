@@ -42,8 +42,8 @@ type ItemDTO struct {
 	AffectsLoginState bool   `json:"affectsLoginState,omitempty"`
 	PostCleanHint     string `json:"postCleanHint,omitempty"`
 	NoPathDelete      bool   `json:"noPathDelete,omitempty"`
-	// Guide 是 measure_only 项的官方命令（argv 数组），仅供展示/复制。
-	// 后端永不执行它，也不经 shell。
+	// Guide 是系统项的官方命令（argv 数组）。前端只回传 ruleID，
+	// 后端查规则库后经提权通道执行；不经用户 shell，也不进入路径删除。
 	Guide []string `json:"guide,omitempty"`
 	// NeedsReview: 24h 内有修改，默认不勾选但可选。
 	NeedsReview bool `json:"needsReview,omitempty"`

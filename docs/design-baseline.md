@@ -35,7 +35,7 @@ CachePal 是一个以「可解释、可恢复、风险分级」为核心原则�
 5. **共享缓存感知**：对 Hugging Face、Ollama 等共享层，不按目录显示大小承诺释放空间。
    ✅ 已落地（measure_only 语义 + 扫描端硬链接去重；共享 blob 由 refcheck 辅助判定）。
 6. **系统级操作高危弹窗**：需要 sudo 的系统级清理、布局重置类操作必须二次确认并展示影响。
-   ⚠️ 部分落地（UI 确认清单页已实现；sudo 提权体系未做，见 §8 任务计划 P2）。
+   ✅ 已落地（UI 确认清单页 + 白名单官方命令提权，见 §5.3 / P2-2）。
 
 ### 1.3 已确认的产品决策（v1.1 决策 + 本文修订）
 
@@ -257,8 +257,13 @@ FDA 请求不在启动时弹出，在用户首次扫描受保护类别时按需�
 
 ### 5.3 提权策略（sudo / 特权 Helper）
 
-❌ 未落地，**降级为 P2 观察项**：系统级缓存不是主要空间来源，特权 Helper 增大攻击面
-且与「开发者仪表盘」定位有张力。近期不做；`/Library/Caches` 等系统级路径只测量 + guide。
+✅ P2-2 已落地（2026-12-01 用户裁决启动，仍未引入常驻特权 Helper）：
+`internal/core/elevate` 只执行规则库声明的官方命令 argv——前端仅传 ruleID，后端查表并校验
+`measure_only + no_path_delete + guide`，可执行文件限定固定白名单（dism/apt-get/dnf/pacman/
+zypper/journalctl/coredumpctl/flatpak/snap/softwareupdate/tmutil/mdutil），参数经 shell 转义。
+macOS 用 `osascript ... with administrator privileges` 弹系统密码框，Linux 用 `pkexec`，
+Windows 用 PowerShell `RunAs`；其他平台明确拒绝。必须二次确认，不进入路径删除通道，
+policy/clean 的 no_path_delete 双闸门继续生效。系统级路径仍以只测量 + guide 为默认呈现。
 
 ### 5.4 竞态、符号链接与原子性
 
@@ -402,7 +407,7 @@ LaunchAgent 引入防篡改复杂度与常驻成本，收益不成比例。
 6. 不默认自动清理游戏着色器缓存。
 7. 不对 Dock db 默认勾选。
 8. 不让 AI 对任何类别给出「可以删除」的结论（修订：含 safe 类）。
-9. 🆕 不引入特权 Helper / sudo 清理（P2 观察项裁决前）。
+9. 🆕 不引入常驻特权 Helper；只允许白名单官方命令经系统授权对话框按需执行一次（P2-2 裁决）。
 10. 🆕 不清空回收站、不做「每批清空回收站」（沿用既有裁决）。
 11. 🆕 归档目录进入 deny-list，任何规则不得命中。
 
@@ -414,7 +419,7 @@ LaunchAgent 引入防篡改复杂度与常驻成本，收益不成比例。
 | measure_only 可否勾选删除 | 仅展示/手动 | 显式选择可勾选 + 强制回收站 + guide | **放开为可勾选，但增加清单外专属二次确认弹窗 + policy/clean 双闸门**（CLI 需 `--confirm-measure`） |
 | 会话删除方式 | gzip 归档后再删 | 直接进回收站 | **吸收归档**——归档是复制动作，删除仍走回收站，不违反硬约束 |
 
-另：v1.1 §7.7 的 LaunchAgent 调度不采纳（见 §7.7）；§5.1 特权 Helper 降级为 P2 观察项（见 §5.3）。
+另：v1.1 §7.7 的 LaunchAgent 调度不采纳（见 §7.7）；§5.1 特权 Helper 降级为 P2 观察项后，于 2026-12-01 裁决重启 P2-2，采用白名单命令提权而非常驻 Helper（见 §5.3）。
 
 ---
 
@@ -448,7 +453,7 @@ LaunchAgent 引入防篡改复杂度与常驻成本，收益不成比例。
 | # | 任务 | 说明 |
 |---|---|---|
 | P2-1 | 僵尸进程/端口回收 | ✅ 已落地：`procmon` 只读诊断 + 白名单端口受控终止（二次确认 + 重新校验 + agent 拒绝）；僵尸只报告父进程 |
-| P2-2 | 特权 Helper / sudo 系统级清理 | 攻击面与定位权衡；`/Library/Caches` 先只测量 + guide |
+| P2-2 | 特权 Helper / sudo 系统级清理 | ✅ 已落地：`core/elevate` 白名单官方命令 + 系统授权对话框（osascript/pkexec/RunAs），前端只传 ruleID，二次确认，不新开路径删除 |
 | P2-3 | 持久化待完成队列（崩溃恢复） | ✅ 已落地：按 taskID 原子台账 + checkpoint；`PendingCleans`/`RecoverPending` 复用 Undo；前端启动恢复横幅 |
 | P2-4 | AI 结构化建议协议（v1.1 §4.3） | ✅ 兼容版已落地：四要素模板统一 prompt/字段口径 + AI 输出禁建议闸门 + 结构化元数据入 prompt；不输出「建议清理」，不改 AI 不决策裁决 |
 
