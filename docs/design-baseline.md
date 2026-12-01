@@ -304,10 +304,16 @@ Linux SELinux/chattr +i 检测、Windows ACL 拒绝项 → 随 P0-2 规则补齐
   「实际可回收空间可能小于显示值」。与 §10 共享缓存口径提示同属「不承诺释放空间」原则。
   ✅ darwin 构建 tag 隔离检测，其他平台零影响。
 
-### 7.2 僵尸进程与端口回收（v1.1 §7.2）→ P2 观察项
+### 7.2 僵尸进程与端口回收（P2-1 已落地）
 
-guard 已覆盖与本定位最相关的场景（运行中 agent veto）。端口治理（:3000/:5173/:8000）
-与「缓存清理仪表盘」定位有偏差，近期不做，需求出现时再裁决。
+✅ `internal/core/procmon` 只读诊断：unix 用 `ps` + `lsof`，Windows 用 `tasklist` + `netstat`。
+僵尸进程（Z 状态）列出 PID/PPID/父进程名——进程已退出、无法 kill，只提示由父进程回收；
+端口扫描只覆盖 :3000/:5173/:8000，命令失败逐项记入 `Errors`，不阻断其他诊断。
+
+✅ `TaskService.TerminatePortProcess(pid, port, confirm)` 必须显式二次确认；终止前重新查询
+端口占用，防 PID 复用误杀；拒绝系统进程、应用自身、非白名单端口及 guard 名单中的 AI
+agent 进程。macOS/Linux 用 SIGTERM，Windows 用 `taskkill`（不含 `/T`，不扩散到子进程）。
+前端 Dashboard 卡片只读展示，终止按钮必须先弹确认框；guard 原有的运行中 agent veto 不变。
 
 ### 7.3 Agent 状态仪表盘与差异化保留（⚠️ 部分）
 
@@ -435,7 +441,7 @@ LaunchAgent 引入防篡改复杂度与常驻成本，收益不成比例。
 
 | # | 任务 | 说明 |
 |---|---|---|
-| P2-1 | 僵尸进程/端口回收 | guard 已覆盖最相关场景；与定位有偏差，需求出现时再裁决 |
+| P2-1 | 僵尸进程/端口回收 | ✅ 已落地：`procmon` 只读诊断 + 白名单端口受控终止（二次确认 + 重新校验 + agent 拒绝）；僵尸只报告父进程 |
 | P2-2 | 特权 Helper / sudo 系统级清理 | 攻击面与定位权衡；`/Library/Caches` 先只测量 + guide |
 | P2-3 | 持久化待完成队列（崩溃恢复） | ✅ 已落地：按 taskID 原子台账 + checkpoint；`PendingCleans`/`RecoverPending` 复用 Undo；前端启动恢复横幅 |
 | P2-4 | AI 结构化建议协议（v1.1 §4.3） | 与「AI 只解释」裁决冲突，仅可作为解释文案模板参考 |

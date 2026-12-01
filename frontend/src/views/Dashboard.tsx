@@ -16,6 +16,7 @@ import { useScanStore } from "@/stores/scanStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { ALL_SCAN_CATEGORIES } from "@/services/types";
 import { TrendCard } from "@/components/TrendCard";
+import { ProcessDiagnosticsCard } from "@/components/ProcessDiagnosticsCard";
 
 /** 某项是否已被选中：整项键，或其任一子项键（子项键以“规则 ID + 分隔符”为前缀）。 */
 function isPicked(id: string, selected: Set<string>): boolean {
@@ -212,6 +213,11 @@ if (!summary) {
       {/* 扫描趋势（设置开启时显示，只读） */}
       <div className="mt-4">
         <TrendCard />
+      </div>
+
+      {/* 进程与端口诊断：僵尸只读，端口进程需二次确认才可终止 */}
+      <div className="mt-4">
+        <ProcessDiagnosticsCard />
       </div>
 
       {/* 上次扫描的大头 */}

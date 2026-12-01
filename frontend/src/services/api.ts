@@ -448,3 +448,13 @@ export async function fetchPendingCleans() {
 export async function recoverPendingCleans() {
   return TaskService.RecoverPending();
 }
+
+/** 进程与端口诊断（只读）：僵尸进程 + 开发端口占用。 */
+export async function fetchProcessDiagnostics() {
+  return TaskService.ProcessDiagnostics();
+}
+
+/** 终止占用白名单端口的进程；confirm 必须为 true（前端二次确认）。 */
+export async function terminatePortProcess(pid: number, port: number, confirm: boolean) {
+  return TaskService.TerminatePortProcess(pid, port, confirm);
+}
