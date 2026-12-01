@@ -103,6 +103,8 @@ func SettingBool(ss *SettingsService, key string) bool {
 		return st.SysmaintRegistry
 	case "sysmaintSlim":
 		return st.SysmaintSlim
+	case "sysmaintDisk":
+		return st.SysmaintDisk
 	default:
 		return false
 	}

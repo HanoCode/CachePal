@@ -56,7 +56,7 @@ export function SettingsModal({
             transition={{ type: "spring", duration: 0.3, bounce: 0 }}
           >
             <header className="flex h-12 shrink-0 items-center justify-between border-b border-border px-4">
-              <h2 className="text-md font-semibold">{t("设置")}</h2>
+              <h2 className="text-lg font-semibold">{t("设置")}</h2>
               <button
                 type="button"
                 onClick={onClose}

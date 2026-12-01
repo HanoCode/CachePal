@@ -5,7 +5,6 @@ import { useScrollFade } from "@/lib/useScrollFade";
 import {
   Home,
   LayoutDashboard,
-  LayoutGrid,
   Blocks,
   Activity,
   PackageOpen,
@@ -30,6 +29,12 @@ import {
   Users,
   Info,
   CircleHelp,
+  Wrench,
+  Rocket,
+  FileSearch,
+  Copy,
+  PieChart,
+  Bot,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useScanStore } from "@/stores/scanStore";
@@ -41,11 +46,10 @@ import { useTheme } from "@/lib/theme";
 import { t, useT } from "@/lib/i18n";
 import { useUpdateStore } from "@/stores/updateStore";
 import { UpdateDialog } from "@/components/UpdateDialog";
-import { Modal } from "@/components/Modal";
 import { OFFICIAL_SITE_URL, openExternal } from "@/lib/links";
 import type { CacheItem } from "@/services/types";
 import { Dashboard } from "@/views/Dashboard";
-import { CacheHub } from "@/views/CacheHub";
+import { SystemOverview } from "@/views/SystemOverview";
 import { SourceDetail } from "@/views/SourceDetail";
 import { useChildStore } from "@/stores/childStore";
 import { CHILD_KEY_SEP, isChildKey, ruleIdOfKey } from "@/lib/selectionKeys";
@@ -67,46 +71,111 @@ import { StartupSplash } from "@/components/StartupSplash";
 import { Toast } from "@/components/Toast";
 import { RecoveryNotice } from "@/components/RecoveryNotice";
 import { SelectionBar } from "@/components/SelectionBar";
-import { HomeView } from "@/views/HomeView";
+import { PageShell } from "@/components/PageShell";
+import { ScanCoverageNotice } from "@/components/ScanCoverageNotice";
 import { SkillsView } from "@/views/SkillsView";
+import { AiHubView } from "@/views/AiHubView";
 import { ProcessView } from "@/views/ProcessView";
 import { StartupView } from "@/views/StartupView";
-import { UninstallView } from "@/views/UninstallView";
+import { AppManagementView } from "@/views/AppManagementView";
 import { SlimView } from "@/views/SlimView";
 import { RegistryView } from "@/views/RegistryView";
+import { LargeFilesView } from "@/views/LargeFilesView";
+import { DuplicatesView } from "@/views/DuplicatesView";
+import { DiskAnalysisView } from "@/views/DiskAnalysisView";
+import { Modal } from "@/components/Modal";
+import { SystemMaintenanceView } from "@/views/SystemMaintenanceView";
+import { SystemOptimizationView } from "@/views/SystemOptimizationView";
 
 type View =
-  | { name: "home" }
+  | { name: "overview" }
   | { name: "dashboard" }
-  | { name: "hub" }
   | { name: "skills" }
+  | { name: "aihub" }
   | { name: "process" }
   | { name: "startup" }
   | { name: "uninstall" }
   | { name: "slim" }
   | { name: "registry" }
+  | { name: "largefiles" }
+  | { name: "dupes" }
+  | { name: "disk" }
+  | { name: "maintenance" }
+  | { name: "optimization" }
   | { name: "history" }
-  | { name: "source"; id: string; from?: "hub" | "dashboard" };
+  | { name: "source"; id: string };
 
-/** 侧边栏主导航（设置与官网放在底部，不在此列）。
- *  sysmaint 键标记系统维护模块入口：由对应设置开关决定是否渲染（§15）。 */
-const NAV: {
+/** 侧边栏主导航，参考 mangodisk 分组展示：存储空间 / 隐私与安全 / 系统工具。
+ *  labelKey 为 null 的组不渲染分组标题（概览置顶、清理历史作为次级入口垫底）。
+ *  sysmaint 键标记系统维护模块入口：由对应设置开关决定是否渲染（§15），
+ *  整组条目都被开关关掉时，分组标题一并隐藏。
+ *  大文件/重复文件清理复用该机制，开关是既有的 largeFilesEnabled 与新增的
+ *  duplicateFilesEnabled（默认关，docs/sysmaint-design.md §4）。 */
+type NavItem = {
   key: string;
   labelKey: string;
   icon: LucideIcon;
   view: View;
-  sysmaint?: "sysmaintProcess" | "sysmaintStartup" | "sysmaintUninstall" | "sysmaintRegistry" | "sysmaintSlim";
-}[] = [
-  { key: "home", labelKey: "nav.home", icon: Home, view: { name: "home" } },
-  { key: "dashboard", labelKey: "nav.dashboard", icon: LayoutDashboard, view: { name: "dashboard" } },
-  { key: "hub", labelKey: "nav.hub", icon: LayoutGrid, view: { name: "hub" } },
-  { key: "skills", labelKey: "nav.skills", icon: Blocks, view: { name: "skills" } },
-  { key: "process", labelKey: "nav.process", icon: Activity, view: { name: "process" }, sysmaint: "sysmaintProcess" },
-  { key: "startup", labelKey: "nav.startup", icon: Power, view: { name: "startup" }, sysmaint: "sysmaintStartup" },
-  { key: "uninstall", labelKey: "nav.uninstall", icon: PackageOpen, view: { name: "uninstall" }, sysmaint: "sysmaintUninstall" },
-  { key: "slim", labelKey: "nav.slim", icon: HardDriveDownload, view: { name: "slim" }, sysmaint: "sysmaintSlim" },
-  { key: "registry", labelKey: "nav.registry", icon: FileCog, view: { name: "registry" }, sysmaint: "sysmaintRegistry" },
-  { key: "history", labelKey: "nav.history", icon: History, view: { name: "history" } },
+  sysmaint?:
+    | "sysmaintMetrics"
+    | "sysmaintProcess"
+    | "sysmaintStartup"
+    | "sysmaintUninstall"
+    | "sysmaintRegistry"
+    | "sysmaintSlim"
+    | "sysmaintDisk"
+    | "largeFilesEnabled"
+    | "duplicateFilesEnabled";
+};
+
+const NAV_GROUPS: { labelKey: string | null; items: NavItem[] }[] = [
+  // 不分组：概览
+  {
+    labelKey: null,
+    items: [{ key: "overview", labelKey: "nav.overview", icon: Home, view: { name: "overview" } }],
+  },
+  // 存储空间：深度清理（扫描）、大文件、重复文件、磁盘分析
+  {
+    labelKey: "nav.group.storage",
+    items: [
+      { key: "dashboard", labelKey: "nav.scan", icon: LayoutDashboard, view: { name: "dashboard" } },
+      { key: "largefiles", labelKey: "nav.largefiles", icon: FileSearch, view: { name: "largefiles" }, sysmaint: "largeFilesEnabled" },
+      { key: "dupes", labelKey: "nav.dupes", icon: Copy, view: { name: "dupes" }, sysmaint: "duplicateFilesEnabled" },
+      { key: "disk", labelKey: "nav.disk", icon: PieChart, view: { name: "disk" }, sysmaint: "sysmaintDisk" },
+    ],
+  },
+  // AI 工具：已安装 agent 的扫描与清理（总览 → 详情，页面内面包屑返回）+ 技能
+  {
+    labelKey: "nav.group.ai",
+    items: [
+      { key: "aihub", labelKey: "nav.aihub", icon: Bot, view: { name: "aihub" } },
+      { key: "skills", labelKey: "nav.skills", icon: Blocks, view: { name: "skills" } },
+    ],
+  },
+  // 隐私与安全：注册表残留清理
+  {
+    labelKey: "nav.group.privacy",
+    items: [
+      { key: "registry", labelKey: "nav.registry", icon: FileCog, view: { name: "registry" }, sysmaint: "sysmaintRegistry" },
+    ],
+  },
+  // 系统工具：应用、启动项、进程、优化、瘦身、维护
+  {
+    labelKey: "nav.group.system",
+    items: [
+      { key: "uninstall", labelKey: "nav.uninstall", icon: PackageOpen, view: { name: "uninstall" }, sysmaint: "sysmaintUninstall" },
+      { key: "startup", labelKey: "nav.startup", icon: Power, view: { name: "startup" }, sysmaint: "sysmaintStartup" },
+      { key: "process", labelKey: "nav.process", icon: Activity, view: { name: "process" }, sysmaint: "sysmaintProcess" },
+      { key: "optimization", labelKey: "nav.optimization", icon: Rocket, view: { name: "optimization" } },
+      { key: "slim", labelKey: "nav.slim", icon: HardDriveDownload, view: { name: "slim" }, sysmaint: "sysmaintSlim" },
+      { key: "maintenance", labelKey: "nav.maintenance", icon: Wrench, view: { name: "maintenance" }, sysmaint: "sysmaintMetrics" },
+    ],
+  },
+  // 不分组：清理历史（次级导航，位于分组之后）
+  {
+    labelKey: null,
+    items: [{ key: "history", labelKey: "nav.history", icon: History, view: { name: "history" } }],
+  },
 ];
 
 /** 侧边栏 / 顶栏通用的导航按钮：统一的 hover、按压反馈，且不参与窗口拖拽。 */
@@ -203,30 +272,38 @@ function Sidebar({
         </div>
       </div>
 
-      {/* 主导航 */}
-      <div className="flex flex-col gap-0.5 p-3 pt-2">
-        {NAV.filter(({ sysmaint }) => {
+      {/* 主导航：存储空间 / 隐私与安全 / 系统工具 分组（对齐 mangodisk） */}
+      <div className="flex flex-col p-3 pt-2">
+        {NAV_GROUPS.map(({ labelKey, items }, groupIdx) => {
           // 系统维护入口由设置开关控制渲染（默认关 → 隐藏）。
-          if (!sysmaint) return true;
-          return useSettingsStore.getState().settings[sysmaint] === true;
-        }).map(({ key, labelKey, icon, view: target }) => {
-          // “概览”在钻取到来源详情时保持高亮。
-          // 钻取到来源详情时，高亮回到它来自的入口（概览或缓存汇总）。
-          const fromHub = view.name === "source" && view.from === "hub";
-          const isActive =
-            key === "dashboard"
-              ? view.name === "dashboard" || (view.name === "source" && !fromHub)
-              : key === "hub"
-                ? view.name === "hub" || fromHub
-                : view.name === key;
+          const visible = items.filter(({ sysmaint }) => {
+            if (!sysmaint) return true;
+            return useSettingsStore.getState().settings[sysmaint] === true;
+          });
+          // 整组被开关关掉时，分组标题一并隐藏。
+          if (visible.length === 0) return null;
           return (
-            <SidebarAction
-              key={key}
-              icon={icon}
-              label={t(labelKey)}
-              active={isActive}
-              onClick={() => onNavigate(target)}
-            />
+            <div key={labelKey ?? `plain-${groupIdx}`} className="flex flex-col gap-0.5">
+              {labelKey && (
+                <div className="px-3 pb-1 pt-3 text-2xs font-medium text-text-muted">{t(labelKey)}</div>
+              )}
+              {visible.map(({ key, labelKey, icon, view: target }) => {
+                // 钻取到来源详情时，始终高亮扫描入口。
+                const isActive =
+                  key === "dashboard"
+                    ? view.name === "dashboard" || view.name === "source"
+                    : view.name === key;
+                return (
+                  <SidebarAction
+                    key={key}
+                    icon={icon}
+                    label={t(labelKey)}
+                    active={isActive}
+                    onClick={() => onNavigate(target)}
+                  />
+                );
+              })}
+            </div>
           );
         })}
       </div>
@@ -403,7 +480,9 @@ function TopBar({
 export function App() {
   const mouseHaloEnabled = useSettingsStore((s) => s.settings.mouseHaloEnabled);
   useMouseHalo(mouseHaloEnabled);
-  const [view, setView] = useState<View>({ name: "home" });
+  // 首页保留为产品介绍页；系统状态概览是独立导航页。
+  // 概览同时承担产品首页和系统状态页，避免启动时落到已废弃的 home 路由。
+  const [view, setView] = useState<View>({ name: "overview" });
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [drawerOpen, setDrawerOpen] = useState(false);
   // 勾选「仅测量」项时的确认：确认前先撤销勾选，确认后再放回清单。
@@ -438,7 +517,12 @@ export function App() {
     clearError: clearScanError,
     background: scanBackground,
     setBackground: setScanBackground,
+    permissionPrompt,
+    permissionPaths,
+    dismissPermissionPrompt,
+    openPermissionSettings,
   } = useScanStore();
+  const scanCoverage = useScanStore((s) => s.summary?.coverage);
   const { selected, clear } = useSelectionStore();
   const loadSettings = useSettingsStore((s) => s.load);
   const task = useTaskStore();
@@ -453,6 +537,20 @@ export function App() {
   useEffect(() => {
     void initUpdate();
   }, [initUpdate]);
+
+  // 清理进行中：Esc 不得关闭任何弹窗或隐藏唯一的进度信号。capture 阶段拦截，
+  // 覆盖 Modal/Drawer 各自注册的 window keydown 监听。
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (useTaskStore.getState().phase !== "cleaning") return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
 
   // 托盘菜单动作：跳转视图、开始扫描或清理选中项。事件载荷按 Wails3 的多种包装形式解包。
   useEffect(() => {
@@ -474,7 +572,7 @@ export function App() {
         requestCleanRef.current();
         return;
       }
-      if (action === "hub") setView({ name: "hub" });
+      if (action === "hub") setView({ name: "dashboard" });
       if (action === "history") setView({ name: "history" });
       if (action === "dashboard") setView({ name: "dashboard" });
       if (action === "settings") setSettingsOpen(true);
@@ -499,6 +597,16 @@ export function App() {
     launchScanDecided.current = true;
     if (autoScanOnLaunch && scanState === "idle" && !summary) void startScan();
   }, [settingsLoaded, autoScanOnLaunch, scanState, summary, startScan]);
+
+  // 扫描完成后回到扫描概览，用户从来源列表点击后再进入左右分屏清理页。
+  // 已在结果页重新扫描时保留当前上下文，避免扫描期间打断用户正在查看的来源。
+  const previousScanState = useRef(scanState);
+  useEffect(() => {
+    if (previousScanState.current === "scanning" && scanState === "done") {
+      setView((current) => (current.name === "source" ? current : { name: "dashboard" }));
+    }
+    previousScanState.current = scanState;
+  }, [scanState]);
 
   // ⌘\ 切换侧边栏，与 SkillHub 快捷键一致。
   useEffect(() => {
@@ -528,7 +636,7 @@ export function App() {
     clearKids();
   }, [summary, clearKids]);
 
-  // 所有勾选入口（明细页、概览、汇总、按空间勾选）统一在这里拦截：
+  // 所有勾选入口（扫描概览、明细页、按空间勾选）统一在这里拦截：
   // 新增的 measure_only 未确认前先撤销勾选，弹窗确认后再放回。
   useEffect(() => {
     const added = Array.from(selected).filter((k) => !prevSelected.current.has(k));
@@ -693,51 +801,43 @@ export function App() {
           updateAvailable={updateAvailable}
         />
 
-        <main className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+        <PageShell
+          notice={scanCoverage && scanCoverage.skippedCount > 0 ? <ScanCoverageNotice coverage={scanCoverage} /> : undefined}
+        >
           <RecoveryNotice />
-          {view.name === "home" && (
-            <HomeView
-              onNavigate={(target) =>
-                setView(target === "dashboard" ? { name: "dashboard" } : target === "hub" ? { name: "hub" } : { name: "history" })
-              }
-              onStartScan={() => {
-                // Home has no progress/result/error surface — route to Dashboard,
-                // which renders ScanProgressPanel while scanning and the error
-                // box on failure. startScan flips state synchronously before its
-                // first await, so Dashboard sees `scanning` on this render.
-                setView({ name: "dashboard" });
-                void startScan();
-              }}
-              onOpenSettings={() => setSettingsOpen(true)}
-              onOpenCommunity={() => setCommunityOpen(true)}
-              onOpenAbout={() => setAboutOpen(true)}
+          {view.name === "overview" && (
+            <SystemOverview
+              onOpenScan={() => setView({ name: "dashboard" })}
+              onOpenAnalysis={() => setView({ name: "dashboard" })}
+              onOpenAgents={() => setView({ name: "skills" })}
+              onOpenHistory={() => setView({ name: "history" })}
             />
           )}
           {view.name === "dashboard" && (
             <Dashboard onOpenSource={(id) => setView({ name: "source", id })} />
           )}
-          {view.name === "hub" && (
-            <CacheHub
-              onOpenSource={(id) => setView({ name: "source", id, from: "hub" })}
-              onOpenSettings={() => setSettingsOpen(true)}
-            />
-          )}
           {view.name === "skills" && <SkillsView />}
+          {view.name === "aihub" && <AiHubView />}
+          {view.name === "optimization" && <SystemOptimizationView />}
+          {view.name === "maintenance" && <SystemMaintenanceView onNavigate={(next) => setView(next as View)} onOpenSettings={() => setSettingsOpen(true)} />}
           {view.name === "process" && <ProcessView />}
           {view.name === "startup" && <StartupView />}
-          {view.name === "uninstall" && <UninstallView />}
+          {view.name === "uninstall" && <AppManagementView />}
           {view.name === "slim" && <SlimView />}
           {view.name === "registry" && <RegistryView />}
+          {view.name === "largefiles" && <LargeFilesView />}
+          {view.name === "dupes" && <DuplicatesView />}
+          {view.name === "disk" && <DiskAnalysisView />}
           {view.name === "source" && source && (
             <SourceDetail
               source={source}
-              onBack={() => setView(view.from === "hub" ? { name: "hub" } : { name: "dashboard" })}
+              onBack={() => setView({ name: "dashboard" })}
             />
           )}
           {view.name === "history" && <HistoryView />}
 
-          {/* 选中项浮动栏：概览 / 缓存汇总 / 明细页共用，有勾选才显示。 */}
-          {(view.name === "dashboard" || view.name === "hub" || view.name === "source") && (
+          {/* 选中项浮动栏：扫描概览与明细页共用，有勾选才显示。 */}
+          {(view.name === "dashboard" || view.name === "source") && (
             <SelectionBar
               count={selectedItems.length}
               bytes={selectedBytes}
@@ -747,13 +847,18 @@ export function App() {
 
           {/* 清理中覆盖层：在变暗的视图上显示逐项进度。 */}
           {task.phase === "cleaning" && (
-            <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/20 p-6">
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label={t("正在清理…")}
+              className="absolute inset-0 z-20 flex items-center justify-center bg-black/20 p-6"
+            >
               <div className="w-full max-w-md">
                 <CleanProgressPanel />
               </div>
             </div>
           )}
-        </main>
+        </PageShell>
 
         {/* 后台扫描时，非概览页也能看到状态并一键回到进度。 */}
         {scanState === "scanning" && scanBackground && view.name !== "dashboard" && (
@@ -853,6 +958,21 @@ export function App() {
           </div>
         )}
       </div>
+      <Modal open={permissionPrompt} onClose={dismissPermissionPrompt} label={t("检查完全磁盘访问权限")} width={560}>
+        <div className="pr-6">
+          <h2 className="text-lg font-semibold">{t("检查完全磁盘访问权限")}</h2>
+          <p className="mt-2 text-sm text-text-secondary">
+            {t("部分受保护的应用数据无法读取，已先跳过扫描。授权后重新扫描即可补全结果。")}
+          </p>
+          <div className="mt-4 rounded-lg border border-border bg-surface-2 px-3 py-2 text-sm text-text-secondary">
+            {t("已跳过")} <span className="tabular font-medium text-text">{permissionPaths.toLocaleString()}</span> {t("处需要权限的路径")}
+          </div>
+          <div className="mt-5 flex justify-end gap-2">
+            <Button variant="secondary" onClick={dismissPermissionPrompt}>{t("暂时跳过")}</Button>
+            <Button variant="primary" onClick={() => void openPermissionSettings()}>{t("打开完全磁盘访问设置")}</Button>
+          </div>
+        </div>
+      </Modal>
 
       <UpdateDialog />
 
@@ -888,6 +1008,8 @@ export function App() {
         onClose={() => setMeasurePending(null)}
         label={t("确认勾选仅测量项")}
         width={480}
+        dismissible={task.phase !== "cleaning"}
+        initialFocusSelector="[data-safe-cancel]"
       >
         <h2 className="text-lg font-semibold">{t("确认勾选仅测量项")}</h2>
         <p className="mt-3 text-sm text-text-muted">
@@ -908,7 +1030,7 @@ export function App() {
             : t("确认后才会加入清理清单；文件会先移入回收站，可在清理历史中撤销。")}
         </p>
         <div className="mt-5 flex justify-end gap-2">
-          <Button variant="secondary" onClick={() => setMeasurePending(null)}>
+          <Button data-safe-cancel variant="secondary" onClick={() => setMeasurePending(null)}>
             {t("取消")}
           </Button>
           {measurePending && !measurePending.allNoPathDelete && (
@@ -929,7 +1051,13 @@ export function App() {
         </div>
       </Modal>
 
-      <Drawer open={drawerOpen} onClose={() => setDrawerOpen(false)} title={t("清理清单")}>
+      <Drawer
+        open={drawerOpen}
+        onClose={() => setDrawerOpen(false)}
+        title={t("清理清单")}
+        dismissible={task.phase !== "cleaning"}
+        initialFocusSelector="[data-safe-cancel]"
+      >
         <div className="mb-4 text-sm">
           {t("共")} <span className="tabular">{selectedItems.length}</span> {t("项")} ·{" "}
           <span className="tabular font-medium">{formatBytes(selectedBytes)}</span>
@@ -973,7 +1101,7 @@ export function App() {
         )}
 
         <div className="mt-4 flex justify-end gap-2">
-          <Button variant="secondary" onClick={() => setDrawerOpen(false)}>
+          <Button data-safe-cancel variant="secondary" onClick={() => setDrawerOpen(false)}>
             {t("取消")}
           </Button>
           <Button

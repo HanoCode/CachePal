@@ -3,6 +3,7 @@
 package startup
 
 import (
+	"encoding/base64"
 	"fmt"
 	"os"
 	"os/exec"
@@ -70,6 +71,7 @@ func parsePlist(path string, source Source) Item {
 		Source:    source,
 		Label:     strings.TrimSuffix(filepath.Base(path), ".plist"),
 		RunAtLoad: false,
+		Kind:      "后台服务",
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -93,7 +95,77 @@ func parsePlist(path string, source Source) Item {
 		// ProgramArguments 数组取第一个 <string>；提取不到就留空。
 		item.Program = firstArrayString(xml, "ProgramArguments")
 	}
+	if args := arrayStrings(xml, "ProgramArguments"); len(args) > 1 {
+		item.Arguments = strings.Join(args[1:], " ")
+	}
+	if strings.HasSuffix(item.Program, ".app/Contents/MacOS/"+filepath.Base(item.Program)) {
+		item.Kind = "登录项"
+	}
+	item.IconDataURL = programIcon(item.Program)
 	return item
+}
+
+func arrayStrings(xml, key string) []string {
+	marker := "<key>" + key + "</key>"
+	i := strings.Index(xml, marker)
+	if i < 0 {
+		return nil
+	}
+	rest := xml[i+len(marker):]
+	a, b := strings.Index(rest, "<array>"), strings.Index(rest, "</array>")
+	if a < 0 || b < a {
+		return nil
+	}
+	body := rest[a+len("<array>") : b]
+	var out []string
+	for {
+		s := strings.Index(body, "<string>")
+		if s < 0 {
+			break
+		}
+		body = body[s+len("<string>"):]
+		e := strings.Index(body, "</string>")
+		if e < 0 {
+			break
+		}
+		out = append(out, strings.TrimSpace(body[:e]))
+		body = body[e+len("</string>"):]
+	}
+	return out
+}
+
+// programIcon 只生成小图标 data URL，避免把应用资源原样传给前端。
+func programIcon(program string) string {
+	app := program
+	if i := strings.Index(app, ".app/"); i >= 0 {
+		app = app[:i+4]
+	}
+	if !strings.HasSuffix(app, ".app") {
+		return ""
+	}
+	resources := filepath.Join(app, "Contents", "Resources")
+	entries, err := os.ReadDir(resources)
+	if err != nil {
+		return ""
+	}
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(strings.ToLower(e.Name()), ".icns") {
+			continue
+		}
+		tmp, err := os.CreateTemp("", "cachepal-startup-icon-*.png")
+		if err != nil {
+			continue
+		}
+		path := tmp.Name()
+		_ = tmp.Close()
+		_, err = exec.Command("sips", "-s", "format", "png", "--resampleHeightWidth", "64", "64", filepath.Join(resources, e.Name()), "--out", path).CombinedOutput()
+		data, readErr := os.ReadFile(path)
+		_ = os.Remove(path)
+		if err == nil && readErr == nil && len(data) > 0 && len(data) <= 128*1024 {
+			return "data:image/png;base64," + base64.StdEncoding.EncodeToString(data)
+		}
+	}
+	return ""
 }
 
 // xmlValue 提取 <key>K</key> 后第一个 <string> 值（plist XML 简单提取）。

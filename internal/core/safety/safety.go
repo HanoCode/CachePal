@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -127,8 +128,207 @@ type Policy struct {
 	protectedPathsSet []string
 }
 
+// RedlineCategory labels the kind of protected zone a path falls into.
+// Used in error messages and UI display.
+type RedlineCategory string
+
+const (
+	RedlineCloudDisk  RedlineCategory = "cloud_disk"
+	RedlineSystemTree RedlineCategory = "system_tree"
+	RedlineUserDir    RedlineCategory = "user_dir"
+)
+
+// RedlinePath is a hard-protected path with a category label.
+type RedlinePath struct {
+	Path     string
+	Category RedlineCategory
+}
+
+// systemTreeRedlines returns platform-specific system tree paths that must
+// never be cleaned. These are OS/application roots, not user cache.
+func systemTreeRedlines(home string) []RedlinePath {
+	var paths []RedlinePath
+	switch runtime.GOOS {
+	case "darwin":
+		paths = []RedlinePath{
+			{Path: "/System", Category: RedlineSystemTree},
+			{Path: "/Library", Category: RedlineSystemTree},
+			{Path: "/Applications", Category: RedlineSystemTree},
+			{Path: "/private", Category: RedlineSystemTree},
+			{Path: "/usr", Category: RedlineSystemTree},
+			{Path: "/bin", Category: RedlineSystemTree},
+			{Path: "/sbin", Category: RedlineSystemTree},
+			{Path: "/opt/homebrew", Category: RedlineSystemTree},
+			{Path: "/usr/local", Category: RedlineSystemTree},
+		}
+	case "linux":
+		paths = []RedlinePath{
+			{Path: "/bin", Category: RedlineSystemTree},
+			{Path: "/sbin", Category: RedlineSystemTree},
+			{Path: "/usr", Category: RedlineSystemTree},
+			{Path: "/lib", Category: RedlineSystemTree},
+			{Path: "/lib64", Category: RedlineSystemTree},
+			{Path: "/etc", Category: RedlineSystemTree},
+			{Path: "/boot", Category: RedlineSystemTree},
+			{Path: "/proc", Category: RedlineSystemTree},
+			{Path: "/sys", Category: RedlineSystemTree},
+			{Path: "/dev", Category: RedlineSystemTree},
+			{Path: "/var/lib", Category: RedlineSystemTree},
+		}
+	case "windows":
+		// Windows paths are case-insensitively matched in isUnder/isUnderNormalized.
+		// We add both common forms for robustness.
+		sysDrive := os.Getenv("SystemDrive")
+		if sysDrive == "" {
+			sysDrive = "C:"
+		}
+		programFiles := os.Getenv("ProgramFiles")
+		if programFiles == "" {
+			programFiles = sysDrive + `\Program Files`
+		}
+		programFilesX86 := os.Getenv("ProgramFiles(x86)")
+		if programFilesX86 == "" {
+			programFilesX86 = sysDrive + `\Program Files (x86)`
+		}
+		programData := os.Getenv("ProgramData")
+		if programData == "" {
+			programData = sysDrive + `\ProgramData`
+		}
+		windir := os.Getenv("windir")
+		if windir == "" {
+			windir = sysDrive + `\Windows`
+		}
+		paths = []RedlinePath{
+			{Path: windir, Category: RedlineSystemTree},
+			{Path: programFiles, Category: RedlineSystemTree},
+			{Path: programFilesX86, Category: RedlineSystemTree},
+			{Path: programData, Category: RedlineSystemTree},
+			{Path: sysDrive + `\Recovery`, Category: RedlineSystemTree},
+			{Path: sysDrive + `\$Recycle.Bin`, Category: RedlineSystemTree},
+		}
+	}
+	_ = home
+	return paths
+}
+
+// userDirRedlines returns user-critical directories that should never be
+// auto-cleaned. These are personal data roots, not caches.
+func userDirRedlines(home string) []RedlinePath {
+	var paths []RedlinePath
+	switch runtime.GOOS {
+	case "darwin":
+		paths = []RedlinePath{
+			{Path: filepath.Join(home, "Desktop"), Category: RedlineUserDir},
+			{Path: filepath.Join(home, "Documents"), Category: RedlineUserDir},
+			{Path: filepath.Join(home, "Pictures"), Category: RedlineUserDir},
+			{Path: filepath.Join(home, "Music"), Category: RedlineUserDir},
+			{Path: filepath.Join(home, "Movies"), Category: RedlineUserDir},
+			{Path: filepath.Join(home, "Downloads"), Category: RedlineUserDir},
+		}
+	case "linux":
+		paths = []RedlinePath{
+			{Path: filepath.Join(home, "Desktop"), Category: RedlineUserDir},
+			{Path: filepath.Join(home, "Documents"), Category: RedlineUserDir},
+			{Path: filepath.Join(home, "Pictures"), Category: RedlineUserDir},
+			{Path: filepath.Join(home, "Music"), Category: RedlineUserDir},
+			{Path: filepath.Join(home, "Videos"), Category: RedlineUserDir},
+			{Path: filepath.Join(home, "Downloads"), Category: RedlineUserDir},
+		}
+	case "windows":
+		paths = []RedlinePath{
+			{Path: filepath.Join(home, "Desktop"), Category: RedlineUserDir},
+			{Path: filepath.Join(home, "Documents"), Category: RedlineUserDir},
+			{Path: filepath.Join(home, "Pictures"), Category: RedlineUserDir},
+			{Path: filepath.Join(home, "Music"), Category: RedlineUserDir},
+			{Path: filepath.Join(home, "Videos"), Category: RedlineUserDir},
+			{Path: filepath.Join(home, "Downloads"), Category: RedlineUserDir},
+		}
+	}
+	return paths
+}
+
+// cloudDiskRedlines returns common cloud sync root paths. These should never
+// be auto-cleaned; cloud sync state corruption is hard to recover from.
+func cloudDiskRedlines(home string) []RedlinePath {
+	var paths []RedlinePath
+	switch runtime.GOOS {
+	case "darwin":
+		cloudRoots := []string{
+			filepath.Join(home, "Library", "CloudStorage"),
+			filepath.Join(home, "Library", "Mobile Documents"),
+			filepath.Join(home, "Dropbox"),
+			filepath.Join(home, "OneDrive"),
+			filepath.Join(home, "Google Drive"),
+			filepath.Join(home, "GoogleDrive"),
+			filepath.Join(home, "iCloudDrive"),
+			filepath.Join(home, "pCloud Drive"),
+			filepath.Join(home, "Box"),
+			filepath.Join(home, "MEGA"),
+			filepath.Join(home, "SynologyDrive"),
+		}
+		for _, p := range cloudRoots {
+			paths = append(paths, RedlinePath{Path: p, Category: RedlineCloudDisk})
+		}
+	case "linux":
+		cloudRoots := []string{
+			filepath.Join(home, "Dropbox"),
+			filepath.Join(home, "OneDrive"),
+			filepath.Join(home, "Google Drive"),
+			filepath.Join(home, "GoogleDrive"),
+			filepath.Join(home, "pCloudDrive"),
+			filepath.Join(home, "MEGA"),
+			filepath.Join(home, "SynologyDrive"),
+		}
+		for _, p := range cloudRoots {
+			paths = append(paths, RedlinePath{Path: p, Category: RedlineCloudDisk})
+		}
+	case "windows":
+		cloudRoots := []string{
+			filepath.Join(home, "Dropbox"),
+			filepath.Join(home, "OneDrive"),
+			filepath.Join(home, "Google Drive"),
+			filepath.Join(home, "GoogleDrive"),
+			filepath.Join(home, "iCloudDrive"),
+			filepath.Join(home, "Box"),
+			filepath.Join(home, "MEGA"),
+			filepath.Join(home, "SynologyDrive"),
+		}
+		for _, p := range cloudRoots {
+			paths = append(paths, RedlinePath{Path: p, Category: RedlineCloudDisk})
+		}
+	}
+	return paths
+}
+
+// credentialRedlines returns credential/config paths that must never be
+// cleaned regardless of rule registry state. These live in code (not TOML)
+// so a failed rule load can never silently drop credential protection —
+// 新增清理模块（如磁盘空间分析）可能对任意用户选择路径发起删除，
+// 这条底线必须不依赖任何可加载资源。
+func credentialRedlines(home string) []RedlinePath {
+	return []RedlinePath{
+		{Path: filepath.Join(home, ".ssh"), Category: RedlineUserDir},
+		{Path: filepath.Join(home, ".gnupg"), Category: RedlineUserDir},
+		{Path: filepath.Join(home, ".config"), Category: RedlineUserDir},
+	}
+}
+
+// DefaultRedlines returns the built-in hard redline paths for the current
+// platform. These are merged into every Policy constructed via NewPolicy or
+// NewDefaultPolicy.
+func DefaultRedlines(home string) []RedlinePath {
+	var out []RedlinePath
+	out = append(out, systemTreeRedlines(home)...)
+	out = append(out, userDirRedlines(home)...)
+	out = append(out, cloudDiskRedlines(home)...)
+	out = append(out, credentialRedlines(home)...)
+	return out
+}
+
 // NewPolicy builds a Policy. home is the user's home directory (injected for
 // testability); protected, protectedPaths and denyGlobs may contain "~".
+// Built-in platform redlines (cloud disk / system tree / user dir) are always
+// merged in as protected path prefixes.
 func NewPolicy(home string, protected, protectedPaths, denyGlobs []string, allowSymlinks bool) *Policy {
 	p := &Policy{
 		Protected:         make([]string, 0, len(protected)),
@@ -139,25 +339,58 @@ func NewPolicy(home string, protected, protectedPaths, denyGlobs []string, allow
 		protectedPathsSet: make([]string, 0, len(protectedPaths)),
 	}
 	for _, s := range protected {
-		abs := expandHome(s, home)
+		abs := normalizePath(expandHome(s, home))
 		p.Protected = append(p.Protected, abs)
 		p.protectedSet[abs] = true
 	}
 	for _, s := range protectedPaths {
-		abs := expandHome(s, home)
+		abs := normalizePath(expandHome(s, home))
 		p.ProtectedPaths = append(p.ProtectedPaths, abs)
 		p.protectedPathsSet = append(p.protectedPathsSet, abs)
 	}
 	for _, s := range denyGlobs {
-		p.DenyGlobs = append(p.DenyGlobs, expandHome(s, home))
+		p.DenyGlobs = append(p.DenyGlobs, normalizePath(expandHome(s, home)))
+	}
+	// Merge built-in redlines as protected path prefixes.
+	for _, rl := range DefaultRedlines(home) {
+		abs := normalizePath(rl.Path)
+		// Avoid duplicates
+		exists := false
+		for _, existing := range p.protectedPathsSet {
+			if existing == abs {
+				exists = true
+				break
+			}
+		}
+		if !exists {
+			p.ProtectedPaths = append(p.ProtectedPaths, abs)
+			p.protectedPathsSet = append(p.protectedPathsSet, abs)
+		}
 	}
 	return p
+}
+
+// NewDefaultPolicy returns a Policy with only the built-in redlines and no
+// extra protected paths or deny globs.
+func NewDefaultPolicy(home string) *Policy {
+	return NewPolicy(home, nil, nil, nil, false)
+}
+
+// normalizePath cleans a path and applies platform-specific normalization.
+// On Windows, it lowercases for case-insensitive comparison. On Unix, it
+// returns the cleaned path as-is.
+func normalizePath(path string) string {
+	clean := filepath.Clean(path)
+	if runtime.GOOS == "windows" {
+		return strings.ToLower(clean)
+	}
+	return clean
 }
 
 // Check validates that target may be scanned and deleted. It returns nil if
 // allowed, or an error describing the violation.
 func (p *Policy) Check(target string) error {
-	clean := filepath.Clean(target)
+	clean := normalizePath(target)
 
 	// Match against the basename only, because deny patterns from
 	// customProtectedNames / customProtectedExts are basename/extension patterns.
@@ -168,15 +401,15 @@ func (p *Policy) Check(target string) error {
 
 	// Under a protected directory.
 	for _, prot := range p.Protected {
-		if isUnder(clean, prot) {
+		if isUnderNormalized(clean, prot) {
 			return fmt.Errorf("refusing to touch %q: under protected %q", clean, prot)
 		}
 	}
 
 	// Under a protected path prefix.
-	for _, prot := range p.ProtectedPaths {
-		if strings.HasPrefix(clean, prot) {
-			return fmt.Errorf("refusing to touch %q: under protected path %q", clean, prot)
+	for _, prot := range p.protectedPathsSet {
+		if hasPathPrefix(clean, prot) {
+			return fmt.Errorf("refusing to touch %q: under protected redline %q", clean, prot)
 		}
 	}
 
@@ -193,7 +426,7 @@ func (p *Policy) Check(target string) error {
 
 	// Symlink policy.
 	if !p.AllowSymlinks {
-		if fi, err := os.Lstat(clean); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+		if fi, err := os.Lstat(target); err == nil && fi.Mode()&os.ModeSymlink != 0 {
 			return fmt.Errorf("refusing to touch %q: symlink and policy disallows", clean)
 		}
 	}
@@ -248,7 +481,7 @@ func (p *Policy) Judge(absPath string, modTime time.Time) (Verdict, string) {
 func (p *Policy) SymlinkJailBroken(root, candidate string) (bool, error) {
 	cleanRoot := filepath.Clean(root)
 	cleanCand := filepath.Clean(candidate)
-	if cleanCand != cleanRoot && !isUnder(cleanCand, cleanRoot) {
+	if cleanCand != cleanRoot && !isUnderNormalized(cleanCand, normalizePath(cleanRoot)) {
 		return false, fmt.Errorf("candidate %q is outside root %q", cleanCand, cleanRoot)
 	}
 	// Walk every component strictly below root.
@@ -290,7 +523,7 @@ func matchesDenyGlob(pattern, clean, basename string) bool {
 	// separators, so we also treat the prefix as a protected subtree root.
 	if strings.HasSuffix(pattern, string(filepath.Separator)+"*") {
 		prefix := strings.TrimSuffix(pattern, string(filepath.Separator)+"*")
-		if isUnder(clean, prefix) || clean == prefix {
+		if isUnderNormalized(clean, prefix) || clean == prefix {
 			return true
 		}
 	}
@@ -308,14 +541,29 @@ func (p *Policy) isSymlink(path string) bool {
 func (p *Policy) SafeRoot(root, path string) error {
 	cleanRoot := filepath.Clean(root)
 	cleanPath := filepath.Clean(path)
-	if cleanPath != cleanRoot && !isUnder(cleanPath, cleanRoot) {
+	if cleanPath != cleanRoot && !isUnderNormalized(normalizePath(cleanPath), normalizePath(cleanRoot)) {
 		return fmt.Errorf("path %q is outside allowed root %q", cleanPath, cleanRoot)
 	}
 	return nil
 }
 
-// isUnder reports whether path is strictly inside dir (not equal to it).
-func isUnder(path, dir string) bool {
+// hasPathPrefix reports whether path is equal to or under prefix.
+// Both are expected to be normalized. Cross-platform safe.
+func hasPathPrefix(path, prefix string) bool {
+	if path == prefix {
+		return true
+	}
+	// Ensure prefix ends with separator for proper prefix matching
+	pfx := prefix
+	if !strings.HasSuffix(pfx, string(filepath.Separator)) {
+		pfx += string(filepath.Separator)
+	}
+	return strings.HasPrefix(path, pfx)
+}
+
+// isUnderNormalized reports whether path is strictly inside dir (not equal to it).
+// Both are expected to be normalized. Cross-platform safe.
+func isUnderNormalized(path, dir string) bool {
 	if path == dir {
 		return false
 	}
@@ -327,6 +575,11 @@ func isUnder(path, dir string) bool {
 	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
+// isUnder reports whether path is strictly inside dir (not equal to it).
+func isUnder(path, dir string) bool {
+	return isUnderNormalized(normalizePath(path), normalizePath(dir))
+}
+
 // expandHome replaces a leading "~" with home.
 func expandHome(path, home string) string {
 	if path == "~" {
@@ -336,4 +589,36 @@ func expandHome(path, home string) string {
 		return filepath.Join(home, path[2:])
 	}
 	return path
+}
+
+// RedlineFor returns the redline category and matching redline path for a
+// given target, or ("", "") if no redline matches. Useful for UI display.
+func (p *Policy) RedlineFor(target string) (RedlineCategory, string) {
+	clean := normalizePath(target)
+	for _, prot := range p.protectedPathsSet {
+		if hasPathPrefix(clean, prot) {
+			cat := categorizeRedline(prot)
+			return cat, prot
+		}
+	}
+	return "", ""
+}
+
+// categorizeRedline infers category from a redline path. This is a best-effort
+// heuristic for display purposes.
+func categorizeRedline(path string) RedlineCategory {
+	lower := strings.ToLower(path)
+	cloudHints := []string{"cloudstorage", "mobile documents", "dropbox", "onedrive", "google drive", "googledrive", "icloud", "pcloud", "box", "mega", "synologydrive"}
+	for _, h := range cloudHints {
+		if strings.Contains(lower, h) {
+			return RedlineCloudDisk
+		}
+	}
+	userHints := []string{"desktop", "documents", "pictures", "music", "movies", "videos", "downloads"}
+	for _, h := range userHints {
+		if strings.Contains(lower, string(filepath.Separator)+h) || strings.HasSuffix(lower, string(filepath.Separator)+h) {
+			return RedlineUserDir
+		}
+	}
+	return RedlineSystemTree
 }

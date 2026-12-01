@@ -1,6 +1,7 @@
 package services
 
 import (
+	"fmt"
 	"path/filepath"
 	"testing"
 
@@ -29,13 +30,54 @@ func newTestProcessService(t *testing.T, enabled bool) *ProcessService {
 
 func TestProcessListDeniedWhenDisabled(t *testing.T) {
 	svc := newTestProcessService(t, false)
-	got := svc.List()
+	got := svc.List(1, 25, "")
 	if !got.Denied || len(got.Items) != 0 {
 		t.Errorf("disabled List = %+v, want denied with no items", got)
 	}
 	// Kill 同样 fail-closed。
 	if res := svc.Kill(123, false); res.Outcome != "denied" {
 		t.Errorf("disabled Kill = %+v, want denied", res)
+	}
+}
+
+func TestProcessListReportsEnumerationError(t *testing.T) {
+	svc := newTestProcessService(t, true)
+	svc.listerFn = func() process.Lister {
+		return failingProcLister{}
+	}
+	got := svc.List(1, 25, "")
+	if got.Error == "" || len(got.Items) != 0 {
+		t.Fatalf("failed List = %+v, want an explicit error and empty items", got)
+	}
+}
+
+type failingProcLister struct{}
+
+func (failingProcLister) List() ([]process.Info, error) { return nil, fmt.Errorf("ps unavailable") }
+func (failingProcLister) CurrentUser() string           { return "bws" }
+
+type countingProcLister struct {
+	count   *int
+	current string
+	infos   []process.Info
+}
+
+func (l countingProcLister) List() ([]process.Info, error) {
+	*l.count++
+	return l.infos, nil
+}
+func (l countingProcLister) CurrentUser() string { return l.current }
+
+func TestProcessListReusesShortLivedSnapshot(t *testing.T) {
+	svc := newTestProcessService(t, true)
+	count := 0
+	svc.listerFn = func() process.Lister {
+		return countingProcLister{count: &count, current: "bws", infos: []process.Info{{PID: 1, Command: "vim", User: "bws"}}}
+	}
+	_ = svc.List(1, 25, "")
+	_ = svc.List(2, 25, "")
+	if count != 1 {
+		t.Fatalf("process enumeration count = %d, want 1 within cache TTL", count)
 	}
 }
 
@@ -51,7 +93,7 @@ func TestProcessListMarksAgent(t *testing.T) {
 			},
 		}
 	}
-	got := svc.List()
+	got := svc.List(1, 25, "")
 	if got.Denied || len(got.Items) != 3 {
 		t.Fatalf("List = %+v, want 3 items", got)
 	}

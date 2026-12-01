@@ -1,6 +1,6 @@
 # 系统维护模块设计（系统优化 / 注册表 / 卸载 / 进程 / 启动项 / 仪表盘）
 
-生成时间：2026-12-01　状态：**已实施（M1–M6 全部落地）**；M1–M4 macOS 侧已实测可用，M5/M6 Windows 侧代码完成、实机行为待验证。实施记录逐条见 todo.md 第十五节，本文 §3 各模块附「实现映射」表。
+生成时间：2026-12-01　状态：**已实施（M1–M6 全部落地）**；系统维护主模块已落地，macOS 卸载支持后台扫描、取消、残留证据和跨进程撤销；Windows 与 Linux 应用清单支持只读发现并引导官方卸载入口。M5/M6 Windows 侧代码及跨平台清单仍待实机验证。实施记录逐条见 todo.md 第十五节，本文 §3 各模块附「实现映射」表。
 对应立项：todo.md 第十五节（对 DESIGN.md 定位的**定向偏离**，偏离原因与约束记录在 todo.md，此处不再重复）
 
 配套参考仓库（temp/，只读，不参与构建）：
@@ -168,8 +168,12 @@ Windows 只读列出三处来源。
 用户勾选后逐项进**回收站**；任何一项 Trash 失败 → 整批中止（fail-closed，
 与主清理语义一致），已完成项留在回收站可撤销（复用 clean_journal 记录）。
 
-**Windows**：二期。需对接 MSI 注册表卸载入口（`HKLM\...\Uninstall` 只读列出 +
-跳转系统"应用和功能"），不做静默卸载。
+**Windows**：只读对接 MSI/应用注册表卸载入口（`HKCU/HKLM\...\Uninstall`），
+展示发布者、安装位置和系统设置指引，不执行 `UninstallString`，不做静默卸载。
+
+**Linux**：只读枚举 `flatpak list --app`、`snap list`，以及用户
+`~/Applications`、`~/AppImages` 下的 AppImage 文件。条目只提供软件中心或系统包管理器
+指引，不把包管理器命令传入删除管线，也不扫描整个用户目录。
 
 **验收**：清单含本体+残留且可逐项取消；系统应用不可卸载；同 bundle ID 双安装
 时共享数据被跳过；删除全部经回收站且可撤销。
@@ -292,6 +296,67 @@ type Item struct {
 
 ---
 
+### 3.7 大文件清理与重复文件清理（2026-12-01 新增）
+
+**参考**：`temp/mangodisk`（Tauri/Rust+Vue 参考仓库）的 `large_files` 与 `duplicates`
+完整管线。语义有意的偏离：mangodisk 删除是"彻底删除"（永久），CachePal **只走
+回收站**（硬约束 2），撤销从回收站还原；Spotlight 快速扫描模式未移植（macOS
+专属优化，后续可做）。
+
+**设置开关**：大文件用既有 `largeFilesEnabled`（默认关）；重复文件新增
+`duplicateFilesEnabled`（默认关）、`duplicateFileMinKB`（默认 200）、
+`duplicateFilesRoots`、`duplicateKeeperRule`（前端智能选择保留规则，默认
+`shortestPath`）。均不进主扫描→清理链路（§15 约定）。
+
+**实现映射**：
+
+| 设计点 | 实现位置 | 说明 |
+| --- | --- | --- |
+| 大文件遍历 | `internal/core/largefiles/largefiles.go` | 遍历期保留 ≥50MiB 硬下限候选；结果按用户阈值过滤；`Filter()` 内存重过滤不重扫；排序 size desc；上限 2000 条 `Truncated`；排除目录/名称 + safety protected 跳过计数 |
+| 重复检测管线 | `internal/core/duplicates/duplicates.go` | 嵌套根剔除 → 大小分组 → (dev,ino) 硬链接去重（复用 `identity.Capture`）→ 16KiB 头/中/尾采样 sha256（只排除不证明）→ 幸存组全量 sha256（并发 ≤4，哈希后复核大小）→ 交 `diskusage.Annotate` 释放估算（硬链接 0 / APFS 克隆 PrivateBytes / 独立按 AllocatedBytes 上限） |
+| 删除不变式 | `duplicates.Report.ValidateDeletion` | 服务端强制：路径在报告内、非 protected、大小未变、**每组至少保留一个副本**；任一违反整批拒绝 |
+| 扫描会话 | `internal/services/fileclean_large.go` / `fileclean_dupes.go` | 会话留服务内按 scanID 引用，上限 8 个 FIFO（mangodisk session 语义）；删除只接受会话内且大小未变的路径；删除后对账移除（成员 <2 的组丢弃） |
+| 删除执行 | `internal/services/fileclean.go` | 共用循环：回收站可用性整体闸门 → `scan.Candidate{Risk:"confirm", Kind:"large-file"/"duplicate-copy", Identity}` → `clean.Executor` + `MethodTrash`；历史 + 撤销 journal 持久化 `~/.cachepal/fileclean-journals/` |
+| 事件 | `sysmaint:largefiles:start/progress/done/error`、`sysmaint:duplicates:*` | `done` 下发结果 DTO（重复文件含首页 200 组），余量走 `GetGroups(scanID, offset, limit)` 分页 |
+| 前端 | `frontend/src/views/LargeFilesView.tsx` / `DuplicatesView.tsx` | 大文件：表格 + 全选 + 底栏选择反馈 + 确认清单；重复文件：组卡片 + keeper 规则智能选择 + protected 徽章 + 每组至少一份的前端拦截；结果页 `OperationResultDetails` + 撤销 |
+| CLI | `internal/cli/fileclean.go` | `cachepal large-files` / `cachepal dupes` **只读**扫描，stdout 单份 JSON；CLI 不提供删除入口 |
+
+**验收标准**（✅ 代码层面 / ⚠️ 待端到端手测）：
+
+- ✅ 两个 core 包只读、单测覆盖（下限/截断/重过滤、嵌套根、硬链接去重、
+  采样排除、保留一不变式、取消）
+- ✅ 删除全部经 `clean` 管线 + `MethodTrash`，回收站不可用整体拒绝
+- ✅ 事件注册 typed payload（`FileCleanProgressDTO` 等），绑定已重新生成
+- ✅ 历史并入 `TaskService.GetHistory()` 统一时间线
+- ⚠️ GUI 全流程（扫描 → 智能选择 → 回收站 → 撤销）与 CLI 冒烟待手测
+
+---
+
+### 3.8 磁盘空间分析（2026-12-01 新增，参考 temp/mangodisk）
+
+**参考**：mangodisk `src-tauri/crates/mangodisk-core/src/storage/`（遍历 + 有界投影
++ session/remainder）与 `src/pages/analysis/`（treemap + 双栏）。空间变化（快照
+两两对比）mangodisk 无对应实现，为本项目自设计（决策记录见 todo.md 第十六节）。
+
+**新增 Go 包** `internal/core/diskanalysis`：固定 worker 池 + pending 折叠的目录
+任务队列（goroutine 数恒等于 worker 数，与目录规模无关）；du 语义（st_blocks*512，
+blocks==0 回退 st_size）；(dev,ino) 硬链接全局去重；符号链接不跟随、跨挂载点
+（st_dev）不深入，跳过一律计入 Coverage；进度 100ms 节流 + 结束必发；结果有界
+（根条目 ≤500 + 层级树深度 ≤6/每层 ≤64/预算 2048 + 余量分页）；dirindex.Index
+加速二次扫描。快照持久化 `~/.cachepal/diskanalysis/snapshots/`，每根路径保留
+10 份。平台文件：stat_unix/stat_windows（占用字节与硬链接身份）、volumes_*/reveal_*
+（卷枚举与访达定位）。
+
+**服务** `internal/services/diskanalysis.go`：`SysmaintDisk` 开关默认关（硬约束 2）；
+StartScan 后台扫描 + `sysmaint:diskanalysis:progress/done` 事件（done 只带小载荷，
+结果经 Result(scanID) 拉取）；Delete 复用 §3.7 的 fileclean 管线（会话内路径 +
+文件大小未变/目录仍存在 + safety 拦截 + 回收站闸门 + 撤销）；Reveal 只读定位。
+前端 `DiskAnalysisView` + `diskAnalysisStore` + `lib/diskanalysis/treemap.ts`。
+
+**四条硬约束对照**：不进主链路（独立侧栏入口，`sysmaintDisk` 控制）；默认关；
+删除路径唯一（回收站，复用 fileclean journal，与 skills/uninstall/largefiles
+同款）；无代跑系统命令。
+
 ## 4. 通用架构约定
 
 **目录结构**：
@@ -299,9 +364,13 @@ type Item struct {
 ```
 internal/core/sysmaint/          # 各模块核心逻辑（进程/启动项/卸载/注册表/瘦身）
   process/  startup/  uninstall/  regresidue/  slim/
+internal/core/largefiles/        # 大文件扫描（§3.7）
+internal/core/duplicates/        # 重复文件检测（§3.7，复用 core/diskusage）
+internal/core/diskanalysis/      # 磁盘空间分析（§3.8：扫描器/快照/卷枚举/Reveal）
 internal/services/               # 每模块一个 XxxService（Wails 导出）
   sysmaint_process.go  sysmaint_startup.go  sysmaint_uninstall.go
   sysmaint_registry.go  sysmaint_slim.go
+  fileclean.go  fileclean_large.go  fileclean_dupes.go
 ```
 
 - core 层只做发现与判定（含平台 build tag 文件），不 import services；
@@ -314,7 +383,7 @@ internal/services/               # 每模块一个 XxxService（Wails 导出）
 
 **设置项**（扩展 settings.go 既有框架，见 todo.md 十四节"设置项框架扩展"）：
 `sysmaintMetrics` / `sysmaintProcess` / `sysmaintStartup` / `sysmaintUninstall` /
-`sysmaintRegistry` / `sysmaintSlim`，全部默认 false；设置中心新增"系统维护"分区
+`sysmaintRegistry` / `sysmaintSlim` / `sysmaintDisk`，全部默认 false；设置中心新增"系统维护"分区
 集中摆放并说明风险。
 
 **前端**：侧栏新增"系统维护"组（在"技能"之后），五个入口各自独立页；关闭开关时

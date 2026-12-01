@@ -8,6 +8,9 @@ type RuleDTO struct {
 	Impact        string   `json:"impact"`
 	ImpactWarning string   `json:"impactWarning,omitempty"`
 	Paths         []string `json:"paths"`
+	Risk          string   `json:"risk"`
+	Guide         []string `json:"guide,omitempty"`
+	NoPathDelete  bool     `json:"noPathDelete"`
 }
 
 // ListRules 返回当前生效的全部规则（内置 + 自定义目录）。只读：不做测量，也不改变扫描配置。
@@ -25,6 +28,9 @@ func (t *TaskService) ListRules() []RuleDTO {
 			Impact:        r.Impact,
 			ImpactWarning: r.ImpactWarning,
 			Paths:         r.Paths,
+			Risk:          string(r.Risk),
+			Guide:         append([]string(nil), r.Guide...),
+			NoPathDelete:  r.NoPathDelete,
 		})
 	}
 	return out

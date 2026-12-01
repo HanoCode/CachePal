@@ -126,7 +126,7 @@ export function ProcessDiagnosticsCard() {
       {errors.length > 0 && <p className="mt-2 text-2xs text-text-muted">{errors.join("；")}</p>}
 
       <Modal open={target !== null} onClose={() => setTarget(null)} label="终止进程确认" width={440}>
-        <h2 className="text-base font-semibold">确认终止进程？</h2>
+        <h2 className="text-lg font-semibold">确认终止进程？</h2>
         <p className="mt-3 text-sm text-text-secondary">
           将向 PID {target?.pid}（{target?.name || "未知进程"}）发送终止信号，该进程正监听端口 :{target?.port}。
         </p>

@@ -131,3 +131,27 @@ func TestSymlinkJailRejectsOutsideRoot(t *testing.T) {
 		t.Error("SymlinkJailBroken with candidate outside root: want error, got nil")
 	}
 }
+
+// TestCredentialRedlineFloorIsLoadIndependent 验证凭证路径属于内置硬底线：
+// 即使规则库加载失败（policy 无任何规则级保护名单），~/.ssh 等仍被拒绝。
+// 回归背景：磁盘空间分析的删除路径曾因 LoadBuiltin 失败 + 降级策略漏掉
+// ~/.ssh 而把它移入废纸篓。
+func TestCredentialRedlineFloorIsLoadIndependent(t *testing.T) {
+	home := "/Users/tester"
+	p := NewPolicy(home, nil, nil, nil, false) // 与 newSkillsPolicy 降级路径同参
+	for _, target := range []string{
+		filepath.Join(home, ".ssh"),
+		filepath.Join(home, ".ssh", "id_rsa"),
+		filepath.Join(home, ".gnupg"),
+		filepath.Join(home, ".config"),
+		filepath.Join(home, ".config", "Foo", "cache"),
+	} {
+		if err := p.CheckAll([]string{target}); err == nil {
+			t.Errorf("CheckAll(%q) 应被凭证红线拒绝", target)
+		}
+	}
+	// 临时目录下的普通路径不受影响。
+	if err := p.CheckAll([]string{filepath.Join(home, "projects", "demo")}); err != nil {
+		t.Errorf("CheckAll(普通路径) 不应拒绝: %v", err)
+	}
+}

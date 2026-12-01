@@ -116,7 +116,7 @@ function Legend({
   return (
     <span className="inline-flex items-center gap-1.5">
       <span
-        className={`inline-block h-2 w-2 rounded-[3px] ${bordered ? "border border-border" : ""}`}
+        className={`inline-block h-2 w-2 rounded-[var(--radius-xs)] ${bordered ? "border border-border" : ""}`}
         style={{ background: color }}
       />
       <span className="text-text-secondary">{label}</span>

@@ -1,0 +1,536 @@
+import { useEffect, useState } from "react";
+import type { LucideIcon } from "lucide-react";
+import {
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  Cpu,
+  HardDrive,
+  History,
+  Info,
+  MemoryStick,
+  RefreshCw,
+  Sparkles,
+  Thermometer,
+  Wifi,
+} from "lucide-react";
+import { Button } from "@/components/Button";
+import { useSystemStatus } from "@/components/SystemStatusPanel";
+import { useScanStore } from "@/stores/scanStore";
+import { useT } from "@/lib/i18n";
+import { formatBytes, formatScanTime } from "@/lib/format";
+import { fetchHistory, fetchOverview } from "@/services/api";
+import type { CleanRecord, OverviewSnapshot } from "@/services/types";
+
+const RECORD_RANGES = [7, 30, 90] as const;
+type RecordRange = (typeof RECORD_RANGES)[number];
+
+function known(value: number | null | undefined): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
+function formatRate(bytesPerSecond: number | null | undefined): string {
+  if (!known(bytesPerSecond)) return "—";
+  if (bytesPerSecond >= 1_000_000_000) return `${(bytesPerSecond / 1_000_000_000).toFixed(1)} GB/s`;
+  if (bytesPerSecond >= 1_000_000) return `${(bytesPerSecond / 1_000_000).toFixed(1)} MB/s`;
+  if (bytesPerSecond >= 1_000) return `${(bytesPerSecond / 1_000).toFixed(1)} KB/s`;
+  return `${Math.round(bytesPerSecond)} B/s`;
+}
+
+/**
+ * 概览：设备状态 / 硬件信息 / 空间清理 / 磁盘空间 / 清理记录。
+ * 系统指标来自 sysstatus 真实采样，硬件与磁盘来自 Overview 接口。
+ */
+export function SystemOverview({
+  onOpenScan,
+  onOpenAnalysis,
+  onOpenHistory,
+}: {
+  onOpenScan: () => void;
+  onOpenAnalysis: () => void;
+  onOpenAgents: () => void;
+  onOpenHistory: () => void;
+}) {
+  const t = useT();
+  const { sample, info } = useSystemStatus();
+  const summary = useScanStore((s) => s.summary);
+  const scanState = useScanStore((s) => s.state);
+  const startScan = useScanStore((s) => s.startScan);
+  const [overview, setOverview] = useState<OverviewSnapshot | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    const load = async () => {
+      try {
+        const next = await fetchOverview();
+        if (alive) setOverview(next);
+      } catch {
+        // 概览是只读辅助页，接口失败时保留已有扫描数据，不阻断主流程。
+      }
+    };
+    void load();
+    const timer = window.setInterval(() => void load(), 5000);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  const machine = sample?.machine ?? null;
+  const memoryPercent = sample?.memory.total ? (sample.memory.used / sample.memory.total) * 100 : null;
+  const disk = overview?.disk ?? null;
+  const diskUsed = disk ? disk.totalBytes - disk.freeBytes : 0;
+  const osName = overview
+    ? overview.hardware.osName === "darwin"
+      ? "macOS"
+      : overview.hardware.osName === "windows"
+        ? "Windows"
+        : overview.hardware.osName === "linux"
+          ? "Linux"
+          : overview.hardware.osName
+    : "";
+
+  return (
+    <div className="overview-page flex min-w-0 flex-1 flex-col p-6">
+      <h1 className="mb-4 text-balance text-lg font-semibold">{t("概览")}</h1>
+
+      {/* 设备状态 + 硬件信息 */}
+      <section className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <section className="card min-w-0 rounded-xl border border-border p-5">
+          <div className="text-lg font-medium">{t("设备状态")}</div>
+          <div className="mt-4 grid grid-cols-2 gap-x-4 gap-y-4 sm:grid-cols-4">
+            <Metric
+              icon={Cpu}
+              label={t("CPU")}
+              value={sample ? String(Math.round(sample.cpu.usage)) : "—"}
+              unit="%"
+              tone={metricTone("usage", sample ? sample.cpu.usage : null)}
+            />
+            <Metric
+              icon={MemoryStick}
+              label={t("内存")}
+              value={memoryPercent !== null ? String(Math.round(memoryPercent)) : "—"}
+              unit="%"
+              tone={metricTone("usage", memoryPercent)}
+            />
+            <Metric
+              icon={Cpu}
+              label={t("GPU")}
+              value={known(machine?.gpu) ? String(Math.round(machine!.gpu)) : "—"}
+              unit="%"
+              tone={metricTone("usage", machine?.gpu)}
+            />
+            <Metric
+              icon={Thermometer}
+              label={t("CPU 温度")}
+              value={known(machine?.chipTemp) && machine!.chipTemp > 0 ? String(Math.round(machine!.chipTemp)) : "—"}
+              unit="°C"
+              tone={metricTone("temp", machine?.chipTemp && machine!.chipTemp > 0 ? machine!.chipTemp : null)}
+            />
+          </div>
+          <div className="mt-4 grid grid-cols-1 gap-3 border-t border-border pt-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+              <span className="flex shrink-0 items-center gap-2 text-text-secondary">
+                <Wifi size={14} aria-hidden="true" />
+                {machine?.netKind === "ethernet" ? t("以太网") : t("Wi-Fi")}
+              </span>
+              <span className="tabular flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-1">
+                <span className="text-text-secondary">{t("上传")}</span>
+                <span className="font-medium">{formatRate(machine?.netUp)}</span>
+                <span className="ml-3 text-text-secondary">{t("下载")}</span>
+                <span className="font-medium">{formatRate(machine?.netDown)}</span>
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+              <span className="flex shrink-0 items-center gap-2 text-text-secondary">
+                <HardDrive size={14} aria-hidden="true" />
+                {t("所有磁盘")}
+              </span>
+              <span className="tabular flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-1">
+                <span className="text-text-secondary">{t("读取")}</span>
+                <span className="font-medium">{formatRate(machine?.diskRead)}</span>
+                <span className="ml-3 text-text-secondary">{t("写入")}</span>
+                <span className="font-medium">{formatRate(machine?.diskWrite)}</span>
+              </span>
+            </div>
+          </div>
+        </section>
+
+        <HardwareCard overview={overview} model={info?.model} osName={osName} />
+      </section>
+
+      {/* 空间清理 + 磁盘空间 */}
+      <section className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <CleanupCard
+          snapshot={overview}
+          summary={summary}
+          onOpenScan={onOpenScan}
+          onRescan={() => void startScan()}
+          scanning={scanState === "scanning"}
+        />
+
+        <section className="card min-w-0 rounded-xl border border-border p-5">
+          <div className="flex items-center gap-2 text-lg font-medium">
+            <HardDrive size={16} aria-hidden="true" />
+            <span className="truncate">{disk?.label || t("系统盘")}</span>
+            <ChevronDown size={14} className="text-text-muted" aria-hidden="true" />
+          </div>
+          <div className="mt-3 flex items-baseline gap-2">
+            <span className="tabular text-3xl font-semibold tracking-tight">
+              {disk ? formatBytes(disk.freeBytes) : "—"}
+            </span>
+            <span className="text-sm text-text-secondary">{t("可用")}</span>
+          </div>
+          <div className="mt-3 h-2 overflow-hidden rounded-full bg-surface-2">
+            <div
+              className="h-full rounded-full bg-[var(--regenerable)] transition-[width] duration-500"
+              style={{ width: disk && disk.totalBytes > 0 ? `${(diskUsed / disk.totalBytes) * 100}%` : "0%" }}
+            />
+          </div>
+          <div className="tabular mt-2 flex items-center justify-between text-xs text-text-muted">
+            <span>
+              {t("总容量")} {disk ? formatBytes(disk.totalBytes) : "—"}
+            </span>
+            <span>
+              {t("已用")} {disk ? formatBytes(diskUsed) : "—"}
+            </span>
+          </div>
+          <div className="mt-3 flex justify-end">
+            <button
+              type="button"
+              onClick={onOpenAnalysis}
+              className="focus-ring interactive flex items-center gap-1 text-sm text-text-secondary hover:text-text"
+            >
+              {t("分析空间占用")}
+              <ChevronRight size={14} aria-hidden="true" />
+            </button>
+          </div>
+        </section>
+      </section>
+
+      {/* 清理记录 */}
+      <RecordsCard onOpenScan={onOpenScan} onOpenHistory={onOpenHistory} />
+    </div>
+  );
+}
+
+type MetricTone = "default" | "ok" | "warn" | "crit";
+
+const TONE_TEXT: Record<MetricTone, string> = {
+  default: "text-text",
+  ok: "text-[var(--regenerable)]",
+  warn: "text-[var(--redownload)]",
+  crit: "text-[var(--destructive)]",
+};
+
+const TONE_BAR: Record<MetricTone, string> = {
+  default: "bg-accent",
+  ok: "bg-[var(--regenerable)]",
+  warn: "bg-[var(--redownload)]",
+  crit: "bg-[var(--destructive)]",
+};
+
+/**
+ * 指标状态色沿用 mangodisk 默认规则：
+ * 利用率 <70 绿 / 70-90 橙 / ≥90 红；温度 <60 绿 / 60-80 橙 / ≥80 红。
+ */
+function metricTone(kind: "usage" | "temp", value: number | null | undefined): MetricTone {
+  if (!known(value)) return "default";
+  const [warn, crit] = kind === "temp" ? [60, 80] : [70, 90];
+  if (value < warn) return "ok";
+  if (value < crit) return "warn";
+  return "crit";
+}
+
+function Metric({
+  icon: Icon,
+  label,
+  value,
+  unit,
+  tone = "default",
+}: {
+  icon: LucideIcon;
+  label: string;
+  value: string;
+  unit?: string;
+  tone?: MetricTone;
+}) {
+  return (
+    <div className="min-w-0">
+      <div className="flex items-center gap-2 text-xs text-text-secondary">
+        <Icon size={14} className="shrink-0" aria-hidden="true" />
+        <span className="truncate">{label}</span>
+      </div>
+      <div className={`tabular mt-2 text-2xl font-semibold leading-none ${TONE_TEXT[tone]}`}>
+        {value}
+        {unit && value !== "—" && <span className="ml-1 text-sm font-medium text-text-secondary">{unit}</span>}
+      </div>
+      <div className={`mt-2 h-1 w-8 rounded-full ${TONE_BAR[tone]}`} />
+    </div>
+  );
+}
+
+function HwRow({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="flex items-baseline justify-between gap-3 py-2 text-sm">
+      <span className="w-10 shrink-0 text-text-secondary">{label}</span>
+      <span className="tabular min-w-0 truncate text-right font-medium">{value}</span>
+    </div>
+  );
+}
+
+function HardwareCard({
+  overview,
+  model,
+  osName,
+}: {
+  overview: OverviewSnapshot | null;
+  model?: string;
+  osName: string;
+}) {
+  const t = useT();
+  const [copied, setCopied] = useState(false);
+  const hw = overview?.hardware;
+  const cpuText = hw
+    ? [hw.cpuName, hw.coreCount > 0 ? `${hw.coreCount} 核` : "", hw.threadCount > 0 ? `${hw.threadCount} 线程` : ""]
+        .filter(Boolean)
+        .join(" · ")
+    : "";
+  const gpuText = hw?.gpuName || "—";
+  const sysText = [osName, hw?.osVersion, hw?.arch].filter(Boolean).join(" · ") || "—";
+  const copyText = [
+    `${t("设备")}：${model || hw?.deviceName || "—"}`,
+    `${t("CPU")}：${cpuText || "—"}`,
+    `${t("内存")}：${hw?.memoryBytes ? formatBytes(hw.memoryBytes) : "—"}`,
+    `${t("GPU")}：${gpuText}`,
+    `${t("系统")}：${sysText}`,
+  ].join("\n");
+
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(copyText);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    } catch {
+      // 剪贴板不可用时静默失败，不阻断页面。
+    }
+  };
+
+  return (
+    <section className="card min-w-0 rounded-xl border border-border p-5">
+      <div className="flex items-center justify-between">
+        <div className="text-lg font-medium">{t("硬件信息")}</div>
+        <button
+          type="button"
+          onClick={() => void copy()}
+          className="focus-ring interactive flex h-[var(--control-h-sm)] w-[var(--control-h-sm)] items-center justify-center rounded-md text-text-muted hover:text-text"
+          aria-label={t("复制硬件信息")}
+        >
+          {copied ? <Check size={14} className="text-accent" aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+        </button>
+      </div>
+      <div className="mt-3">
+        <HwRow label={t("设备")} value={model || hw?.deviceName || "—"} />
+        <HwRow label={t("CPU")} value={cpuText || "—"} />
+        <HwRow label={t("内存")} value={hw?.memoryBytes ? formatBytes(hw.memoryBytes) : "—"} />
+        <HwRow label={t("GPU")} value={gpuText} />
+        <HwRow label={t("系统")} value={sysText} />
+      </div>
+    </section>
+  );
+}
+
+function CleanupCard({
+  snapshot,
+  summary,
+  onOpenScan,
+  onRescan,
+  scanning,
+}: {
+  snapshot: OverviewSnapshot | null;
+  summary: ReturnType<typeof useScanStore.getState>["summary"];
+  onOpenScan: () => void;
+  onRescan: () => void;
+  scanning: boolean;
+}) {
+  const t = useT();
+  const bytes = snapshot?.cleanup.reclaimableBytes ?? summary?.reclaimableBytes ?? 0;
+  return (
+    <section className="card min-w-0 rounded-xl border border-border p-5">
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-2 text-lg font-medium">
+          <Sparkles size={16} aria-hidden="true" />
+          {t("空间清理")}
+        </div>
+        <Info size={14} className="text-text-muted" aria-hidden="true" />
+      </div>
+      <p className="mt-4 text-sm text-text-secondary">{t("快速检查结果")}</p>
+      <div className="mt-2 flex items-baseline gap-2">
+        <span className="tabular text-3xl font-semibold tracking-tight text-accent">{formatBytes(bytes)}</span>
+      </div>
+      <p className="mt-2 text-sm text-text-muted">
+        {summary ? `${summary.disk.label} · ${t("检查时间")}：${formatScanTime(summary.scannedAt)}` : t("尚未进行扫描")}
+      </p>
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        <Button variant="primary" onClick={onOpenScan}>
+          {t("查看并清理")}
+        </Button>
+        <Button variant="ghost" icon={RefreshCw} onClick={onRescan} disabled={scanning}>
+          {t("重新检查")}
+        </Button>
+      </div>
+    </section>
+  );
+}
+
+function RecordsCard({
+  onOpenScan,
+  onOpenHistory,
+}: {
+  onOpenScan: () => void;
+  onOpenHistory: () => void;
+}) {
+  const t = useT();
+  const [tab, setTab] = useState<"records" | "space">("records");
+  const [range, setRange] = useState<RecordRange>(30);
+  const [records, setRecords] = useState<CleanRecord[] | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    void fetchHistory()
+      .then((list) => {
+        if (alive) setRecords(list);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const cutoff = Date.now() - range * 86_400_000;
+  const filtered = (records ?? []).filter((r) => Date.parse(r.startedAt) >= cutoff);
+  const shown = filtered.slice(0, 6);
+
+  return (
+    <section className="card mt-4 min-w-0 rounded-xl border border-border p-5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-4" role="tablist" aria-label={t("概览记录")}>
+          {(
+            [
+              ["records", t("清理记录")],
+              ["space", t("磁盘空间")],
+            ] as const
+          ).map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              role="tab"
+              aria-selected={tab === key}
+              onClick={() => setTab(key)}
+              className={`focus-ring border-b-2 pb-1 text-md font-medium transition-colors ${
+                tab === key ? "border-accent text-accent" : "border-transparent text-text-secondary hover:text-text"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1 rounded-lg bg-surface-2 p-1">
+            {RECORD_RANGES.map((days) => (
+              <button
+                key={days}
+                type="button"
+                onClick={() => setRange(days)}
+                className={`focus-ring h-[var(--control-h-sm)] rounded-md px-2 text-xs transition-colors ${
+                  range === days ? "bg-[var(--accent-soft)] font-medium text-accent" : "text-text-secondary hover:text-text"
+                }`}
+              >
+                {t("{n} 天", { n: days })}
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            onClick={onOpenHistory}
+            className="focus-ring interactive flex items-center gap-1 text-sm text-text-secondary hover:text-text"
+          >
+            {t("操作历史")}
+            <ChevronRight size={14} aria-hidden="true" />
+          </button>
+        </div>
+      </div>
+
+      {tab === "records" ? (
+        shown.length > 0 ? (
+          <ul className="mt-3">
+            {shown.map((r) => (
+              <li
+                key={r.id}
+                className="flex items-center justify-between gap-3 rounded-lg px-2 py-2 text-sm hover:bg-[var(--dialog-warm)]"
+              >
+                <div className="min-w-0">
+                  <div className="font-medium">{formatScanTime(r.startedAt)}</div>
+                  <div className="truncate text-text-muted">
+                    {r.sources.length > 0 ? r.sources.join("、") : r.method === "trash" ? t("移入回收站") : t("永久删除")}
+                  </div>
+                </div>
+                <span className="tabular shrink-0 font-medium text-accent">+{formatBytes(r.reclaimedBytes)}</span>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <div className="flex flex-col items-center gap-2 py-8 text-center">
+            <History size={20} className="text-text-muted" aria-hidden="true" />
+            <div className="text-lg font-medium">{t("暂无释放空间记录")}</div>
+            <p className="text-sm text-text-secondary">{t("完成一次清理后，即可查看每天释放的空间变化")}</p>
+            <button
+              type="button"
+              onClick={onOpenScan}
+              className="focus-ring interactive mt-2 flex items-center gap-1 text-sm text-accent hover:underline"
+            >
+              {t("开始扫描")}
+              <ChevronRight size={14} aria-hidden="true" />
+            </button>
+          </div>
+        )
+      ) : (
+        <SpaceTab />
+      )}
+    </section>
+  );
+}
+
+/** 磁盘空间 Tab：当前启动盘占用与 SSD 健康度，均为真实读数。 */
+function SpaceTab() {
+  const t = useT();
+  const { sample, info } = useSystemStatus();
+  const disk = sample?.disk;
+  const used = disk ? disk.total - disk.free : 0;
+  return (
+    <div className="mt-3">
+      <div className="tabular flex items-center justify-between text-sm text-text-secondary">
+        <span>
+          {t("总容量")} {disk ? formatBytes(disk.total) : "—"}
+        </span>
+        <span>
+          {t("已用")} {disk ? formatBytes(used) : "—"}
+        </span>
+        <span>
+          {t("可用")} {disk ? formatBytes(disk.free) : "—"}
+        </span>
+      </div>
+      <div className="mt-3 h-2 overflow-hidden rounded-full bg-surface-2">
+        <div
+          className="h-full rounded-full bg-[var(--regenerable)] transition-[width] duration-500"
+          style={{ width: disk && disk.total > 0 ? `${(used / disk.total) * 100}%` : "0%" }}
+        />
+      </div>
+      <div className="mt-4 flex items-center justify-between text-sm">
+        <span className="text-text-secondary">{t("SSD 健康")}</span>
+        <span className="tabular font-medium">{info?.ssd?.smart ? `${Math.max(0, 100 - info.ssd.used)}%` : "—"}</span>
+      </div>
+    </div>
+  );
+}

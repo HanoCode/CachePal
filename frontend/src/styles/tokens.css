@@ -41,6 +41,7 @@
     --radius-sm: 8px;
     --radius-md: 12px;
     --radius-lg: 16px;
+    --radius-xs: 3px; /* tiny indicators: 3px for 8px/16px controls */
 
     /* ── Shadows — apple card series (SkillHub shadow-card / hover) ───────── */
     --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.04), 0 4px 12px rgba(0, 0, 0, 0.04);
@@ -67,15 +68,29 @@
 
     /* ── Type scale ────────────────────────────────────────────────────────
        A single staircase. Body = 13px; meta/pills = 11px; titles step up.
-       Every text-[..px] in the app should come from this scale. */
+       Every text-[..px] in the app should come from this scale.
+       Semantic roles: page/dialog title = --text-page-title (lg/16px semibold);
+       section/card title = --text-section-title (md/14px semibold);
+       body = sm/13px; secondary = xs/12px; meta/pill = 2xs/11px. */
     --text-2xs: 0.6875rem;  /* 11px pills, dense meta */
     --text-xs: 0.75rem;     /* 12px secondary labels, tooltips */
     --text-sm: 0.8125rem;   /* 13px body default */
-    --text-md: 0.875rem;    /* 14px row titles, emphasized */
-    --text-lg: 1rem;        /* 16px section headers */
-    --text-xl: 1.25rem;     /* 20px page title */
+    --text-md: 0.875rem;    /* 14px row titles, section headings */
+    --text-lg: 1rem;        /* 16px page/dialog title */
+    --text-xl: 1.25rem;     /* 20px hero/display title */
     --text-2xl: 1.75rem;    /* 28px big stat */
     --text-3xl: 2.25rem;    /* 36px hero number */
+
+    /* Semantic type roles (size + weight + leading) — use for consistency. */
+    --text-page-title-size: var(--text-lg);
+    --text-page-title-weight: 600;
+    --text-page-title-leading: 1.25;
+    --text-section-title-size: var(--text-md);
+    --text-section-title-weight: 600;
+    --text-section-title-leading: 1.4;
+    --text-body-size: var(--text-sm);
+    --text-body-secondary-size: var(--text-xs);
+    --text-meta-size: var(--text-2xs);
 
     /* Leading pairs the scale. */
     --leading-tight: 1.25;
@@ -98,6 +113,33 @@
     --space-6: 24px;
     --space-8: 32px;
     --space-10: 40px;
+
+    /* ── Named layout scale (DESIGN.md §5.1) ─────────────────────────────
+       Pages select a semantic size instead of owning arbitrary pixel values.
+       Keeping these in one place prevents headers, toolbars, rows and dialogs
+       from drifting to different rhythms across views. */
+    --layout-sidebar-collapsed-width: 56px;
+    --layout-sidebar-expanded-width: 200px;
+    --layout-page-padding-inline: 20px;
+    --layout-page-header-height: 58px;
+    --layout-workspace-toolbar-height: 36px;
+    --layout-workspace-control-height: 30px;
+    --layout-result-header-height: 36px;
+    --layout-result-row-height: 40px;
+    --layout-action-bar-height: 64px;
+    --layout-scrollbar-width: 10px;
+    --layout-page-readable-width: 1160px;
+    --layout-page-wide-width: 1280px;
+    --layout-dialog-compact-width: 440px;
+    --layout-dialog-standard-width: 520px;
+    --layout-dialog-large-width: 620px;
+    --layout-dialog-wide-width: 720px;
+    --layout-dialog-header-height: 68px;
+    --layout-dialog-footer-height: 56px;
+    --layout-dialog-body-inline-padding: 20px;
+    --layout-dialog-viewport-inset: 16px;
+    --result-item-gap: 2px;
+    --result-item-background-inset: 1px;
 
     /* Icon sizes — pick from these three only. */
     --icon-sm: 14px;

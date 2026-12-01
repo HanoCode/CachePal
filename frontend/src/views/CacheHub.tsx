@@ -233,7 +233,7 @@ export function CacheHub({
     <div ref={scrollRef} className={`scroll-fade flex-1 overflow-auto p-6 ${selected.size > 0 ? "pb-24" : ""}`}>
       <FdaNotice />
       <div className="mb-4 flex items-center justify-between gap-4">
-        <h1 className="text-xl font-semibold">缓存汇总</h1>
+        <h1 className="text-lg font-semibold">缓存汇总</h1>
         <div className="flex items-center gap-2">
           <label className="flex items-center gap-1 text-2xs text-text-muted">
             ≥

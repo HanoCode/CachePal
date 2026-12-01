@@ -2,12 +2,12 @@ package rule
 
 // Registry is the full set of rules plus global safety and scan configuration.
 type Registry struct {
-	Version   int                `toml:"version"`
-	Rules     []Rule             `toml:"rules"`
-	Protected []string           `toml:"protected"` // paths never to delete (exact path match)
-	ProtectedPaths []string        `toml:"protected_paths"` // paths never to delete (prefix/subdir match)
-	Generic   []GenericCacheRoot `toml:"generic"`   // generic cache roots + size thresholds
-	LargeScan LargeScan          `toml:"large_scan"`
+	Version        int                `toml:"version"`
+	Rules          []Rule             `toml:"rules"`
+	Protected      []string           `toml:"protected"`       // paths never to delete (exact path match)
+	ProtectedPaths []string           `toml:"protected_paths"` // paths never to delete (prefix/subdir match)
+	Generic        []GenericCacheRoot `toml:"generic"`         // generic cache roots + size thresholds
+	LargeScan      LargeScan          `toml:"large_scan"`
 }
 
 // GenericCacheRoot is a directory whose contents are all caches (e.g.

@@ -1,0 +1,113 @@
+//go:build windows
+
+package sysstatus
+
+// Windows 读数镜像参考实现 temp/cleanzo/status_windows.go：
+// GetSystemTimes / GlobalMemoryStatusEx / K32GetPerformanceInfo / GetSystemPowerStatus。
+// 参考实现在 Windows 上不提供 GPU、网络速率、温度与风扇的实时读数，这里保持一致（nil/-1）。
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+)
+
+// MEMORYSTATUSEX，SDK sysinfoapi.h（64 字节）。
+type windowsMemoryStatus struct {
+	Length, Load                                                                                         uint32
+	TotalPhys, AvailPhys, TotalPageFile, AvailPageFile, TotalVirtual, AvailVirtual, AvailExtendedVirtual uint64
+}
+
+// PERFORMANCE_INFORMATION，SDK psapi.h（104 字节）。
+type windowsPerformanceInfo struct {
+	Size                                                                                uint32
+	CommitTotal, CommitLimit, CommitPeak, PhysicalTotal, PhysicalAvailable, SystemCache uintptr
+	KernelTotal, KernelPaged, KernelNonpaged, PageSize                                  uintptr
+	HandleCount, ProcessCount, ThreadCount                                              uint32
+}
+
+// SYSTEM_POWER_STATUS，SDK winbase.h（12 字节）。
+type windowsPowerStatus struct {
+	ACLineStatus, BatteryFlag, BatteryLifePercent, SystemStatusFlag byte
+	BatteryLifeTime, BatteryFullLifeTime                            uint32
+}
+
+var (
+	statusKernel         = windows.NewLazySystemDLL("kernel32.dll")
+	globalMemoryStatusEx = statusKernel.NewProc("GlobalMemoryStatusEx")
+	getPerformanceInfo   = statusKernel.NewProc("K32GetPerformanceInfo")
+	getSystemTimes       = statusKernel.NewProc("GetSystemTimes")
+	getSystemPowerStatus = statusKernel.NewProc("GetSystemPowerStatus")
+)
+
+func cpuBusyTotal() (uint64, uint64) {
+	var idle, kernel, user windows.Filetime
+	if ok, _, _ := getSystemTimes.Call(uintptr(unsafe.Pointer(&idle)), uintptr(unsafe.Pointer(&kernel)), uintptr(unsafe.Pointer(&user))); ok == 0 {
+		return 0, 0
+	}
+	i, k, u := filetimeTicks(idle), filetimeTicks(kernel), filetimeTicks(user)
+	return k - min(k, i) + u, k + u // kernel 含 idle 时间，先扣除
+}
+
+func filetimeTicks(f windows.Filetime) uint64 {
+	return uint64(f.HighDateTime)<<32 | uint64(f.LowDateTime)
+}
+
+func readMemoryStatus() MemoryStatus {
+	m := windowsMemoryStatus{Length: uint32(unsafe.Sizeof(windowsMemoryStatus{}))}
+	if ok, _, _ := globalMemoryStatusEx.Call(uintptr(unsafe.Pointer(&m))); ok == 0 {
+		return MemoryStatus{}
+	}
+	p := windowsPerformanceInfo{Size: uint32(unsafe.Sizeof(windowsPerformanceInfo{}))}
+	if ok, _, _ := getPerformanceInfo.Call(uintptr(unsafe.Pointer(&p)), uintptr(p.Size)); ok == 0 {
+		p = windowsPerformanceInfo{}
+	}
+	page := uint64(p.PageSize)
+	return memoryFromWindows(m.TotalPhys, m.AvailPhys, uint64(p.KernelNonpaged)*page, uint64(p.SystemCache)*page, uint64(p.CommitTotal)*page, uint64(p.CommitLimit)*page)
+}
+
+func readBattery(ctx context.Context) *BatteryStatus {
+	if ctx.Err() != nil {
+		return nil
+	}
+	var p windowsPowerStatus
+	if ok, _, _ := getSystemPowerStatus.Call(uintptr(unsafe.Pointer(&p))); ok == 0 || p.BatteryFlag == 128 {
+		return nil // 128 = 没有电池
+	}
+	b := &BatteryStatus{Plugged: p.ACLineStatus == 1}
+	if p.BatteryLifePercent <= 100 {
+		b.Percent = int(p.BatteryLifePercent)
+		b.Full = b.Percent == 100
+	}
+	if p.BatteryFlag != 255 {
+		b.Charging = p.BatteryFlag&8 != 0
+	}
+	return b
+}
+
+// readDiskStat 读用户主目录所在卷的容量，与参考实现一致。
+func readDiskStat() DiskStat {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return DiskStat{}
+	}
+	volume := filepath.VolumeName(home) + string(filepath.Separator)
+	p, err := windows.UTF16PtrFromString(volume)
+	if err != nil {
+		return DiskStat{}
+	}
+	var free, total uint64
+	if windows.GetDiskFreeSpaceEx(p, &free, &total, nil) != nil {
+		return DiskStat{}
+	}
+	return DiskStat{Total: int64(total), Used: int64(total - free), Free: int64(free)}
+}
+
+func readLoadAvg() (l1, l5, l15 float64) { return 0, 0, 0 }
+
+func readMachineInfo() MachineInfo { return MachineInfo{Displays: []DisplayInfo{}} }
+
+func newMachineSampler() machineSampler { return nil }

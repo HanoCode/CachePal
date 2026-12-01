@@ -56,7 +56,7 @@ export function HubScanningState() {
                     className="hub-fx-item flex items-center gap-1.5 rounded-md bg-surface px-1.5 py-1"
                     style={{ animationDelay: `${tile * 0.22 + row * 0.16}s` }}
                   >
-                    <span className="h-2 w-2 shrink-0 rounded-[3px] bg-accent" />
+                    <span className="h-2 w-2 shrink-0 rounded-[var(--radius-xs)] bg-accent" />
                     <span className="h-1.5 flex-1 rounded-full bg-border" />
                   </span>
                 ))}

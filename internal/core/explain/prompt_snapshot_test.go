@@ -15,7 +15,7 @@ func TestPromptSnapshot_Golden(t *testing.T) {
 		RebuildCost: "重新下载", RebuildCostNote: "约 2 分钟",
 		RequiresNetwork: true, Shared: false, AffectsLoginState: false,
 		PostCleanHint: "下次安装时重建",
-		AgeDays: 30,
+		AgeDays:       30,
 	}
 	p := FourPart.Prompt(m)
 	mustContain := []string{

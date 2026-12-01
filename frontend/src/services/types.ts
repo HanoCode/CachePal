@@ -28,6 +28,44 @@ export interface DiskInfo {
   reclaimableBytes: number;
 }
 
+export interface OverviewSnapshot {
+  device: {
+    cpuPercent: number;
+    memoryPercent: number;
+    gpuPercent?: number;
+    cpuTemperatureC?: number;
+    networkUploadBps: number;
+    networkDownloadBps: number;
+    diskReadBps: number;
+    diskWriteBps: number;
+    cpuAvailable: boolean;
+    memoryAvailable: boolean;
+    gpuAvailable: boolean;
+    temperatureAvailable: boolean;
+    networkAvailable: boolean;
+    diskIOAvailable: boolean;
+  };
+  hardware: {
+    deviceName: string;
+    cpuName: string;
+    coreCount: number;
+    threadCount: number;
+    memoryBytes: number;
+    gpuName: string;
+    osName: string;
+    osVersion: string;
+    arch: string;
+  };
+  cleanup: {
+    reclaimableBytes: number;
+    scannedAt: string;
+    sourceCount: number;
+    itemCount: number;
+  };
+  disk: DiskInfo;
+  updatedAt: string;
+}
+
 /** A leaf cache item at a concrete path — the checkbox unit. */
 /** 四要素说明：是什么 / 用途 / 风险 / 不删影响。仅供展示，不参与任何清理决策。 */
 export interface Explanation {
@@ -194,6 +232,141 @@ export interface SkillTrashResult {
   items: SkillTrashItem[];
 }
 
+/* ── 技能管理进阶：来源 / 更新 / 版本历史 / 技能目录 ─────────────────────────── */
+
+/** 技能文件夹的来源。 */
+export interface SkillOrigin {
+  kind: string; // cachepal, skills-cli, git
+  repo: string; // GitHub owner/name
+  ref: string; // 分支/标签；空 = 默认分支
+  path: string; // 仓库内目录；空 = 仓库根
+  remote?: string; // git 远端 URL
+  tree?: string; // 安装时的 git tree 哈希
+}
+
+/** 一个技能文件夹的更新状态。 */
+export interface SkillUpdate {
+  path: string;
+  name: string;
+  origin: SkillOrigin;
+  local: string;
+  remote: string;
+  status: "unknown" | "current" | "update" | "missing" | "error";
+  modified: boolean;
+  error?: string;
+  checkedAt: number;
+}
+
+/** 一条可恢复的技能版本快照。 */
+export interface SkillVersion {
+  id: string;
+  path: string;
+  name: string;
+  action: string; // upgrade, rollback, restore
+  at: number; // 毫秒时间戳
+  exists: boolean; // 原始路径当前是否存在
+}
+
+/** 技能根目录（可安装目标）。 */
+export interface SkillInstallTarget {
+  name: string;
+  path: string;
+}
+
+/** 仓库里一个可安装的技能目录。 */
+export interface SkillCatalogEntry {
+  name: string;
+  origin: SkillOrigin;
+  installed: string[];
+  sameName: string[];
+}
+
+/** skills.sh 的搜索结果。 */
+export interface SkillDiscoveryEntry {
+  name: string;
+  slug: string;
+  repo: string;
+  installs: number;
+  installed: string[];
+  sameName: string[];
+}
+
+/** 一个目标目录的安装结果。 */
+export interface SkillCatalogInstallResult {
+  dir: string;
+  path: string;
+  error?: string;
+}
+
+/** 升级请求与结果。 */
+export interface SkillUpgradeRequest {
+  path: string;
+  force: boolean;
+}
+export interface SkillUpgradeResult {
+  path: string;
+  tree?: string;
+  error?: string;
+}
+
+/* ── AI 工具（AIAgentsService）────────────────────────────────────────────── */
+
+/** AI 工具的一个可清理条目（后端已量好大小，前端不 stat）。 */
+export interface AiAgentItem {
+  agentKey: string;
+  targetID: string;
+  name: string;
+  desc: string;
+  /** rule.Risk 七级语义字符串：safe / regret / sensitive / confirm / … */
+  risk: string;
+  path: string;
+  paths: string[];
+  sizeBytes: number;
+  fileCount: number;
+  /** agent 图标标识，用于前端渲染 agent logo。 */
+  icon?: string;
+}
+
+/** 一个 AI agent 的扫描结果。 */
+export interface AiAgentScan {
+  key: string;
+  name: string;
+  desc: string;
+  /** 图标标识，用于前端渲染 agent logo。 */
+  icon?: string;
+  installed: boolean;
+  homePath: string;
+  items: AiAgentItem[];
+  totalBytes: number;
+  scannedAt: string;
+}
+
+/** 全部 agent 的清单。 */
+export interface AiAgentsList {
+  agents: AiAgentScan[];
+  scannedAt: string;
+  totalBytes: number;
+}
+
+/** 逐项清理结果。 */
+export interface AiTrashItem {
+  path: string;
+  name: string;
+  status: "deleted" | "skipped" | "failed";
+  note?: string;
+}
+
+export interface AiTrashResult {
+  taskID: string;
+  deletedCount: number;
+  skippedCount: number;
+  failedCount: number;
+  reclaimed: number;
+  undoable: boolean;
+  items: AiTrashItem[];
+}
+
+
 
 /** One completed cleaning task, for the History view (§5.2). */
 export interface CleanRecord {
@@ -212,6 +385,8 @@ export interface CleanRecord {
   results: { label: string; status: "deleted" | "skipped" | "failed"; note?: string }[];
   /** Whether this run can still be undone (files still in the OS trash). */
   undoable?: boolean;
+  /** 记录来源模块：clean=深度清理，其余为系统维护各模块。 */
+  source?: "clean" | "uninstall" | "largefiles" | "duplicates" | "diskanalysis";
 }
 
 /** 扫描历史页的一条扫描记录：每次成功扫描都记录一条。 */
@@ -227,6 +402,26 @@ export interface ScanRecord {
   reclaimableBytes: number;
 }
 
+/** One path the scanner could not measure, with a stable reason key. */
+export interface ScanSkippedItem {
+  path: string;
+  reason: "permissionDenied" | "readErrors" | "excluded";
+}
+
+/**
+ * Scan-side evidence for paths left out of the result (§6). Counts are FULL
+ * totals; items is capped by the Go scanner, so truncated means the list is
+ * incomplete while the counts remain exact.
+ */
+export interface ScanCoverage {
+  skippedCount: number;
+  permissionDenied: number;
+  readErrors: number;
+  excluded: number;
+  truncated: boolean;
+  items: ScanSkippedItem[];
+}
+
 /** Aggregated numbers shown on the dashboard. */
 export interface ScanSummary {
   disk: DiskInfo;
@@ -236,6 +431,8 @@ export interface ScanSummary {
   scannedAt: string;
   /** Recent cleaning records for the History view (§5.2). */
   history: CleanRecord[];
+  /** Absent for old persisted results and scans with no exclusions. */
+  coverage?: ScanCoverage;
 }
 
 /** How a completed clean disposes of files (§3.3). */
@@ -314,6 +511,7 @@ export interface Settings {
   sessionArchiveMaxSessionsPerAgent: number;
   sessionArchivePerAgent: Record<string, number>;
   skillsManagement: boolean;
+  skillsAutoCheckUpdates: boolean;
   skillDirs: string[];
   skillIdleWindowDays: number;
 
@@ -323,6 +521,11 @@ export interface Settings {
   largeFilesEnabled: boolean;
   largeFileMinMB: number;
   largeFilesRoots: string[];
+  // 重复文件清理（系统维护模块）：默认关；MinKB 单位 KB；keeperRule 供前端智能选择。
+  duplicateFilesEnabled: boolean;
+  duplicateFileMinKB: number;
+  duplicateFilesRoots: string[];
+  duplicateKeeperRule: "shortestPath" | "shortestName" | "oldestModified" | "newestModified";
   similarPhotosEnabled: boolean;
   photoSimilarity: number;
   photoScanLimit: number;
@@ -335,6 +538,7 @@ export interface Settings {
   sysmaintUninstall: boolean;
   sysmaintRegistry: boolean;
   sysmaintSlim: boolean;
+  sysmaintDisk: boolean; // 磁盘空间分析（只读分析 + 回收站删除）
 
   // AI analysis（默认关；启用后 provider 默认 ollama，不是 rule）
   aiExplain: boolean;
@@ -342,10 +546,12 @@ export interface Settings {
   aiEndpoint: string;
   aiModel: string;
   aiAPIKey: string; // 用户提供的 API Key，仅发送到配置的 endpoint
-  aiTemperature: number; // 0-2，默认 0.2
-  aiMaxTokens: number; // 单次响应上限，默认 512
+  aiReasoning: "default" | "disabled"; // disabled 时发送 thinking/enable_thinking 关闭标志
+  aiTemperature: number | null; // null = 服务商默认
+  aiMaxTokens: number | null; // null = 服务商默认
   aiTimeoutMs: number;
   aiBatchSize: number;
+  aiCustomHeaders: { name: string; value: string }[]; // {uuid}/{timestamp} 占位符可用
 
   // Safety
   refCheckEnabled: boolean;

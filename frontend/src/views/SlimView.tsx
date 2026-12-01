@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useState } from "react";
-import { CheckCircle2, Copy, Loader2, RefreshCw } from "lucide-react";
+import { CheckCircle2, Copy, Loader2, RefreshCw, Sparkles } from "lucide-react";
 import { Button } from "@/components/Button";
 import { EmptyState } from "@/components/EmptyState";
+import { Drawer } from "@/components/Drawer";
+import { ToolPageShell, toolEmptyClass, toolIconClass, toolRowClass } from "@/components/ToolPageShell";
 import { formatBytes } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useToastStore } from "@/stores/toastStore";
 import { Events } from "@wailsio/runtime";
-import { fetchSlimItems, type SlimItem, type SlimWinSxS } from "@/services/api";
+import { fetchSlimItems, analyzeWinSxS, type SlimItem, type SlimWinSxS } from "@/services/api";
 
 /**
  * 系统瘦身页（系统维护模块 M5，仅 Windows；docs/sysmaint-design.md §3.6）。
@@ -24,6 +26,7 @@ export function SlimView() {
   const [denied, setDenied] = useState(false);
   const [loading, setLoading] = useState(false);
   const [analysisDone, setAnalysisDone] = useState(false);
+  const [detail, setDetail] = useState<SlimItem | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -71,6 +74,28 @@ export function SlimView() {
     [showToast, tt],
   );
 
+  // WinSxS 手动重新分析：后端已在跑时返回 analyzing 状态（不重复触发）；
+  // 结果仍经 sysmaint:winsxs-ready 事件推送，与后台分析共用同一更新路径。
+  const [reanalyzing, setReanalyzing] = useState(false);
+  const reanalyzeWinSxS = useCallback(async () => {
+    setReanalyzing(true);
+    setItems((prev) => prev.map((it) => (it.id === "winsxs" ? { ...it, analyzing: true } : it)));
+    try {
+      const res = await analyzeWinSxS();
+      if (res && res.statusText && !res.statusText.includes("analyzing")) {
+        // 已有现成结果时直接回填；否则等待 winsxs-ready 事件。
+        setItems((prev) =>
+          prev.map((it) => (it.id === "winsxs" ? { ...it, statusText: res.statusText, sizeBytes: res.sizeBytes } : it)),
+        );
+      }
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : String(e), "error");
+      setItems((prev) => prev.map((it) => (it.id === "winsxs" ? { ...it, analyzing: false } : it)));
+    } finally {
+      setReanalyzing(false);
+    }
+  }, [showToast]);
+
   if (!enabled) {
     return (
       <EmptyState
@@ -93,72 +118,59 @@ export function SlimView() {
     );
   }
 
-  return (
-    <div className="scroll-fade flex-1 overflow-auto p-6">
-      <div className="mb-4 flex items-center justify-between">
-        <div>
-          <h1 className="text-xl font-semibold">{tt("系统瘦身")}</h1>
-          <p className="mt-0.5 text-xs text-text-muted">
-            {loading ? tt("正在测量…") : tt("只测量与引导 · 官方命令由你自行执行")}
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          {loading && (
-            <div className="flex items-center gap-1.5 text-xs text-text-muted" aria-hidden="true">
-              <span className="loading-dot">.</span>
-              <span className="loading-dot">.</span>
-              <span className="loading-dot">.</span>
-            </div>
-          )}
-          <Button variant="secondary" icon={RefreshCw} size="sm" spinning={loading} disabled={loading} onClick={() => void load()}>
-            {tt("重新测量")}
-          </Button>
-        </div>
-      </div>
-
-      <div className="space-y-3">
-        {items.map((item) => (
-          <div key={item.id} className="card px-5 py-4">
-            <div className="flex items-center justify-between gap-4">
-              <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <span className="font-medium">{item.name}</span>
-                  {item.sizeBytes !== undefined && item.sizeBytes > 0 && (
-                    <span className="font-mono text-xs text-text-secondary">{formatBytes(item.sizeBytes)}</span>
-                  )}
-                  {item.analyzing && (
-                    <span className="inline-flex items-center gap-1 rounded bg-accent/10 px-1.5 py-0.5 text-2xs text-accent">
-                      <Loader2 size={11} className="animate-spin" />
-                      {tt("分析中…")}
-                    </span>
-                  )}
-                  {analysisDone && item.id === "winsxs" && !item.analyzing && (
-                    <span className="inline-flex items-center gap-1 rounded bg-green-500/10 px-1.5 py-0.5 text-2xs text-green-600">
-                      <CheckCircle2 size={11} />
-                      {tt("已完成")}
-                    </span>
-                  )}
-                </div>
-                <div className="mt-0.5 text-xs text-text-muted">{item.description}</div>
-                <div className="mt-1 text-xs text-text-secondary">{item.statusText}</div>
-                {item.warning && (
-                  <div className="mt-1 text-2xs text-amber-600 dark:text-amber-400">{tt("注意：{w}", { w: item.warning })}</div>
-                )}
-              </div>
-              {item.guide && (
-                <Button variant="ghost" icon={Copy} size="sm" onClick={() => copyGuide(item)}>
-                  {tt("复制命令")}
-                </Button>
-              )}
-            </div>
-          </div>
-        ))}
-        {items.length === 0 && !loading && (
-          <div className="card px-5 py-10 text-center text-sm text-text-muted">
-            {tt("系统瘦身仅支持 Windows")}
+  return <>
+    <ToolPageShell
+      title={tt("系统瘦身")}
+      subtitle={loading ? tt("正在测量…") : tt("只测量与引导 · 官方命令由你自行执行")}
+      actions={<>
+        {loading && (
+          <div className="flex items-center gap-1.5 text-xs text-text-muted" aria-hidden="true">
+            <span className="loading-dot">.</span><span className="loading-dot">.</span><span className="loading-dot">.</span>
           </div>
         )}
-      </div>
-    </div>
-  );
+        <Button variant="secondary" icon={RefreshCw} size="sm" spinning={loading} disabled={loading} onClick={() => void load()}>{tt("重新测量")}</Button>
+      </>}
+      footer={<>
+        <span className="text-xs text-text-muted">{tt("共 {n} 项测量结果", { n: items.length })}</span>
+        <span className="hidden text-xs text-text-muted sm:inline">{tt("CachePal 不会代为执行任何命令")}</span>
+      </>}
+    >
+      {loading && <div className="flex items-center justify-center py-20 text-sm text-text-muted"><Loader2 size={16} className="mr-2 animate-spin" />{tt("正在测量…")}</div>}
+      {!loading && items.map((item) => (
+        <div key={item.id} className={toolRowClass}>
+          <button type="button" onClick={() => setDetail(item)} className="flex min-w-0 flex-1 items-center gap-3 text-left">
+            <span className={`${toolIconClass} bg-surface-2 text-text-secondary`}><Sparkles size={15} /></span>
+            <span className="min-w-0">
+              <span className="flex flex-wrap items-center gap-2">
+                <strong className="text-md">{item.name}</strong>
+                {item.sizeBytes !== undefined && item.sizeBytes > 0 && <span className="font-mono text-xs text-text-secondary">{formatBytes(item.sizeBytes)}</span>}
+                {item.analyzing && <span className="inline-flex items-center gap-1 rounded bg-accent/10 px-1.5 py-0.5 text-2xs text-accent"><Loader2 size={11} className="animate-spin" />{tt("分析中…")}</span>}
+                {analysisDone && item.id === "winsxs" && !item.analyzing && <span className="inline-flex items-center gap-1 rounded bg-regenerable-soft px-1.5 py-0.5 text-2xs text-regenerable"><CheckCircle2 size={11} />{tt("已完成")}</span>}
+              </span>
+              <span className="mt-1 block truncate text-xs text-text-muted">{item.description}</span>
+              <span className="mt-0.5 block truncate text-xs text-text-secondary">{item.statusText}</span>
+              {item.warning && <span className="mt-0.5 block truncate text-2xs text-redownload">{tt("注意：{w}", { w: item.warning })}</span>}
+            </span>
+          </button>
+          {item.id === "winsxs" && (
+            <Button
+              variant="secondary"
+              size="sm"
+              icon={RefreshCw}
+              spinning={reanalyzing || item.analyzing}
+              disabled={reanalyzing || item.analyzing}
+              onClick={() => void reanalyzeWinSxS()}
+            >
+              {tt("重新分析")}
+            </Button>
+          )}
+          {item.guide && <Button variant="secondary" size="sm" icon={Copy} onClick={() => copyGuide(item)}>{tt("复制命令")}</Button>}
+        </div>
+      ))}
+      {!loading && items.length === 0 && <div className={toolEmptyClass()}>{tt("系统瘦身仅支持 Windows")}</div>}
+    </ToolPageShell>
+    <Drawer open={detail !== null} onClose={() => setDetail(null)} title={tt("瘦身项详情")}>
+      {detail && <div className="space-y-5"><div><h2 className="text-lg font-semibold">{detail.name}</h2><p className="mt-1 text-sm text-text-muted">{detail.description}</p></div><div className="rounded-lg bg-surface-2 px-3 py-3 text-sm text-text-secondary">{detail.statusText}</div>{detail.warning && <div className="rounded-lg bg-redownload-soft px-3 py-3 text-sm text-redownload">{tt("注意：{w}", { w: detail.warning })}</div>}<div><h3 className="mb-2 text-xs font-medium text-text-muted">{tt("官方命令")}</h3><code className="block break-all rounded-lg bg-surface-2 px-3 py-3 text-xs text-text-secondary">{detail.guide || tt("暂无官方命令")}</code></div></div>}
+    </Drawer>
+  </>;
 }

@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { useScrollFade } from "@/lib/useScrollFade";
 import { Check, X, SkipForward, Loader2, Search, Trash2, Minimize2, Maximize2 } from "lucide-react";
 import { useScanStore, type ScanProgress } from "@/stores/scanStore";
+import { formatBytes } from "@/lib/format";
 import { useTaskStore, type CleanItemState } from "@/stores/taskStore";
 import { BrandMark } from "@/components/BrandMark";
 import { Button } from "@/components/Button";
@@ -29,7 +30,7 @@ function ShimmerBar() {
  * 扫描特效：点阵网格 + 放大镜左右扫过，身后留一道强调色光带。
  * 颜色全部使用 CSS 变量，明暗主题自动适配；减少动效时由全局规则压到几乎静止。
  */
-function ScanFx() {
+export function ScanFx() {
   return (
     <div
       className="relative mb-3 h-24 overflow-hidden rounded-lg border border-border bg-surface-2/40"
@@ -175,7 +176,7 @@ export function ScanProgressPanel() {
       <div className="mb-3 flex items-center justify-between gap-2">
         <span className="flex items-center gap-2 text-md font-medium">
           <BrandMark variant="sweep" size={24} />
-          {t("正在扫描缓存")}
+          {t("正在分析可清理内容")}
           <span className="flex text-accent" aria-hidden="true">
             <span className="loading-dot">.</span>
             <span className="loading-dot">.</span>
@@ -197,6 +198,10 @@ export function ScanProgressPanel() {
       </div>
       <ScanFx />
       <div className="mb-3 truncate text-sm text-text-secondary">{progress.current}</div>
+      <div className="mb-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-text-muted">
+        <span>{t("已检查")} <b className="tabular text-text-secondary">{progress.filesChecked.toLocaleString()}</b> {t("个文件/文件夹")}</span>
+        <span>{t("已扫描")} <b className="tabular text-text-secondary">{formatBytes(progress.bytesScanned)}</b></span>
+      </div>
       <ScanMeter progress={progress} startedAt={startedAt} />
     </div>
   );

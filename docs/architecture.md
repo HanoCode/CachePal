@@ -24,6 +24,10 @@ frontend/src            React 界面：views → stores → services → binding
 - clean：Executor.Execute 与 Undo。Method 为 trash 或 permanent。
 - guard：Agent 注册表、进程检测（Windows 用 tasklist，类 Unix 用 ps），Check、Veto、Start、Stop。
 - hook：clean.RegisterHook 注册表，用于数据与过程逻辑之间的桥接。
+- sysmaint/：系统维护模块各发现器（process / startup / uninstall / regresidue / slim），见 docs/sysmaint-design.md。
+- largefiles：大文件扫描（遍历保留 ≥50MiB 候选，阈值内存重过滤不重扫），只读。
+- duplicates：重复文件检测（大小分组 → 硬链接去重 → 采样 → 全量 sha256 → diskusage.Annotate 释放估算），只读；删除由服务层经 clean 管线进回收站。
+- diskusage：磁盘占用语义（稀疏 / APFS 克隆 / 硬链接）与重复组释放估算，只读。
 
 ## 关键流程
 
@@ -64,7 +68,7 @@ TaskService.Undo(taskID) 按 Result.Moved 记录的「原位置 → 回收站名
 
 ## 事件
 
-由 internal/app/app.go 注册：task:error、task:scan:progress、task:scan:done、task:clean:start、task:clean:item、task:clean:done。
+由 internal/app/app.go 注册：task:error、task:scan:progress、task:scan:done、task:clean:start、task:clean:item、task:clean:done；sysmaint:uninstall:*（卸载后台扫描）；sysmaint:largefiles:* 与 sysmaint:duplicates:*（文件清理）；sysmaint:diskanalysis:progress / sysmaint:diskanalysis:done（磁盘空间分析，结果本体经 Result(scanID) 拉取）。
 
 ## 内置规则
 

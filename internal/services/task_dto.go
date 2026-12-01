@@ -81,12 +81,33 @@ type DiskDTO struct {
 	ReclaimableBytes int64  `json:"reclaimableBytes"`
 }
 
+// ScanSkippedDTO is one path the scanner could not measure.
+type ScanSkippedDTO struct {
+	Path   string `json:"path"`
+	Reason string `json:"reason"` // permissionDenied | readErrors | excluded
+}
+
+// ScanCoverageDTO is the scan-side evidence for paths left out of the result.
+// Counts are FULL totals; Items is capped by the scanner, so Truncated tells
+// the UI that more paths exist than the ones it can list.
+type ScanCoverageDTO struct {
+	SkippedCount     int              `json:"skippedCount"`
+	PermissionDenied int              `json:"permissionDenied"`
+	ReadErrors       int              `json:"readErrors"`
+	Excluded         int              `json:"excluded"`
+	Truncated        bool             `json:"truncated"`
+	Items            []ScanSkippedDTO `json:"items,omitempty"`
+}
+
 // SummaryDTO is the dashboard payload.
 type SummaryDTO struct {
 	Disk             DiskDTO     `json:"disk"`
 	Sources          []SourceDTO `json:"sources"`
 	ReclaimableBytes int64       `json:"reclaimableBytes"`
 	ScannedAt        string      `json:"scannedAt"`
+	// Coverage is present only when the scan recorded exclusions. Old persisted
+	// results have no such field and deserialize to nil.
+	Coverage *ScanCoverageDTO `json:"coverage,omitempty"`
 }
 
 // CleanResultDTO is the outcome of one clean run, plus an undo token.
@@ -144,7 +165,8 @@ type HistoryDTO struct {
 	Method         string         `json:"method"`
 	Results        []CleanItemDTO `json:"results"`
 	// Undoable reports whether this run can still be reversed from the trash.
-	Undoable bool `json:"undoable"`
+	Undoable bool   `json:"undoable"`
+	Source   string `json:"source,omitempty"`
 }
 
 // regenerabilityFor maps a core Risk onto the frontend's single delete-risk
@@ -266,7 +288,7 @@ func toSummary(plan *scan.Plan, scannedAt string) SummaryDTO {
 	if !ok {
 		label = "系统盘"
 	}
-	return SummaryDTO{
+	summary := SummaryDTO{
 		Disk: DiskDTO{
 			Label:            label,
 			TotalBytes:       total,
@@ -277,4 +299,28 @@ func toSummary(plan *scan.Plan, scannedAt string) SummaryDTO {
 		ReclaimableBytes: reclaimable,
 		ScannedAt:        scannedAt,
 	}
+	summary.Coverage = coverageFromPlan(plan)
+	return summary
+}
+
+// coverageFromPlan converts scan-side exclusions into the UI evidence DTO.
+func coverageFromPlan(plan *scan.Plan) *ScanCoverageDTO {
+	if plan == nil || (len(plan.Skipped) == 0 && len(plan.SkipCounts) == 0) {
+		return nil
+	}
+	c := &ScanCoverageDTO{
+		PermissionDenied: plan.SkipCounts[scan.SkipPermissionDenied],
+		ReadErrors:       plan.SkipCounts[scan.SkipReadErrors],
+		Excluded:         plan.SkipCounts[scan.SkipExcluded],
+	}
+	c.SkippedCount = c.PermissionDenied + c.ReadErrors + c.Excluded
+	// A hand-built Plan (tests) may carry items without counts.
+	if c.SkippedCount < len(plan.Skipped) {
+		c.SkippedCount = len(plan.Skipped)
+	}
+	for _, sk := range plan.Skipped {
+		c.Items = append(c.Items, ScanSkippedDTO{Path: sk.Path, Reason: sk.Reason})
+	}
+	c.Truncated = c.SkippedCount > len(c.Items)
+	return c
 }

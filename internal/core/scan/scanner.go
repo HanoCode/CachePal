@@ -9,6 +9,7 @@ package scan
 
 import (
 	"context"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -35,7 +36,7 @@ type Scanner struct {
 	// onProgress, when non-nil, is invoked once per rule as its measurement
 	// finishes (name + done/total). It is called from multiple goroutines and
 	// must be safe for concurrent use. Errors are never propagated through it.
-	onProgress func(done, total int, name string)
+	onProgress func(Progress)
 	// minAgeDays 排除最近 N 天内修改过的顶层条目（0 = 不过滤）。
 	// 用于设置里的 keepRecentDays：最近使用过的缓存不推荐清理。
 	minAgeDays int
@@ -44,15 +45,134 @@ type Scanner struct {
 	maxBytes int64
 	// scope 限定扫描范围（已规范化的绝对路径）；为空表示全盘，不做限制。
 	scope []string
+	// skipped 在各 Scanner 副本（WithXxx）间共享指针，收集扫描时未能
+	// 计入结果的路径；mutex 保护并行规则 worker 的写入。
+	skipped *skippedCollector
+	// dirIndex 非空时，未变化的规则路径复用上次测量结果，跳过深度遍历。
+	// 为空（默认）时行为与引入前完全一致：每次全量。
+	dirIndex DirIndex
+}
+
+// DirIndex 是 dirindex.Index 的最小接口，避免 scan 依赖具体实现。
+type DirIndex interface {
+	Lookup(dir string) (bytes int64, count int, ok bool)
+	Put(dir string, bytes int64, count int, scanStarted time.Time)
+}
+
+// WithDirIndex returns a copy that consults idx before deep-walking a rule path.
+func (s *Scanner) WithDirIndex(idx DirIndex) *Scanner {
+	cp := *s
+	cp.dirIndex = idx
+	return &cp
+}
+
+// measureIndexed 先查目录索引，命中则复用；否则全量遍历并回写。
+// 只用于整目录测量（PathModeContents 需逐条 recency 判断，不走缓存）。
+// 命中时不会重新收集上次遍历中的 skipped 证据。
+func (s *Scanner) measureIndexed(p string) (int64, int) {
+	if s.dirIndex == nil {
+		return measurePathWithCollector(p, s.collect)
+	}
+	if n, c, ok := s.dirIndex.Lookup(p); ok {
+		return n, c
+	}
+	started := time.Now()
+	n, c := measurePathWithCollector(p, s.collect)
+	s.dirIndex.Put(p, n, c, started)
+	return n, c
+}
+
+// skippedCollector collects scan-side exclusions. Scanner copies share the
+// same pointer, so every WithXxx variant writes into one guarded collector.
+type skippedCollector struct {
+	mu     sync.Mutex
+	items  []Skipped
+	counts map[string]int
+}
+
+// Progress 是扫描过程中的真实统计，数据来自扫描器的文件遍历。
+type Progress struct {
+	Current      string
+	Done         int
+	Total        int
+	FilesChecked int
+	BytesScanned int64
+}
+
+// maxSkippedItems caps the evidence list; SkipCounts keeps the FULL totals so
+// the UI can still report exact numbers when the list is truncated.
+const maxSkippedItems = 200
+
+func newSkippedCollector() *skippedCollector {
+	return &skippedCollector{counts: make(map[string]int)}
+}
+
+func (c *skippedCollector) add(path, reason string) {
+	if c == nil || path == "" || reason == "" {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.counts[reason]++
+	if len(c.items) < maxSkippedItems {
+		c.items = append(c.items, Skipped{Path: path, Reason: reason})
+	}
+}
+
+func (c *skippedCollector) reset() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.items = nil
+	c.counts = make(map[string]int)
+}
+
+func (c *skippedCollector) snapshot() ([]Skipped, map[string]int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	items := append([]Skipped(nil), c.items...)
+	counts := make(map[string]int, len(c.counts))
+	for k, v := range c.counts {
+		counts[k] = v
+	}
+	return items, counts
+}
+
+// collect helpers tolerate a Scanner built without New() (some tests do).
+func (s *Scanner) collect(path, reason string) {
+	if s.skipped != nil {
+		s.skipped.add(path, reason)
+	}
+}
+
+func (s *Scanner) collectReset() {
+	if s.skipped != nil {
+		s.skipped.reset()
+	}
+}
+
+// skipReasonForError maps a filesystem error onto a stable UI category.
+// An empty result means "not an anomaly": a rule path that simply does not
+// exist (the app was never installed) is a normal scan outcome, not evidence.
+func skipReasonForError(err error) string {
+	if err == nil {
+		return SkipReadErrors
+	}
+	if os.IsNotExist(err) {
+		return ""
+	}
+	if os.IsPermission(err) || errors.Is(err, fs.ErrPermission) {
+		return SkipPermissionDenied
+	}
+	return SkipReadErrors
 }
 
 // New returns a Scanner for reg, guarded by policy, expanding "~" against home.
 func New(reg *rule.Registry, policy *safety.Policy, home string) *Scanner {
-	return &Scanner{reg: reg, policy: policy, home: home}
+	return &Scanner{reg: reg, policy: policy, home: home, skipped: newSkippedCollector()}
 }
 
 // WithProgress returns a copy of the scanner that reports per-rule progress.
-func (s *Scanner) WithProgress(fn func(done, total int, name string)) *Scanner {
+func (s *Scanner) WithProgress(fn func(Progress)) *Scanner {
 	cp := *s
 	cp.onProgress = fn
 	return &cp
@@ -99,6 +219,7 @@ func recentEnough(path string, days int, now time.Time) bool {
 func (s *Scanner) Scan(ctx context.Context) (*Plan, error) {
 	goos := runtime.GOOS
 	home := s.home
+	s.collectReset()
 
 	applicable := make([]*rule.Rule, 0, len(s.reg.Rules))
 	for i := range s.reg.Rules {
@@ -112,6 +233,8 @@ func (s *Scanner) Scan(ctx context.Context) (*Plan, error) {
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, 8) // bound concurrency for many rules
 	var done atomic.Int64
+	var files atomic.Int64
+	var bytes atomic.Int64
 	// 进度总数 = 适用规则数 + generic 缓存根数，generic 阶段同样回调。
 	total := len(applicable) + len(s.reg.Generic)
 	// 计数递增与回调在同一把锁内完成，前端收到的 done 严格单调。
@@ -122,7 +245,7 @@ func (s *Scanner) Scan(ctx context.Context) (*Plan, error) {
 		}
 		progMu.Lock()
 		defer progMu.Unlock()
-		s.onProgress(int(done.Add(1)), total, name)
+		s.onProgress(Progress{Current: name, Done: int(done.Add(1)), Total: total, FilesChecked: int(files.Load()), BytesScanned: bytes.Load()})
 	}
 
 	for i, r := range applicable {
@@ -132,7 +255,7 @@ func (s *Scanner) Scan(ctx context.Context) (*Plan, error) {
 			sem <- struct{}{}
 			defer func() { <-sem }()
 
-			cand, ok := s.measureRule(ctx, ru, home)
+			cand, ok := s.measureRule(ctx, ru, home, func(n int, b int64) { files.Add(int64(n)); bytes.Add(b) })
 			report(ru.Name)
 			if !ok {
 				results[idx] = Candidate{} // omitted; filtered below
@@ -155,7 +278,7 @@ func (s *Scanner) Scan(ctx context.Context) (*Plan, error) {
 	// Add generic cache roots that exceed their threshold, counting only paths
 	// not already covered (ancestor or descendant) by an explicit rule.
 	for _, g := range s.reg.Generic {
-		cand, ok := s.measureGeneric(ctx, g, home)
+		cand, ok := s.measureGeneric(ctx, g, home, func(n int, b int64) { files.Add(int64(n)); bytes.Add(b) })
 		report(filepath.Base(expandHome(g.Root, home)))
 		if !ok {
 			continue
@@ -168,7 +291,7 @@ func (s *Scanner) Scan(ctx context.Context) (*Plan, error) {
 				continue
 			}
 			fresh = append(fresh, p)
-			n, c := measurePath(p)
+			n, c := measurePathWithCollector(p, s.collect)
 			total += n
 			count += c
 		}
@@ -220,13 +343,19 @@ func (s *Scanner) Scan(ctx context.Context) (*Plan, error) {
 		return candidates[i].SizeBytes > candidates[j].SizeBytes
 	})
 
-	return NewPlan(candidates), nil
+	plan := NewPlan(candidates)
+	if s.skipped != nil {
+		items, counts := s.skipped.snapshot()
+		plan.Skipped = items
+		plan.SkipCounts = counts
+	}
+	return plan, nil
 }
 
 // measureRule expands a rule's paths, applies safety checks, and measures size.
 // Returns (Candidate, true) if the rule produced measurable content, or
 // (Candidate{}, false) if it should be omitted (protected, missing, cancelled).
-func (s *Scanner) measureRule(ctx context.Context, r *rule.Rule, home string) (Candidate, bool) {
+func (s *Scanner) measureRule(ctx context.Context, r *rule.Rule, home string, progress func(int, int64)) (Candidate, bool) {
 	if ctx.Err() != nil {
 		return Candidate{}, false
 	}
@@ -252,6 +381,7 @@ func (s *Scanner) measureRule(ctx context.Context, r *rule.Rule, home string) (C
 			expanded := expandHome(p, home)
 			matches, err := expandGlob(expanded)
 			if err != nil {
+				s.collect(expanded, SkipReadErrors)
 				continue
 			}
 			paths = append(paths, matches...)
@@ -304,10 +434,13 @@ func (s *Scanner) measureRule(ctx context.Context, r *rule.Rule, home string) (C
 			n, c, review = s.measureContentsSafe(ctx, p)
 			needsReview = needsReview || review
 		} else {
-			n, c = measurePath(p)
+			n, c = s.measureIndexed(p)
 		}
 		total += n
 		count += c
+		if progress != nil {
+			progress(c, n)
+		}
 	}
 
 	// Honour the MinMB threshold (if set).
@@ -348,7 +481,7 @@ func (s *Scanner) measureRule(ctx context.Context, r *rule.Rule, home string) (C
 
 // measureGeneric measures all entries directly under a generic cache root.
 // Each entry becomes a separate candidate. Entries below MinMB are skipped.
-func (s *Scanner) measureGeneric(ctx context.Context, g rule.GenericCacheRoot, home string) (Candidate, bool) {
+func (s *Scanner) measureGeneric(ctx context.Context, g rule.GenericCacheRoot, home string, progress func(int, int64)) (Candidate, bool) {
 	if ctx.Err() != nil {
 		return Candidate{}, false
 	}
@@ -375,13 +508,16 @@ func (s *Scanner) measureGeneric(ctx context.Context, g rule.GenericCacheRoot, h
 		if err := s.policy.Check(p); err != nil {
 			continue
 		}
-		n, c := measurePath(p)
+		n, c := measurePathWithCollector(p, s.collect)
 		if n < int64(g.MinMB)*1024*1024 {
 			continue
 		}
 		paths = append(paths, p)
 		total += n
 		count += c
+		if progress != nil {
+			progress(c, n)
+		}
 	}
 
 	if len(paths) == 0 {
@@ -405,8 +541,20 @@ func (s *Scanner) measureGeneric(ctx context.Context, g rule.GenericCacheRoot, h
 // measurePath walks path and returns its total size in bytes and file/dir count.
 // Symlinks are not followed (Lstat). Missing paths contribute zero.
 func measurePath(path string) (size int64, count int) {
+	return measurePathWithCollector(path, nil)
+}
+
+// measurePathWithCollector is measurePath plus real evidence for entries the
+// walk could not read. collect may be nil (child measurements / tests).
+func measurePathWithCollector(path string, collect func(string, string)) (size int64, count int) {
+	record := func(p, reason string) {
+		if collect != nil {
+			collect(p, reason)
+		}
+	}
 	info, err := os.Lstat(path)
 	if err != nil {
+		record(path, skipReasonForError(err))
 		return 0, 0
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
@@ -422,6 +570,7 @@ func measurePath(path string) (size int64, count int) {
 	seen := make(map[string]bool)
 	_ = filepath.WalkDir(path, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
+			record(p, skipReasonForError(err))
 			return nil // skip unreadable entries
 		}
 		if d.Type()&fs.ModeSymlink != 0 {
@@ -441,6 +590,8 @@ func measurePath(path string) (size int64, count int) {
 				seen[key] = true
 			}
 			size += fi.Size()
+		} else {
+			record(p, skipReasonForError(infoErr))
 		}
 		count++
 		return nil
@@ -461,6 +612,7 @@ func measurePath(path string) (size int64, count int) {
 func (s *Scanner) measureContentsSafe(ctx context.Context, dir string) (size int64, count int, needsReview bool) {
 	info, err := os.Lstat(dir)
 	if err != nil {
+		s.collect(dir, skipReasonForError(err))
 		return 0, 0, false
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
@@ -472,6 +624,7 @@ func (s *Scanner) measureContentsSafe(ctx context.Context, dir string) (size int
 
 	entries, err := os.ReadDir(dir)
 	if err != nil {
+		s.collect(dir, skipReasonForError(err))
 		return 0, 0, false
 	}
 	for _, e := range entries {
@@ -487,10 +640,12 @@ func (s *Scanner) measureContentsSafe(ctx context.Context, dir string) (size int
 		// Per-file safety: skip protected basenames/extensions entirely.
 		fi, err := e.Info()
 		if err != nil {
+			s.collect(p, skipReasonForError(err))
 			continue
 		}
 		verdict, _ := s.policy.Judge(p, fi.ModTime())
 		if verdict == safety.VerdictDenied {
+			s.collect(p, SkipExcluded)
 			continue
 		}
 		if verdict == safety.VerdictNeedsReview {
@@ -501,7 +656,7 @@ func (s *Scanner) measureContentsSafe(ctx context.Context, dir string) (size int
 			size += fi.Size()
 		} else {
 			// Recurse for directory size, but only into safe territory.
-			n, c := measurePath(p)
+			n, c := measurePathWithCollector(p, s.collect)
 			size += n
 			count += c
 		}

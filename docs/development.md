@@ -22,6 +22,8 @@
 | cd frontend 后 npx tsc --noEmit | 前端类型检查 |
 | GOOS=windows go vet ./internal/... | Windows 交叉 vet |
 | bash scripts/test-update.sh | 本地更新链路测试（尚未实际运行） |
+| bash scripts/verify-uninstall-linux.sh | Linux Flatpak/Snap/AppImage 卸载清单实机前置检查 |
+| powershell -ExecutionPolicy Bypass -File scripts/verify-uninstall-windows.ps1 | Windows 注册表卸载清单实机前置检查 |
 
 ## 版本号
 

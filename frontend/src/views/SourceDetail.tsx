@@ -1,8 +1,9 @@
 import { t } from "@/lib/i18n";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { Events } from "@wailsio/runtime";
 import { useScrollFade } from "@/lib/useScrollFade";
 import type { ReactNode } from "react";
-import { ArrowLeft, ChevronDown, ChevronRight, FileText, Folder, Lock } from "lucide-react";
+import { ArrowLeft, ChevronDown, ChevronRight, FileText, Folder, Lock, Package, Search, Sparkles, Square } from "lucide-react";
 import { Button } from "@/components/Button";
 import type { CacheItem, CacheSource, Explanation } from "@/services/types";
 import { listChildren } from "@/services/api";
@@ -18,7 +19,10 @@ import { Modal } from "@/components/Modal";
 import { runElevatedGuide } from "@/services/api";
 import { ruleCheckState, sourceBytes, sourceCheckState } from "@/components/SourceCard";
 import { formatBytes, formatCount, formatDaysAgo } from "@/lib/format";
-import { categoryLabel, vendorLabel } from "@/lib/vendors";
+import { categoryLabel, getVendorLogo, vendorLabel } from "@/lib/vendors";
+import { useSettingsStore } from "@/stores/settingsStore";
+import { AiExplainService } from "../../bindings/github.com/HanoCode/CachePal/internal/services";
+import type { AiExplainDeltaDTO, AiExplainDoneDTO } from "../../bindings/github.com/HanoCode/CachePal/internal/services/models.js";
 
 /** 右侧抽屉展示的对象：一个缓存项，或其下的某个文件/文件夹。 */
 interface Target {
@@ -40,9 +44,13 @@ function lockedToast(item: CacheItem) {
 export function SourceDetail({
   source,
   onBack,
+  embedded = false,
+  onPickRegenerable,
 }: {
   source: CacheSource;
   onBack: () => void;
+  embedded?: boolean;
+  onPickRegenerable?: () => void;
 }) {
   const scrollRef = useScrollFade<HTMLDivElement>();
   const selected = useSelectionStore((s) => s.selected);
@@ -160,109 +168,47 @@ export function SourceDetail({
   };
 
   return (
-    <div ref={scrollRef} className="scroll-fade flex-1 overflow-auto p-6 pb-24">
-      <div className="mb-4 flex items-center gap-3">
+    <div ref={scrollRef} className={`${embedded ? "deep-clean-embedded" : "deep-clean-page flex min-h-0 flex-1 flex-col overflow-hidden"}`}>
+      {!embedded && <div className="deep-clean-header flex shrink-0 items-center gap-3 border-b border-border px-5 py-3">
         <button
           type="button"
           onClick={onBack}
-          aria-label={t("返回汇总")}
+          aria-label={t("返回扫描概览")}
           className="icon-tilt focus-ring interactive rounded-lg p-1.5 text-text-secondary hover:bg-surface-2"
         >
           <ArrowLeft size={16} />
         </button>
         <div className="min-w-0 flex-1">
-          <h1 className="truncate text-xl font-semibold">{source.name}</h1>
-          <div className="text-xs text-text-muted">
-            {categoryLabel(source.category)} · {vendorLabel(source.vendor)} · {t("{n} 项", { n: source.items.length })}
+          <div className="flex items-center gap-2">
+            <h1 className="truncate text-lg font-semibold">{t("深度清理")}</h1>
+            <span className="text-xs text-text-muted">/</span>
+            <span className="truncate text-sm text-text-secondary">{source.name}</span>
+          </div>
+          <div className="mt-0.5 text-2xs text-text-muted">
+            {categoryLabel(source.category)} · {vendorLabel(source.vendor)}
           </div>
         </div>
-        <SizeText bytes={sourceBytes(source)} />
+        <div className="flex items-center gap-3 rounded-lg border border-border bg-surface px-3 py-2">
+          <div className="min-w-28">
+            <div className="text-2xs text-text-muted">{t("本次可清理")}</div>
+            <SizeText bytes={sourceBytes(source)} className="text-md font-semibold" />
+          </div>
+          <div className="h-1.5 w-20 overflow-hidden rounded-full bg-surface-2">
+            <div className="h-full w-2/3 rounded-full bg-accent" />
+          </div>
+        </div>
+      </div>}
+      <div className={embedded ? "" : "deep-clean-body flex min-h-0 flex-1"}>
+        {!embedded && <aside className="deep-clean-sidebar flex w-[260px] shrink-0 flex-col border-r border-border bg-surface-2/40"><div className="border-b border-border px-4 py-3"><div className="flex items-center justify-between gap-2"><span className="text-sm font-semibold">{t("清理分类")}</span><span className="tabular text-2xs text-text-muted">{t("{n} 项", { n: source.items.length })}</span></div><div className="relative mt-3"><Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-text-muted" /><input aria-label={t("搜索清理项")} placeholder={t("搜索清理项")} className="h-8 w-full rounded-md border border-border bg-surface pl-8 pr-2 text-xs outline-none focus:border-accent" /></div></div><div className="min-h-0 flex-1 overflow-auto p-2"><button type="button" onClick={toggleSource} className="deep-clean-category flex w-full items-center gap-3 rounded-lg px-3 py-3 text-left"><span className="flex h-8 w-8 items-center justify-center rounded-md bg-accent-soft text-accent">{getVendorLogo(source.vendor) ? <img src={getVendorLogo(source.vendor) ?? undefined} alt="" className="h-5 w-5 object-contain" /> : <Package size={17} />}</span><span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{source.name}</span><span className="mt-0.5 block text-2xs text-text-muted">{stateText} · {formatBytes(sourceBytes(source))}</span></span><TriStateCheckbox checked={state === "all"} indeterminate={state === "partial"} onChange={toggleSource} label={t("选择 {n} 全部项", { n: source.name })} /></button></div></aside>}
+        <section className={embedded ? "deep-clean-list min-w-0" : "deep-clean-list min-w-0 flex-1 overflow-auto"}>
+          <div className="flex items-center justify-between border-b border-border px-5 py-3"><div><h2 className="text-md font-semibold">{source.name}</h2><p className="mt-0.5 text-2xs text-text-muted">{t("选择项目，点击项目行查看文件和文件夹")}</p></div><div className="flex items-center gap-2">{onPickRegenerable && <Button variant="secondary" size="sm" onClick={onPickRegenerable}>{t("仅勾选可再生项")}</Button>}<TriStateCheckbox checked={state === "all"} indeterminate={state === "partial"} onChange={toggleSource} label={t("选择 {n} 全部项", { n: source.name })} /><span className="text-xs text-text-secondary">{stateText}</span></div></div>
+          <div className="p-4">
+            {primary.length > 0 && <Group title={t("首要清理")} tone="safe" hint={t("可以自动重建的缓存，删除不会丢数据，已默认勾选")} count={primary.length} bytes={primaryBytes} onDeselectAll={() => primary.forEach((i) => setRuleChecked(i.id, false))}>{primary.map((item) => <ReviewRow key={item.id} item={item} checked={ruleCheckState(item.id, selected)} maxBytes={maxBytes} isOpen={expanded.has(dirCacheKey(item.id, ""))} onToggle={() => toggleItem(item)} onOpen={() => openItem(item)} {...rowProps} />)}</Group>}
+            {review.length > 0 && <Group title={t("需你决定")} tone="review" hint={t("删除后需要重新下载或可能丢失历史，逐项确认后再勾选")} count={review.length} bytes={review.reduce((a, i) => a + i.bytes, 0)}>{review.map((item) => <ReviewRow key={item.id} item={item} checked={ruleCheckState(item.id, selected)} maxBytes={maxBytes} isOpen={expanded.has(dirCacheKey(item.id, ""))} onToggle={() => toggleItem(item)} onOpen={() => openItem(item)} {...rowProps} />)}</Group>}
+            {locked.length > 0 && <Group title={t("仅测量")} tone="locked" hint={t("这些项由引擎锁定，不提供清理；只列出大小供参考")} count={locked.length} bytes={locked.reduce((a, i) => a + i.bytes, 0)}>{locked.map((item) => <ReviewRow key={item.id} item={item} checked="none" maxBytes={maxBytes} isOpen={expanded.has(dirCacheKey(item.id, ""))} onToggle={() => {}} onOpen={() => openItem(item)} {...rowProps} />)}</Group>}
+          </div>
+        </section>
       </div>
-
-      {/* 顶部汇总条：全选 + 状态。 */}
-      <div className="card mb-4 flex items-center gap-3 px-4 py-3">
-        <TriStateCheckbox
-          checked={state === "all"}
-          indeterminate={state === "partial"}
-          onChange={toggleSource}
-          label={t("选择 {n} 全部项", { n: source.name })}
-        />
-        <span className="text-sm text-text-secondary">
-          {stateText}（{t("{n} 项", { n: source.items.length })}）
-        </span>
-      </div>
-
-      {/* Purrge 式双分组：首要清理 = safe 可再生；需你决定 = 其余可选项。 */}
-      {primary.length > 0 && (
-        <Group
-          title={t("首要清理")}
-          tone="safe"
-          hint={t("可以自动重建的缓存，删除不会丢数据，已默认勾选")}
-          count={primary.length}
-          bytes={primaryBytes}
-          onDeselectAll={() => primary.forEach((i) => setRuleChecked(i.id, false))}
-        >
-          {primary.map((item) => (
-            <ReviewRow
-              key={item.id}
-              item={item}
-              checked={ruleCheckState(item.id, selected)}
-              maxBytes={maxBytes}
-              isOpen={expanded.has(dirCacheKey(item.id, ""))}
-              onToggle={() => toggleItem(item)}
-              onOpen={() => openItem(item)}
-              {...rowProps}
-            />
-          ))}
-        </Group>
-      )}
-
-      {review.length > 0 && (
-        <Group
-          title={t("需你决定")}
-          tone="review"
-          hint={t("删除后需要重新下载或可能丢失历史，逐项确认后再勾选")}
-          count={review.length}
-          bytes={review.reduce((a, i) => a + i.bytes, 0)}
-        >
-          {review.map((item) => (
-            <ReviewRow
-              key={item.id}
-              item={item}
-              checked={ruleCheckState(item.id, selected)}
-              maxBytes={maxBytes}
-              isOpen={expanded.has(dirCacheKey(item.id, ""))}
-              onToggle={() => toggleItem(item)}
-              onOpen={() => openItem(item)}
-              {...rowProps}
-            />
-          ))}
-        </Group>
-      )}
-
-      {/* 锁定项（protected/unknown）：只列大小，不给勾选。 */}
-      {locked.length > 0 && (
-        <Group
-          title={t("仅测量")}
-          tone="locked"
-          hint={t("这些项由引擎锁定，不提供清理；只列出大小供参考")}
-          count={locked.length}
-          bytes={locked.reduce((a, i) => a + i.bytes, 0)}
-        >
-          {locked.map((item) => (
-            <ReviewRow
-              key={item.id}
-              item={item}
-              checked="none"
-              maxBytes={maxBytes}
-              isOpen={expanded.has(dirCacheKey(item.id, ""))}
-              onToggle={() => {}}
-              onOpen={() => openItem(item)}
-              {...rowProps}
-            />
-          ))}
-        </Group>
-      )}
 
       <Drawer open={infoOpen} onClose={() => setInfoOpen(false)} title={target?.child ? t("文件详情") : t("项详情")}>
         {target && <TargetInfo target={target} />}
@@ -386,7 +332,7 @@ function ReviewRow({
             }}
             aria-label={t("该项不可选中，查看原因")}
             title={t("该项不可选中，查看原因")}
-            className="focus-ring flex h-4 w-4 shrink-0 items-center justify-center rounded-[3px] border border-dashed opacity-50 hover:opacity-100"
+            className="focus-ring flex h-4 w-4 shrink-0 items-center justify-center rounded-[var(--radius-xs)] border border-dashed opacity-50 hover:opacity-100"
             style={{ borderColor: "var(--border-strong)" }}
           >
             <Lock size={10} className="text-text-muted" aria-hidden="true" />
@@ -516,7 +462,7 @@ function ChildRows({
                   }}
                   aria-label={t("该项不可选中，查看原因")}
                   title={t("该项不可选中，查看原因")}
-                  className="focus-ring flex h-4 w-4 shrink-0 items-center justify-center rounded-[3px] border border-dashed opacity-50 hover:opacity-100"
+                  className="focus-ring flex h-4 w-4 shrink-0 items-center justify-center rounded-[var(--radius-xs)] border border-dashed opacity-50 hover:opacity-100"
                   style={{ borderColor: "var(--border-strong)" }}
                 >
                   <Lock size={10} className="text-text-muted" aria-hidden="true" />
@@ -625,6 +571,166 @@ function ExplanationPanel({ explanation }: { explanation?: Explanation }) {
   );
 }
 
+/** Wails3 事件载荷防御性解包：e.data 或单元素数组。 */
+function unwrapEvent(e: unknown): unknown {
+  const raw = (e as { data?: unknown })?.data ?? e;
+  return Array.isArray(raw) ? raw[0] : raw;
+}
+
+/**
+ * 单条流式 AI 解释：增量经 ai:explain:delta 实时显示，结束后展示四要素
+ * 结果与 token 用量；失败显示分类错误并可重试。仅发送条目元数据。
+ */
+function AiExplainBox({ item }: { item: CacheItem }) {
+  const aiOn = useSettingsStore((s) => s.settings.aiExplain);
+  const hasModel = useSettingsStore((s) => !!s.settings.aiModel);
+  const [phase, setPhase] = useState<"idle" | "streaming" | "done" | "error">("idle");
+  const [text, setText] = useState("");
+  const [thinking, setThinking] = useState(false);
+  const [result, setResult] = useState<AiExplainDoneDTO | null>(null);
+  const reqRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    // 卸载时取消进行中的请求，避免抽屉关闭后继续产生事件与计费。
+    return () => {
+      if (reqRef.current) AiExplainService.CancelExplain(reqRef.current);
+    };
+  }, []);
+
+  if (!aiOn || !hasModel) return null;
+
+  const start = () => {
+    setPhase("streaming");
+    setText("");
+    setThinking(false);
+    setResult(null);
+    // 先注册事件监听再发起请求，避免快速完成的响应丢事件。
+    let requestId: string | null = null;
+    const offDelta = Events.On("ai:explain:delta", (e: unknown) => {
+      const d = unwrapEvent(e) as AiExplainDeltaDTO;
+      if (!d || d.requestId !== requestId) return;
+      if (d.kind === "text") setText((s) => s + d.text);
+      else setThinking(true);
+    });
+    const offDone = Events.On("ai:explain:done", (e: unknown) => {
+      const d = unwrapEvent(e) as AiExplainDoneDTO;
+      if (!d || requestId === null || d.requestId !== requestId) return;
+      offDelta();
+      offDone();
+      reqRef.current = null;
+      setResult(d);
+      setPhase(d.status === "ok" ? "done" : d.status === "cancelled" ? "idle" : "error");
+    });
+    void AiExplainService.ExplainItem({
+      name: item.displayName,
+      kind: item.kind,
+      risk: item.risk ?? "",
+      category: "",
+      sizeMB: item.bytes >> 20,
+      itemCount: item.fileCount,
+      impact: item.deleteEffect,
+      ageDays: item.lastUsedDaysAgo ?? -1,
+      rebuildCost: item.rebuildCost ?? "",
+      rebuildCostNote: item.rebuildCostNote ?? "",
+      requiresNetwork: item.requiresNetwork ?? false,
+      shared: item.shared ?? false,
+      affectsLoginState: item.affectsLoginState ?? false,
+      postCleanHint: item.postCleanHint ?? "",
+    }).then((id) => {
+      requestId = id;
+      reqRef.current = id;
+    });
+  };
+
+  const cancel = () => {
+    if (reqRef.current) AiExplainService.CancelExplain(reqRef.current);
+  };
+
+  if (phase === "idle" && !result) {
+    return (
+      <div className="mt-2 rounded-lg border border-dashed border-border bg-surface-2 p-3">
+        <div className="flex items-center justify-between gap-3">
+          <span className="flex items-center gap-1.5 text-xs text-text-secondary">
+            <Sparkles size={13} aria-hidden="true" />
+            {t("用 AI 解释这一条目")}
+          </span>
+          <Button variant="ghost" onClick={start}>
+            {t("AI 解释")}
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  if (phase === "streaming") {
+    return (
+      <div className="mt-2 rounded-lg border border-border bg-surface-2 p-3">
+        <div className="mb-1.5 flex items-center justify-between">
+          <span className="flex items-center gap-1.5 text-2xs font-semibold text-text">
+            <Sparkles size={13} className="text-accent" aria-hidden="true" />
+            {thinking ? t("思考中…") : t("生成中…")}
+          </span>
+          <button
+            type="button"
+            onClick={cancel}
+            className="focus-ring interactive flex items-center gap-1 text-xs text-text-secondary hover:text-text"
+          >
+            <Square size={11} aria-hidden="true" />
+            {t("停止")}
+          </button>
+        </div>
+        <p className="max-h-24 overflow-y-auto break-all font-mono text-2xs whitespace-pre-wrap text-text-muted">
+          {text || "…"}
+        </p>
+      </div>
+    );
+  }
+
+  const rows: [string, string][] = result?.explanation
+    ? [
+        [t("是什么"), result.explanation.what],
+        [t("用途"), result.explanation.purpose],
+        [t("风险"), result.explanation.risk],
+        [t("不删影响"), result.explanation.keepImpact],
+      ]
+    : [];
+
+  return (
+    <div className="mt-2 rounded-lg border border-border bg-surface-2 p-3">
+      <div className="mb-1.5 flex items-center justify-between">
+        <span className="flex items-center gap-1.5 text-2xs font-semibold text-text">
+          <Sparkles size={13} className="text-accent" aria-hidden="true" />
+          {t("AI 生成")}
+        </span>
+        <div className="flex items-center gap-2">
+          {result?.promptTokens != null && result?.completionTokens != null && (
+            <span className="tabular text-3xs text-text-muted">
+              {result.promptTokens} + {result.completionTokens} tok
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={start}
+            className="focus-ring interactive text-xs text-text-secondary hover:text-text"
+          >
+            {t("重新生成")}
+          </button>
+        </div>
+      </div>
+      {phase === "done" && rows.length > 0 ? (
+        rows.map(([label, value]) => (
+          <div key={label} className="flex gap-2 py-0.5 text-2xs">
+            <span className="w-14 shrink-0 text-text-muted">{label}</span>
+            <span className="text-text-secondary">{value || "—"}</span>
+          </div>
+        ))
+      ) : (
+        <p className="text-2xs text-redownload">{result?.err || t("解释失败，请重试")}</p>
+      )}
+    </div>
+  );
+}
+
 function TargetInfo({ target }: { target: Target }) {
   const { item, child } = target;
   const [copied, setCopied] = useState(false);
@@ -661,11 +767,12 @@ function TargetInfo({ target }: { target: Target }) {
         <InfoRow label={t("风险等级")} value={item.risk ?? "—"} />
         {item.impactWarning && (
           <InfoRow label={t("清理后果")} value={
-            <span className="text-xs text-amber-600 dark:text-amber-400 font-medium">{item.impactWarning}</span>
+            <span className="text-xs text-redownload font-medium">{item.impactWarning}</span>
           } />
         )}
         <InfoRow label={t("删除影响")} value={item.deleteEffect || "—"} />
         <ExplanationPanel explanation={item.explanation ? { ...item.explanation, aiStatus: item.aiStatus, aiError: item.aiError } : undefined} />
+        <AiExplainBox item={item} />
       </div>
     );
   }
@@ -680,11 +787,12 @@ function TargetInfo({ target }: { target: Target }) {
       <InfoRow label={t("风险等级")} value={item.risk ?? "—"} />
       {item.impactWarning && (
         <InfoRow label={t("清理后果")} value={
-          <span className="text-xs text-amber-600 dark:text-amber-400 font-medium">{item.impactWarning}</span>
+          <span className="text-xs text-redownload font-medium">{item.impactWarning}</span>
         } />
       )}
       <InfoRow label={t("删除影响")} value={item.deleteEffect || "—"} />
       <ExplanationPanel explanation={item.explanation} />
+      <AiExplainBox item={item} />
       {guide.length > 0 && (
         <InfoRow
           label={t("官方命令")}
@@ -729,7 +837,7 @@ function TargetInfo({ target }: { target: Target }) {
       </div>
 
       <Modal open={elevateConfirm} onClose={() => setElevateConfirm(false)} label="提权执行确认" width={460}>
-        <h2 className="text-base font-semibold">以管理员权限执行官方命令？</h2>
+        <h2 className="text-lg font-semibold">以管理员权限执行官方命令？</h2>
         <p className="mt-3 text-sm text-text-secondary">
           将由操作系统弹出授权对话框，执行以下已审核的规则命令：
         </p>

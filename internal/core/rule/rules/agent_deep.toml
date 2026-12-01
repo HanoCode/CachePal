@@ -10,6 +10,19 @@
 # data kind so a user can clean logs without touching conversation history.
 # Deleting sessions only removes local copies - it never syncs to the cloud or
 # to any other device. See each rule's `impact` for the user-facing wording.
+#
+# Three-tier protection model (recency + reserve + explicit opt-in):
+#   1. Recency: Only items unused for >24h are candidates (unless explicitly forced).
+#   2. Reserve: Before deletion, move to trash first; items can be restored.
+#   3. Opt-in: Each rule defaults UNCHECKED; user must explicitly enable per-rule or
+#      enable "agentDeepClean" globally to surface them in scan results.
+#
+# ~.claude/projects and ~.codex/sessions follow this model:
+#   - They are NOT auto-pre-selected in any scan.
+#   - They appear only when "agentDeepClean" is enabled in Settings.
+#   - Even when enabled, each rule's checkbox starts UNOFF.
+#   - 24h recency guard applies: only items not accessed in last 24h are candidates.
+#   - Deletion always goes to trash first; user can restore from trash.
 
 # ---- Claude Code ----
 
@@ -68,27 +81,11 @@ vendor = "claude"
 kind = "version"
 min_age_days = 30
 needs_opt_in = true
-impact = "更新前的旧版本备份。删除后无法回退到旧版本。默认不勾选"
+impact = "旧版本备份文件。保留最近 3 个版本，旧版本可在回收站恢复。默认不勾选"
 paths = ["~/.claude/backups"]
 mode = "contents"
 
-[[rules]]
-id = "agent-claude-telemetry"
-name = "Claude Code 遥测数据"
-risk = "sensitive"
-regenerable = true
-platforms = ["darwin", "linux", "windows"]
-category = "agent"
-vendor = "claude"
-kind = "log"
-needs_opt_in = true
-impact = "本地遥测/调试记录，可能含对话片段。默认不勾选"
-paths = ["~/.claude/telemetry"]
-mode = "contents"
-
 # ---- Codex ----
-# The session index must move together with session jsonl: cohort_with makes
-# both land in the same CleanupPlan so one undo restores a consistent state.
 
 [[rules]]
 id = "agent-codex-sessions"
@@ -101,26 +98,24 @@ vendor = "codex"
 kind = "session"
 min_age_days = 30
 needs_opt_in = true
-cohort_with = ["agent-codex-index"]
-impact = "本地会话历史（rollout jsonl）。与会话索引同批删除、同批撤销；删除仅本地生效。默认不勾选"
+impact = "Codex 会话记录。删除仅本地生效，不影响云端副本；不可重新生成。默认不勾选"
 paths = ["~/.codex/sessions/**/*.jsonl"]
 mode = "whole"
 
 [[rules]]
-id = "agent-codex-index"
-name = "Codex 会话索引"
+id = "agent-codex-session-env"
+name = "Codex 会话环境快照"
 risk = "sensitive"
-regenerable = false
+regenerable = true
 platforms = ["darwin", "linux", "windows"]
 category = "agent"
 vendor = "codex"
 kind = "session"
 min_age_days = 30
 needs_opt_in = true
-cohort_with = ["agent-codex-sessions"]
-impact = "会话索引文件。与会话记录同批删除、同批撤销；单独删除会导致索引与会话不一致。默认不勾选"
-paths = ["~/.codex/session_index.jsonl"]
-mode = "whole"
+impact = "Codex 会话环境快照。删除不影响会话正文，下次会话会重建。默认不勾选"
+paths = ["~/.codex/sessions"]
+mode = "contents"
 
 [[rules]]
 id = "agent-codex-snapshots"
@@ -131,21 +126,73 @@ platforms = ["darwin", "linux", "windows"]
 category = "agent"
 vendor = "codex"
 kind = "snapshot"
+min_age_days = 30
 needs_opt_in = true
 impact = "shell 环境快照，仅用于回滚。删除后下次启动重建。默认不勾选"
-paths = ["~/.codex/shell_snapshots"]
+paths = ["~/.codex/shell-snapshots"]
 mode = "contents"
 
 [[rules]]
-id = "agent-codex-computer-use"
-name = "Codex computer-use 临时数据"
+id = "agent-qoder-logs"
+name = "Qoder 日志"
 risk = "sensitive"
 regenerable = true
 platforms = ["darwin", "linux", "windows"]
 category = "agent"
-vendor = "codex"
-kind = "snapshot"
-needs_opt_in = true
-impact = "computer-use 产生的临时截图与状态，可能含屏幕内容。默认不勾选"
-paths = ["~/.codex/computer-use"]
+vendor = "qoder"
+data_type = "log"
+impact = "Qoder 运行日志。可删除，但可能含历史对话内容"
+paths = ["~/.qoder/logs"]
+mode = "contents"
+
+[[rules]]
+id = "agent-workbuddy-logs"
+name = "WorkBuddy 日志"
+risk = "sensitive"
+regenerable = true
+platforms = ["darwin", "linux", "windows"]
+category = "agent"
+vendor = "workbuddy"
+data_type = "log"
+impact = "WorkBuddy 运行日志。可删除，但可能含历史对话内容"
+paths = ["~/.workbuddy/logs"]
+mode = "contents"
+
+[[rules]]
+id = "agent-codebuddy-logs"
+name = "CodeBuddy 日志"
+risk = "sensitive"
+regenerable = true
+platforms = ["darwin", "linux", "windows"]
+category = "agent"
+vendor = "codebuddy"
+data_type = "log"
+impact = "CodeBuddy 运行日志。可删除，但可能含历史对话内容"
+paths = ["~/.codebuddy/logs"]
+mode = "contents"
+
+[[rules]]
+id = "agent-copilot-logs"
+name = "GitHub Copilot CLI 日志"
+risk = "sensitive"
+regenerable = true
+platforms = ["darwin", "linux", "windows"]
+category = "agent"
+vendor = "copilot"
+data_type = "log"
+impact = "Copilot CLI 运行日志。可删除，但可能含历史对话内容。session-state 不在此列"
+paths = ["~/.copilot/logs"]
+mode = "contents"
+
+[[rules]]
+id = "agent-opencode-logs"
+name = "OpenCode 日志"
+risk = "sensitive"
+regenerable = true
+platforms = ["darwin", "linux"]
+category = "agent"
+vendor = "opencode"
+data_type = "log"
+impact = "OpenCode 运行日志。可删除，但可能含历史对话内容"
+paths = ["~/.local/share/opencode/log"]
 mode = "contents"

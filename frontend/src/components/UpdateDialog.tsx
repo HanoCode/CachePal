@@ -155,7 +155,7 @@ export function UpdateDialog() {
         className="dialog-surface card w-[440px] max-w-[90vw] rounded-xl p-5"
         onClick={(e) => e.stopPropagation()}
       >
-        <h2 className="mb-3 text-md font-semibold">{title}</h2>
+        <h2 className="mb-3 text-lg font-semibold">{title}</h2>
         {body}
         {applyError && <p className="mt-3 break-all text-xs text-destructive">{applyError}</p>}
         <div className="mt-5 flex justify-end gap-2">

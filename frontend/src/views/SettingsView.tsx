@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import { useScrollFade } from "@/lib/useScrollFade";
 import {
   Settings2,
@@ -11,8 +11,16 @@ import {
   Bot,
   ChevronLeft,
   ChevronRight,
+  ChevronDown,
   Wrench,
   Lock,
+  Eye,
+  EyeOff,
+  Minus,
+  Plus,
+  X,
+  CloudUpload,
+  CloudDownload,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { Settings, SourceCategory } from "@/services/types";
@@ -20,7 +28,21 @@ import { ALL_SCAN_CATEGORIES, DEFAULT_SCAN_CATEGORIES } from "@/services/types";
 import { CATEGORY_META, categoryLabel } from "@/lib/vendors";
 import { useT } from "@/lib/i18n";
 import { useSettingsStore } from "@/stores/settingsStore";
-import { fetchRules, type RuleInfo } from "@/services/api";
+import {
+  fetchRules,
+  fetchSessionSyncConfig,
+  fetchSessionSyncStatus,
+  saveSessionSyncConfig,
+  sessionSyncPush,
+  sessionSyncPull,
+  type RuleInfo,
+} from "@/services/api";
+import { SizeText } from "@/components/SizeText";
+import type {
+  SessionSyncDTO,
+  SessionSyncStatusDTO,
+} from "../../bindings/github.com/HanoCode/CachePal/internal/services/models.js";
+import { AiExplainService } from "../../bindings/github.com/HanoCode/CachePal/internal/services";
 import { useUpdateStore } from "@/stores/updateStore";
 import { Button } from "@/components/Button";
 import { NumberField, Segmented, Select, Switch, TextField } from "@/components/controls";
@@ -89,8 +111,204 @@ function Card({ title, description, children }: { title: string; description?: s
   );
 }
 
-export function SettingsView() {
-  const scrollRef = useScrollFade<HTMLDivElement>();
+type SyncMsg = { kind: "ok" | "err"; text: string };
+
+/** 把一次推送/拉取的结果 DTO 压成一行摘要。 */
+function syncSummary(
+  t: (s: string) => string,
+  parts: { label: string; n: number }[],
+): string {
+  const hit = parts.filter((p) => p.n > 0).map((p) => `${t(p.label)} ${p.n}`);
+  return hit.length > 0 ? hit.join(" · ") : t("无变化");
+}
+
+function errText(e: unknown): string {
+  const raw = e instanceof Error ? e.message : String(e);
+  return raw.length > 200 ? raw.slice(0, 200) + "…" : raw;
+}
+
+/** 会话同步卡片：配置同步目录与口令，推送/拉取本机 AI 会话。
+    推送增量加密上传，拉取只补缺不覆盖；配置存 ~/.cachepal/sync.json（0600）。 */
+function SessionSyncCard() {
+  const t = useT();
+  const [cfg, setCfg] = useState<SessionSyncDTO | null>(null);
+  const [status, setStatus] = useState<SessionSyncStatusDTO | null>(null);
+  const [target, setTarget] = useState("");
+  const [pass, setPass] = useState("");
+  const [showPass, setShowPass] = useState(false);
+  const [busy, setBusy] = useState<"" | "save" | "push" | "pull">("");
+  const [msg, setMsg] = useState<SyncMsg | null>(null);
+
+  const reload = useCallback(async () => {
+    const [c, s] = await Promise.all([
+      fetchSessionSyncConfig(),
+      fetchSessionSyncStatus(),
+    ]);
+    setCfg(c as SessionSyncDTO);
+    setStatus(s as SessionSyncStatusDTO);
+    setTarget((c as SessionSyncDTO)?.target ?? "");
+  }, []);
+  useEffect(() => {
+    void reload();
+  }, [reload]);
+
+  const save = async () => {
+    if (!target.trim()) return;
+    setBusy("save");
+    setMsg(null);
+    try {
+      await saveSessionSyncConfig(target.trim(), pass);
+      setPass("");
+      await reload();
+      setMsg({ kind: "ok", text: t("已保存同步配置") });
+    } catch (e) {
+      setMsg({ kind: "err", text: t("保存失败") + ": " + errText(e) });
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const push = async () => {
+    setBusy("push");
+    setMsg(null);
+    try {
+      const r = await sessionSyncPush();
+      const text = syncSummary(t, [
+        { label: "已推送", n: r.pushed?.length ?? 0 },
+        { label: "已跳过", n: r.skipped?.length ?? 0 },
+        { label: "冲突留档", n: r.conflicts?.length ?? 0 },
+        { label: "失败", n: r.errors?.length ?? 0 },
+      ]);
+      setMsg({ kind: (r.errors?.length ?? 0) > 0 ? "err" : "ok", text });
+      await reload();
+    } catch (e) {
+      setMsg({ kind: "err", text: t("推送失败") + ": " + errText(e) });
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const pull = async () => {
+    setBusy("pull");
+    setMsg(null);
+    try {
+      const r = await sessionSyncPull();
+      const text = syncSummary(t, [
+        { label: "已拉回", n: r.restored?.length ?? 0 },
+        { label: "已跳过", n: r.skipped?.length ?? 0 },
+        { label: "失败", n: r.errors?.length ?? 0 },
+      ]);
+      setMsg({ kind: (r.errors?.length ?? 0) > 0 ? "err" : "ok", text });
+    } catch (e) {
+      setMsg({ kind: "err", text: t("拉取失败") + ": " + errText(e) });
+    }
+  };
+
+  const local = status?.local;
+  const remote = status?.remote;
+
+  return (
+    <Card
+      title={t("会话同步")}
+      description={t(
+        "把 Claude Code / Codex 会话加密备份到同步盘目录，其他设备可拉回使用。云端只见密文",
+      )}
+    >
+      <Row title={t("同步目录")} description={t("iCloud / 坚果云等同步盘内的一个文件夹")}>
+        <div className="flex items-center gap-2">
+          <TextField
+            label={t("同步目录")}
+            value={target}
+            onChange={setTarget}
+            placeholder="~/Library/Mobile Documents/…/CachePal"
+            className="w-72"
+          />
+        </div>
+      </Row>
+      <Row title={t("加密口令")} description={t("口令不回传明文；换设备拉取时需输入同一口令")}>
+        <div className="flex items-center gap-2">
+          <div className="relative">
+            <TextField
+              label={t("加密口令")}
+              type={showPass ? "text" : "password"}
+              value={pass}
+              onChange={setPass}
+              placeholder={cfg?.passphraseSet ? t("已设置（输入可更换）") : t("设置口令")}
+              className="w-48 pr-8"
+            />
+            <button
+              type="button"
+              aria-label={showPass ? t("隐藏口令") : t("显示口令")}
+              onClick={() => setShowPass((v) => !v)}
+              className="absolute right-2 top-1/2 -translate-y-1/2 text-text-muted hover:text-text"
+            >
+              {showPass ? <EyeOff size={14} /> : <Eye size={14} />}
+            </button>
+          </div>
+          <Button variant="primary" onClick={save} disabled={busy !== "" || !target.trim()}>
+            {t("保存配置")}
+          </Button>
+        </div>
+      </Row>
+      {status && (
+        <Row
+          title={t("同步状态")}
+          description={
+            status.configured
+              ? (cfg?.passphraseSet ? t("口令已设置") : t("未设置口令"))
+              : t("尚未配置")
+          }
+        >
+          <div className="text-xs text-text-muted">
+            <div>
+              {t("本机")}:{" "}
+              <SizeText bytes={local?.bytes ?? 0} /> · {local?.count ?? 0} {t("个")}
+            </div>
+            <div>
+              {t("同步库")}:{" "}
+              {remote?.hasStore ? (
+                <>
+                  <SizeText bytes={remote.bytes} /> · {remote.count} {t("个")}
+                </>
+              ) : (
+                t("暂无备份")
+              )}
+            </div>
+          </div>
+        </Row>
+      )}
+      <Row title={t("操作")} description={t("推送增量加密上传；拉取只补缺，不覆盖本机已有会话")}>
+        <div className="flex items-center gap-2">
+          <Button
+            icon={CloudUpload}
+            onClick={push}
+            disabled={busy !== "" || !cfg?.configured}
+          >
+            {busy === "push" ? t("推送中…") : t("推送会话")}
+          </Button>
+          <Button
+            icon={CloudDownload}
+            onClick={pull}
+            disabled={busy !== "" || !cfg?.configured}
+          >
+            {busy === "pull" ? t("拉取中…") : t("拉取会话")}
+          </Button>
+        </div>
+      </Row>
+      {msg && (
+        <div
+          className={`px-5 py-2.5 text-xs ${
+            msg.kind === "ok" ? "text-text-secondary" : "text-destructive"
+          }`}
+        >
+          {msg.text}
+        </div>
+      )}
+    </Card>
+  );
+}
+
+export function SettingsView() {  const scrollRef = useScrollFade<HTMLDivElement>();
   const { settings, loaded, load, update, reset } = useSettingsStore();
   const t = useT();
   const [section, setSection] = useState("general");
@@ -100,6 +318,13 @@ export function SettingsView() {
   const [rulesError, setRulesError] = useState<string | null>(null);
   const [rulesPageSize, setRulesPageSize] = useState(20);
   const [rulesPage, setRulesPage] = useState(1);
+  // AI 设置：API Key 显隐、高级设置折叠、连接测试状态。
+  const [showAIKey, setShowAIKey] = useState(false);
+  const [aiAdvanced, setAIAdvanced] = useState(false);
+  const [aiTest, setAITest] = useState<{ state: "idle" | "testing" | "ok" | "fail"; msg: string }>({
+    state: "idle",
+    msg: "",
+  });
   useEffect(() => {
     if (section !== "rules" || rules !== null) return;
     let cancelled = false;
@@ -173,7 +398,7 @@ export function SettingsView() {
           {/* ── 通用 ────────────────────────────────────────────────────────── */}
           {section === "general" && (
             <>
-              <h1 className="mb-5 text-xl font-semibold">通用</h1>
+              <h1 className="mb-5 text-lg font-semibold">通用</h1>
               <Card title="外观">
                 <Row title="主题" description="选择浅色或深色外观，跟随系统会自动切换">
                   <Segmented
@@ -227,7 +452,7 @@ export function SettingsView() {
           {/* ── 清理 ────────────────────────────────────────────────────────── */}
           {section === "security" && (
             <>
-              <h1 className="mb-5 text-xl font-semibold">安全</h1>
+              <h1 className="mb-5 text-lg font-semibold">安全</h1>
 
               <Card title="系统级红线保护">
                 <Row title="云盘同步根保护" description="iCloud / OneDrive / Dropbox / 坚果云 的同步目录，默认受保护">
@@ -283,7 +508,7 @@ export function SettingsView() {
 
           {section === "cleaning" && (
             <>
-              <h1 className="mb-5 text-xl font-semibold">清理</h1>
+              <h1 className="mb-5 text-lg font-semibold">清理</h1>
               <Card title="默认行为">
                 <Row title="默认删除方式" description="永久删除不可恢复，建议默认用废纸篓（§3.3）">
                   <Select
@@ -362,7 +587,7 @@ export function SettingsView() {
           {/* ── 性能 ────────────────────────────────────────────────────────── */}
           {section === "performance" && (
             <>
-              <h1 className="mb-5 text-xl font-semibold">性能</h1>
+              <h1 className="mb-5 text-lg font-semibold">性能</h1>
 
               <Card title="性能门禁" description="当系统资源不足时拒绝扫描，保护系统稳定性">
                 <Row title="启用性能门禁" description="当剩余磁盘空间、CPU 负载或内存不足时拒绝扫描">
@@ -444,10 +669,12 @@ export function SettingsView() {
           {/* ── AI 工具 ─────────────────────────────────────────────────────── */}
           {section === "ai" && (
             <>
-              <h1 className="mb-5 text-xl font-semibold">AI 工具</h1>
+              <h1 className="mb-5 text-lg font-semibold">AI 工具</h1>
 
-              {/* AI 解释配置卡片 */}
-              <Card title="AI 解释">
+              {/* AI 解释配置卡片：对齐 mangodisk AI 设置——Base URL / 模型 /
+                  API Key 显隐 / 高级设置折叠（推理模式、温度与 MaxTokens 可空
+                  stepper、自定义请求头）。仅发送条目元数据，绝不上传文件内容。 */}
+              <Card title="AI 解释" description="用 AI 了解条目用途与操作影响">
                 <Row title="启用 AI 解释" description="使用 LLM 生成四要素解释（what/purpose/risk/keepImpact），仅供展示不作决策">
                   <Switch
                     checked={settings.aiExplain}
@@ -470,7 +697,16 @@ export function SettingsView() {
                       />
                     </Row>
 
-                    <Row title="模型名称" description="例如：qwen2.5:7b, gpt-4o-mini">
+                    <Row title="Base URL" description="OpenAI 兼容服务地址，Ollama 保持默认即可">
+                      <TextField
+                        label="Base URL"
+                        value={settings.aiEndpoint}
+                        onChange={set("aiEndpoint")}
+                        placeholder="https://api.example.com/v1"
+                      />
+                    </Row>
+
+                    <Row title="模型名称" description="例如：qwen2.5:7b, deepseek/deepseek-v4-flash">
                       <TextField
                         label="模型名称"
                         value={settings.aiModel}
@@ -478,59 +714,187 @@ export function SettingsView() {
                       />
                     </Row>
 
-                    <Row title="API Key" description="仅在使用 OpenAI 兼容端点时需要">
-                      <TextField
-                        type="password"
-                        label="API Key"
-                        value={settings.aiAPIKey}
-                        onChange={set("aiAPIKey")}
-                      />
+                    <Row title="API Key" description="仅使用 OpenAI 兼容端点时需要；只保存在本机设置中">
+                      <div className="relative">
+                        <TextField
+                          label="API Key"
+                          type={showAIKey ? "text" : "password"}
+                          value={settings.aiAPIKey}
+                          onChange={set("aiAPIKey")}
+                          placeholder="输入 API Key"
+                          className="w-56 pr-9"
+                        />
+                        <button
+                          type="button"
+                          aria-label={showAIKey ? "隐藏 API Key" : "显示 API Key"}
+                          onClick={() => setShowAIKey((v) => !v)}
+                          className="focus-ring interactive absolute right-1.5 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-text-muted hover:text-text"
+                        >
+                          {showAIKey ? <EyeOff size={14} aria-hidden="true" /> : <Eye size={14} aria-hidden="true" />}
+                        </button>
+                      </div>
                     </Row>
 
-                    <Row title="温度" description="0-2，解释类任务低温更稳定（默认 0.2）">
-                      <NumberField
-                        label="温度"
-                        value={settings.aiTemperature}
-                        onChange={set("aiTemperature")}
-                        min={0}
-                        max={2}
-                        step={0.1}
-                        unit="—"
-                      />
+                    <Row
+                      title="连接测试"
+                      description={
+                        aiTest.state === "fail" && aiTest.msg ? aiTest.msg : "向配置的服务发送一次极短请求，验证可用性"
+                      }
+                    >
+                      <div className="flex items-center gap-2">
+                        {aiTest.state === "ok" && (
+                          <span className="text-xs text-[var(--regenerable)]">连接成功</span>
+                        )}
+                        {aiTest.state === "testing" && <span className="text-xs text-text-muted">测试中…</span>}
+                        <Button
+                          variant="ghost"
+                          onClick={() => {
+                            setAITest({ state: "testing", msg: "" });
+                            void AiExplainService.TestAIConnection().then((err) =>
+                              setAITest(err ? { state: "fail", msg: err } : { state: "ok", msg: "" })
+                            );
+                          }}
+                          disabled={aiTest.state === "testing"}
+                        >
+                          测试连接
+                        </Button>
+                      </div>
                     </Row>
 
-                    <Row title="最大Tokens" description="单次响应上限，默认 512">
-                      <NumberField
-                        label="最大Tokens"
-                        value={settings.aiMaxTokens}
-                        onChange={set("aiMaxTokens")}
-                        min={1}
-                        max={4096}
-                        unit="token"
-                      />
+                    <Row title="高级设置" description="推理模式、采样参数与自定义请求头">
+                      <button
+                        type="button"
+                        aria-expanded={aiAdvanced}
+                        onClick={() => setAIAdvanced((v) => !v)}
+                        className="focus-ring interactive flex items-center gap-1 text-sm text-text-secondary hover:text-text"
+                      >
+                        <ChevronDown
+                          size={14}
+                          aria-hidden="true"
+                          className={`transition-transform duration-150 ${aiAdvanced ? "rotate-180" : ""}`}
+                        />
+                        {aiAdvanced ? "收起" : "展开"}
+                      </button>
                     </Row>
 
-                    <Row title="超时时间" description="毫秒为单位，默认 8000">
-                      <NumberField
-                        label="超时时间"
-                        value={settings.aiTimeoutMs}
-                        onChange={set("aiTimeoutMs")}
-                        min={1000}
-                        max={60000}
-                        unit="ms"
-                      />
-                    </Row>
+                    {aiAdvanced && (
+                      <>
+                        <Row title="推理模式" description="关闭推理时向兼容服务商发送 thinking/enable_thinking=false">
+                          <Select
+                            label="推理模式"
+                            value={settings.aiReasoning}
+                            onChange={set("aiReasoning")}
+                            options={[
+                              { value: "default", label: "服务商默认" },
+                              { value: "disabled", label: "关闭推理" },
+                            ]}
+                          />
+                        </Row>
 
-                    <Row title="批次大小" description="每次 AI 调用处理的项目数，默认 20">
-                      <NumberField
-                        label="批次大小"
-                        value={settings.aiBatchSize}
-                        onChange={set("aiBatchSize")}
-                        min={1}
-                        max={100}
-                        unit="项"
-                      />
-                    </Row>
+                        <Row title="温度" description="0-2；点击数值恢复服务商默认">
+                          <AiStepper
+                            label="温度"
+                            value={settings.aiTemperature}
+                            onChange={set("aiTemperature")}
+                            step={0.1}
+                            min={0}
+                            max={2}
+                            fallback={0.2}
+                          />
+                        </Row>
+
+                        <Row title="Max Tokens" description="单次响应上限；点击数值恢复服务商默认">
+                          <AiStepper
+                            label="Max Tokens"
+                            value={settings.aiMaxTokens}
+                            onChange={set("aiMaxTokens")}
+                            step={128}
+                            min={1}
+                            max={4096}
+                            fallback={512}
+                          />
+                        </Row>
+
+                        <Row title="超时时间" description="毫秒为单位，默认 8000">
+                          <NumberField
+                            label="超时时间"
+                            value={settings.aiTimeoutMs}
+                            onChange={set("aiTimeoutMs")}
+                            min={1000}
+                            max={60000}
+                            unit="ms"
+                          />
+                        </Row>
+
+                        <Row title="批次大小" description="每次扫描批量解释的条目上限，默认 20">
+                          <NumberField
+                            label="批次大小"
+                            value={settings.aiBatchSize}
+                            onChange={set("aiBatchSize")}
+                            min={1}
+                            max={100}
+                            unit="项"
+                          />
+                        </Row>
+
+                        <Row title="自定义请求头" description="值支持 {uuid} 与 {timestamp} 占位符，每次请求展开一次">
+                          <div className="flex flex-col items-end gap-2">
+                            {settings.aiCustomHeaders.length === 0 && (
+                              <span className="text-xs text-text-muted">无</span>
+                            )}
+                            {settings.aiCustomHeaders.map((h, i) => (
+                              <div key={i} className="flex items-center gap-1.5">
+                                <input
+                                  aria-label={`请求头 ${i + 1} 名称`}
+                                  value={h.name}
+                                  placeholder="X-Header"
+                                  onChange={(e) =>
+                                    set("aiCustomHeaders")(
+                                      settings.aiCustomHeaders.map((x, j) =>
+                                        j === i ? { ...x, name: e.target.value } : x
+                                      )
+                                    )
+                                  }
+                                  className="focus-ring h-[var(--control-h-sm)] w-28 rounded-lg border border-border bg-surface px-2 text-xs text-text shadow-sm placeholder:text-text-muted"
+                                />
+                                <input
+                                  aria-label={`请求头 ${i + 1} 值`}
+                                  value={h.value}
+                                  placeholder="值或 {uuid}"
+                                  onChange={(e) =>
+                                    set("aiCustomHeaders")(
+                                      settings.aiCustomHeaders.map((x, j) =>
+                                        j === i ? { ...x, value: e.target.value } : x
+                                      )
+                                    )
+                                  }
+                                  className="focus-ring h-[var(--control-h-sm)] w-40 rounded-lg border border-border bg-surface px-2 text-xs text-text shadow-sm placeholder:text-text-muted"
+                                />
+                                <button
+                                  type="button"
+                                  aria-label={`删除请求头 ${h.name || i + 1}`}
+                                  onClick={() =>
+                                    set("aiCustomHeaders")(settings.aiCustomHeaders.filter((_, j) => j !== i))
+                                  }
+                                  className="focus-ring interactive flex h-7 w-7 items-center justify-center rounded-md text-text-muted hover:text-text"
+                                >
+                                  <X size={14} aria-hidden="true" />
+                                </button>
+                              </div>
+                            ))}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                set("aiCustomHeaders")([...settings.aiCustomHeaders, { name: "", value: "" }])
+                              }
+                              className="focus-ring interactive text-sm text-accent hover:underline"
+                            >
+                              添加请求头
+                            </button>
+                          </div>
+                        </Row>
+                      </>
+                    )}
                   </>
                 )}
               </Card>
@@ -581,6 +945,7 @@ export function SettingsView() {
                   </>
                 )}
               </Card>
+              <SessionSyncCard />
               <Card title="相似媒体">
                 <Row title="启用相似媒体检测" description="检测并分组相似的图片和视频文件，默认关">
                   <Switch
@@ -639,6 +1004,16 @@ export function SettingsView() {
                 {settings.skillsManagement && (
                   <>
                     <Row
+                      title="自动检查更新"
+                      description="打开技能页时自动在后台检查技能更新，默认开"
+                    >
+                      <Switch
+                        checked={settings.skillsAutoCheckUpdates !== false}
+                        onChange={set("skillsAutoCheckUpdates")}
+                        label="自动检查更新"
+                      />
+                    </Row>
+                    <Row
                       title="久未使用窗口"
                       description="技能清单按调用证据判断「久未使用」的最短天数；窗口过短容易误判"
                     >
@@ -675,7 +1050,7 @@ export function SettingsView() {
           {/* ── 通知 ────────────────────────────────────────────────────────── */}
           {section === "notifications" && (
             <>
-              <h1 className="mb-5 text-xl font-semibold">通知</h1>
+              <h1 className="mb-5 text-lg font-semibold">通知</h1>
               <Card title="系统通知">
                 <Row title="清理完成后通知" description="后台清理结束或任务失败时弹出系统通知">
                   <Switch
@@ -701,7 +1076,7 @@ export function SettingsView() {
           {/* ── 规则 ────────────────────────────────────────────────────────── */}
           {section === "rules" && (
             <>
-              <h1 className="mb-5 text-xl font-semibold">规则</h1>
+              <h1 className="mb-5 text-lg font-semibold">规则</h1>
               <Card title="扫描规则">
                 <Row title="自定义规则目录" description="放置自定义扫描规则的目录（每个 JSON 一条规则）">
                   <div className="flex items-center gap-2">
@@ -727,7 +1102,7 @@ export function SettingsView() {
                       <span className="text-md">{r.name}</span>
                       <code className="font-mono text-2xs text-text-muted">{r.id}</code>
                     </div>
-                    {r.impactWarning && <div className="mt-0.5 text-xs text-amber-600 dark:text-amber-400 font-medium">⚠ {r.impactWarning}</div>}
+                    {r.impactWarning && <div className="mt-0.5 text-xs text-redownload font-medium">⚠ {r.impactWarning}</div>}
                     {r.impact && <div className="mt-0.5 text-xs text-text-secondary">{r.impact}</div>}
                     <div className="mt-1 text-2xs text-text-muted">分类：{r.category}</div>
                     {r.paths.length > 0 && (
@@ -746,21 +1121,12 @@ export function SettingsView() {
                 <div className="-mt-4 mb-6 flex flex-wrap items-center justify-between gap-3 text-xs text-text-muted">
                   <label className="flex items-center gap-2">
                     每页
-                    <select
-                      value={rulesPageSize}
-                      onChange={(e) => {
-                        setRulesPageSize(Number(e.target.value));
-                        setRulesPage(1);
-                      }}
-                      className="focus-ring h-[var(--control-h)] rounded-lg border border-border bg-surface-2 px-2 text-xs text-text"
-                      aria-label="每页显示数量"
-                    >
-                      {[10, 20, 50, 100].map((n) => (
-                        <option key={n} value={n}>
-                          {n}
-                        </option>
-                      ))}
-                    </select>
+                    <Select
+                      value={String(rulesPageSize)}
+                      onChange={(v) => { setRulesPageSize(Number(v)); setRulesPage(1); }}
+                      options={[10, 20, 50, 100].map((n) => ({ value: String(n), label: String(n) }))}
+                      label="每页显示数量"
+                    />
                     条
                   </label>
                   <div className="flex items-center gap-2">
@@ -796,7 +1162,7 @@ export function SettingsView() {
           {/* ── 高级 ────────────────────────────────────────────────────────── */}
           {section === "sysmaint" && (
             <>
-              <h1 className="mb-5 text-xl font-semibold">系统维护</h1>
+              <h1 className="mb-5 text-lg font-semibold">系统维护</h1>
               <div className="mb-4 rounded-lg border border-border bg-surface-2 px-4 py-3 text-xs text-text-secondary">
                 这些功能不参与主清理流程，删除一律进回收站；引导类操作只提供官方命令，不会代为执行。全部默认关闭。
               </div>
@@ -848,11 +1214,34 @@ export function SettingsView() {
                   />
                 </Row>
               </Card>
+              <Card title="文件清理">
+                <Row title="大文件清理" description="扫描所选目录中 ≥50MB 的文件，勾选后移入回收站；阈值可随时重过滤，不重扫">
+                  <Switch
+                    checked={settings.largeFilesEnabled}
+                    onChange={set("largeFilesEnabled")}
+                    label="启用大文件清理"
+                  />
+                </Row>
+                <Row title="重复文件清理" description="按内容两段哈希找完全相同的副本，每组至少保留一份；APFS 克隆与硬链接按真实可释放量提示">
+                  <Switch
+                    checked={settings.duplicateFilesEnabled}
+                    onChange={set("duplicateFilesEnabled")}
+                    label="启用重复文件清理"
+                  />
+                </Row>
+                <Row title="磁盘空间分析" description="du 语义只读扫描任意文件夹：treemap 空间分布 + 快照对比空间变化；条目可入回收站，可撤销">
+                  <Switch
+                    checked={settings.sysmaintDisk}
+                    onChange={set("sysmaintDisk")}
+                    label="启用磁盘空间分析"
+                  />
+                </Row>
+              </Card>
             </>
           )}
           {section === "advanced" && (
             <>
-              <h1 className="mb-5 text-xl font-semibold">高级</h1>
+              <h1 className="mb-5 text-lg font-semibold">高级</h1>
               <Card title="应用卸载残留">
                 <Row
                   title="启用残留扫描"
@@ -968,6 +1357,64 @@ export function SettingsView() {
           )}
         </div>
       </div>
+    </div>
+  );
+}
+
+/**
+ * 可空的数值步进器：null 显示「服务商默认」（mangodisk 同语义——请求体不携带
+ * 该字段），此时按 +/- 设为 fallback 起点；点击数值恢复服务商默认。
+ */
+function AiStepper({
+  value,
+  onChange,
+  label,
+  step,
+  min,
+  max,
+  fallback,
+}: {
+  value: number | null;
+  onChange: (v: number | null) => void;
+  label: string;
+  step: number;
+  min: number;
+  max: number;
+  fallback: number;
+}) {
+  const clamp = (n: number) => Math.min(max, Math.max(min, +n.toFixed(2)));
+  const btn =
+    "focus-ring interactive flex h-full w-9 items-center justify-center text-text-secondary hover:text-text";
+  return (
+    <div className="flex h-[var(--control-h)] items-center rounded-lg border border-border bg-surface shadow-sm">
+      <button
+        type="button"
+        aria-label={`${label} 减少`}
+        onClick={() => onChange(value === null ? fallback : clamp(value - step))}
+        className={btn}
+      >
+        <Minus size={14} aria-hidden="true" />
+      </button>
+      <button
+        type="button"
+        aria-label={value === null ? `${label} 设为服务商默认` : `${label} 恢复服务商默认`}
+        onClick={() => onChange(value === null ? fallback : null)}
+        className="focus-ring interactive h-full min-w-0 flex-1 px-2 text-sm"
+      >
+        {value === null ? (
+          <span className="text-text-secondary">服务商默认</span>
+        ) : (
+          <span className="tabular text-text">{value}</span>
+        )}
+      </button>
+      <button
+        type="button"
+        aria-label={`${label} 增加`}
+        onClick={() => onChange(value === null ? fallback : clamp(value + step))}
+        className={btn}
+      >
+        <Plus size={14} aria-hidden="true" />
+      </button>
     </div>
   );
 }

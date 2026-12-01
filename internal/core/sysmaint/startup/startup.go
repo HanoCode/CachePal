@@ -32,6 +32,9 @@ type Item struct {
 	CanToggle   bool   `json:"canToggle"`             // 是否允许禁用/启用（user 且非系统程序）
 	Unknown     bool   `json:"unknown"`               // launchctl 状态不可得（fail-closed，锁定操作）
 	AppleSystem bool   `json:"appleSystem,omitempty"` // com.apple.* / 系统路径程序
+	IconDataURL string `json:"iconDataUrl,omitempty"` // 程序图标，读取失败时为空
+	Arguments   string `json:"arguments,omitempty"`   // 启动参数（不含程序本身）
+	Kind        string `json:"kind"`                  // 后台服务 / 登录项 / 启动文件夹
 }
 
 // ToggleOutcome 分类禁用/启用动作的结果。

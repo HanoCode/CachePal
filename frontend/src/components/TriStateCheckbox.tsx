@@ -26,7 +26,7 @@ export function TriStateCheckbox({
       aria-disabled={disabled}
       disabled={disabled}
       onClick={onChange}
-      className={`focus-ring flex h-4 w-4 shrink-0 items-center justify-center rounded-[3px] border ${
+      className={`focus-ring flex h-4 w-4 shrink-0 items-center justify-center rounded-[var(--radius-xs)] border ${
         disabled ? "cursor-not-allowed opacity-40" : ""
       }`}
       style={{

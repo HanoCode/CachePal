@@ -34,14 +34,14 @@ export function GuideModal({ open, onClose }: { open: boolean; onClose: () => vo
         <div className="text-2xs font-medium uppercase tracking-wide text-text-muted">{t("操作指南")}</div>
         <h2 className="mt-1 text-lg font-semibold text-text">{t("快速上手 CachePal")}</h2>
         <p className="mt-1.5 text-sm leading-relaxed text-text-secondary">
-          {t("最短路径：开始扫描 → 缓存汇总勾选 → 确认清理 → 不满意可一键撤销。")}
+          {t("最短路径：开始扫描 → 在扫描结果中勾选 → 确认清理 → 不满意可一键撤销。")}
         </p>
       </div>
 
       <div className="flex flex-col gap-2.5">
         <GuideSection icon={ScanSearch} title={t("基本流程")}>
           {t(
-            "首页点击「开始扫描」，几秒钟扫出可再生缓存；进入「缓存汇总」按来源勾选子项，点击清理并在确认清单中核对总大小与文件数。"
+            "首页点击「开始扫描」，几秒钟扫出可再生缓存；在扫描结果中按来源勾选子项，点击清理并在确认清单中核对总大小与文件数。"
           )}
         </GuideSection>
         <GuideSection icon={Palette} title={t("颜色的含义")}>

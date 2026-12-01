@@ -72,6 +72,11 @@ func TestParsePSLine(t *testing.T) {
 	if info.StartTime != "3-02:11:45" || info.Command != "/usr/local/bin/claude --model opus" {
 		t.Errorf("start/cmd wrong: %+v", info)
 	}
+	// ps 实际输出通常使用多个对齐空格，解析不能依赖单个空格。
+	info, ok = parsePSLine("bws    1234  567  2.5  40960  3-02:11:45  /usr/local/bin/claude --model opus")
+	if !ok || info.PID != 1234 || info.Command != "/usr/local/bin/claude --model opus" {
+		t.Errorf("aligned ps line was not parsed: %+v, ok=%v", info, ok)
+	}
 	// 表头与异常行必须被跳过。
 	if _, ok := parsePSLine("USER PID PPID %CPU RSS ELAPSED COMMAND"); ok {
 		t.Error("header line should be skipped")

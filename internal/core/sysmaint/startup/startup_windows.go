@@ -47,6 +47,7 @@ func Scan() ([]Item, error) {
 				Program:   e.command,
 				RunAtLoad: true,
 				Source:    src.source,
+				Kind:      "登录项",
 			}
 			if src.source == SourceSystem {
 				item.CanToggle = false
@@ -72,6 +73,7 @@ func Scan() ([]Item, error) {
 					RunAtLoad: true,
 					Source:    SourceUser,
 					CanToggle: false, // 一期只读
+					Kind:      "启动文件夹",
 				})
 			}
 		}

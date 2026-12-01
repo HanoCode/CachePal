@@ -19,6 +19,11 @@ includes:
   android: ./build/android/Taskfile.yml
 
 tasks:
+  check:style:
+    summary: Validates frontend style tokens and interaction rules
+    cmds:
+      - npm --prefix frontend run check:style
+
   build:
     summary: Builds the application
     cmds:

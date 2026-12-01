@@ -30,13 +30,15 @@ func applyAIExplanations(s *SummaryDTO, st *Settings) {
 		return
 	}
 	c := &explain.Client{
-		Provider:     st.AIProvider,
-		Endpoint:     st.AIEndpoint,
-		Model:        st.AIModel,
-		APIKey:       st.AIAPIKey,
-		Temperature:  st.AITemperature,
-		MaxTokens:    st.AIMaxTokens,
-		Timeout:      time.Duration(st.AITimeoutMs) * time.Millisecond,
+		Provider:    st.AIProvider,
+		Endpoint:    st.AIEndpoint,
+		Model:       st.AIModel,
+		APIKey:      st.AIAPIKey,
+		Reasoning:   st.AIReasoning,
+		Temperature: st.AITemperature,
+		MaxTokens:   st.AIMaxTokens,
+		Timeout:     time.Duration(st.AITimeoutMs) * time.Millisecond,
+		Headers:     explainHeaders(st.AICustomHeaders),
 	}
 	if c.Provider == "" {
 		c.Provider = "ollama"
@@ -56,12 +58,12 @@ func applyAIExplanations(s *SummaryDTO, st *Settings) {
 			}
 			item := &src.Items[j]
 			m := explain.AiExplainContext{
-				Name:      item.Name, Kind: item.Kind, Risk: item.Risk,
-				Category:  src.Category, SizeMB: item.SizeBytes >> 20, ItemCount: item.ItemCount,
-				Impact:    item.Impact, AgeDays: item.LastUsedDaysAgo,
+				Name: item.Name, Kind: item.Kind, Risk: item.Risk,
+				Category: src.Category, SizeMB: item.SizeBytes >> 20, ItemCount: item.ItemCount,
+				Impact: item.Impact, AgeDays: item.LastUsedDaysAgo,
 				// §2.2 结构化影响元数据同样是 metadata-only，可安全进入 AI prompt。
-				RebuildCost:       item.RebuildCost, RebuildCostNote: item.RebuildCostNote,
-				RequiresNetwork:   item.RequiresNetwork, Shared: item.Shared,
+				RebuildCost: item.RebuildCost, RebuildCostNote: item.RebuildCostNote,
+				RequiresNetwork: item.RequiresNetwork, Shared: item.Shared,
 				AffectsLoginState: item.AffectsLoginState, PostCleanHint: item.PostCleanHint,
 			}
 			var e explain.Explanation

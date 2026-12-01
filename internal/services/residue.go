@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/HanoCode/CachePal/internal/core/extras"
+	"github.com/HanoCode/CachePal/internal/core/sysmaint/uninstall"
 )
 
 // ResidueDTO is the frontend-facing leftover candidate. Selectable is always
@@ -28,6 +29,10 @@ func (t *TaskService) ListResidues() []ResidueDTO {
 	items := extras.AppResidues(context.Background(), homeDir())
 	out := make([]ResidueDTO, 0, len(items))
 	for _, r := range items {
+		// 用户标记「始终忽略」的 bundle 不再出现在残留清单中。
+		if uninstall.IsIgnoredOrphan(r.BundleID) {
+			continue
+		}
 		out = append(out, ResidueDTO{
 			Path: r.Path, Bundle: r.Bundle, BundleID: r.BundleID,
 			Risk: r.Risk, Selectable: false,

@@ -3,6 +3,7 @@ import { RefreshCw, Trash2 } from "lucide-react";
 import { Button } from "@/components/Button";
 import { Drawer } from "@/components/Drawer";
 import { EmptyState } from "@/components/EmptyState";
+import { ToolPageShell, toolEmptyClass, toolRowClass } from "@/components/ToolPageShell";
 import { useT } from "@/lib/i18n";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useToastStore } from "@/stores/toastStore";
@@ -24,6 +25,7 @@ export function RegistryView() {
   const [loading, setLoading] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [detail, setDetail] = useState<RegistryScan["entries"][number] | null>(null);
   const [deleting, setDeleting] = useState(false);
   // 删除完成后的短暂终态反馈（按钮/icon 过渡）
   const [, setJustDeleted] = useState(false);
@@ -79,112 +81,75 @@ export function RegistryView() {
     );
   }
 
-  return (
-    <div className="scroll-fade flex-1 overflow-auto p-6">
-      <div className="mb-4 flex items-center justify-between">
-        <div>
-          <h1 className="text-xl font-semibold">{tt("注册表清理")}</h1>
-          <p className="mt-0.5 text-xs text-text-muted">
-            {loading
-              ? tt("正在扫描…")
-              : tt("{n} 条残留 · 只扫文件关联，不碰系统关键区域", { n: entries.length })}
-          </p>
-        </div>
-                {/* 扫描过程态：扫描中显示点阵 + BrandMark 装饰 */}
+  return <>
+    <ToolPageShell
+      title={tt("注册表清理")}
+      subtitle={loading ? tt("正在扫描…") : tt("{n} 条残留 · 只扫文件关联，不碰系统关键区域", { n: entries.length })}
+      actions={<>
         {loading && (
-          <div className="flex items-center gap-1.5 mb-2 text-xs text-text-muted">
+          <div className="flex items-center gap-1.5 text-xs text-text-muted" aria-hidden="true">
             <BrandMark variant="sweep" size={14} />
-            <span className="loading-dot">.</span>
-            <span className="loading-dot">.</span>
-            <span className="loading-dot">.</span>
+            <span className="loading-dot">.</span><span className="loading-dot">.</span><span className="loading-dot">.</span>
           </div>
         )}
-
-        <div className="flex items-center gap-2">
-          <Button variant="secondary" icon={RefreshCw} size="sm" spinning={loading} disabled={loading} onClick={() => void load()}>
-            {tt("重新扫描")}
-          </Button>
-          <Button
-            variant="primary"
-            icon={Trash2}
-            size="sm"
-            disabled={selected.size === 0 || deleting}
-            onClick={() => setConfirmOpen(true)}
-          >
-            {tt("清理（{n}）", { n: selected.size })}
-          </Button>
+        <Button variant="secondary" icon={RefreshCw} size="sm" spinning={loading} disabled={loading} onClick={() => void load()}>{tt("重新扫描")}</Button>
+      </>}
+      toolbar={scan?.truncated ? <div className="w-full rounded-lg bg-surface-2 px-3 py-2 text-xs text-text-secondary">{tt("残留条目较多，清理后重新扫描可继续发现")}</div> : undefined}
+      footer={<>
+        <span className="text-xs text-text-muted">{tt("已选")} {selected.size} / {entries.length} {tt("条残留")}</span>
+        <Button variant="primary" icon={Trash2} disabled={selected.size === 0 || deleting} onClick={() => setConfirmOpen(true)}>{tt("清理（{n}）", { n: selected.size })}</Button>
+      </>}
+    >
+      {loading && <div className="flex items-center justify-center py-20 text-sm text-text-muted"><RefreshCw size={16} className="mr-2 animate-spin" />{tt("正在扫描…")}</div>}
+      {!loading && entries.map((e) => (
+        <div key={e.name} className={toolRowClass}>
+          <input
+            type="checkbox"
+            checked={selected.has(e.name)}
+            onChange={(ev) => setSelected((prev) => {
+              const next = new Set(prev);
+              if (ev.target.checked) next.add(e.name);
+              else next.delete(e.name);
+              return next;
+            })}
+            className="shrink-0"
+            aria-label={e.name}
+          />
+          <button type="button" onClick={() => setDetail(e)} className="min-w-0 flex-1 text-left">
+            <span className="block truncate font-medium">{e.name}</span>
+            <span className="mt-1 block truncate text-xs text-text-muted">{e.issue}</span>
+            <code className="mt-0.5 block truncate font-mono text-2xs text-text-secondary">{e.path}</code>
+          </button>
+          {(e.relatedPaths?.length ?? 0) > 0 && (
+            <span className="shrink-0 text-2xs text-text-muted">{tt("关联 {n} 键", { n: e.relatedPaths!.length + 1 })}</span>
+          )}
         </div>
-      </div>
-
-      {scan?.truncated && (
-        <div className="mb-3 rounded-lg bg-surface-2 px-4 py-2.5 text-xs text-text-secondary">
-          {tt("残留条目较多，清理后重新扫描可继续发现")}
-        </div>
-      )}
-
-      <div className="card divide-y divide-border/60 overflow-hidden">
-        {entries.map((e) => (
-          <label key={e.name} className="flex min-h-[var(--row-h-lg)] cursor-pointer items-center gap-4 px-5 py-3.5">
-            <input
-              type="checkbox"
-              checked={selected.has(e.name)}
-              onChange={(ev) =>
-                setSelected((prev) => {
-                  const next = new Set(prev);
-                  if (ev.target.checked) next.add(e.name);
-                  else next.delete(e.name);
-                  return next;
-                })
-              }
-              className="shrink-0"
-              aria-label={e.name}
-            />
-            <span className="min-w-0 flex-1">
-              <span className="block truncate font-medium">{e.name}</span>
-              <span className="mt-0.5 block truncate text-2xs text-text-muted">{e.issue}</span>
-              <code className="mt-0.5 block truncate font-mono text-2xs text-text-secondary">{e.path}</code>
-            </span>
-            {(e.relatedPaths?.length ?? 0) > 0 && (
-              <span className="shrink-0 text-2xs text-text-muted">
-                {tt("关联 {n} 键", { n: e.relatedPaths!.length + 1 })}
-              </span>
-            )}
-          </label>
-        ))}
-        {entries.length === 0 && !loading && (
-          <div className="px-5 py-10 text-center text-sm text-text-muted">
-            {tt("未发现文件关联残留")}
+      ))}
+      {!loading && entries.length === 0 && <div className={toolEmptyClass()}>{tt("未发现文件关联残留")}</div>}
+    </ToolPageShell>
+    <Drawer open={detail !== null} onClose={() => setDetail(null)} title={tt("注册表条目详情")}>
+      {detail && <div className="space-y-5"><div><h2 className="text-lg font-semibold">{detail.name}</h2><p className="mt-1 text-sm text-text-muted">{detail.issue}</p></div><dl className="space-y-3 text-sm"><div><dt className="text-xs text-text-muted">{tt("注册表路径")}</dt><dd className="mt-1 break-all rounded bg-surface-2 px-2.5 py-2 font-mono text-xs">{detail.path}</dd></div><div><dt className="text-xs text-text-muted">{tt("关联程序")}</dt><dd className="mt-1 break-all text-text-secondary">{detail.associatedPath || tt("未提供")}</dd></div></dl>{(detail.relatedPaths?.length ?? 0) > 0 && <div><h3 className="mb-2 text-xs text-text-muted">{tt("关联键")}</h3><div className="space-y-2">{detail.relatedPaths?.map((path) => <code key={path} className="block break-all rounded bg-surface-2 px-2.5 py-2 text-2xs">{path}</code>)}</div></div>}</div>}
+    </Drawer>
+    {/* 确认抽屉：备份先行说明 + 勾选清单（destructive 语义由文案与描边按钮承担）。 */}
+    <Drawer open={confirmOpen} onClose={() => setConfirmOpen(false)} title={tt("确认清理注册表条目")}>
+      <div className="flex min-h-0 flex-1 flex-col">
+        <div className="min-h-0 flex-1 overflow-auto px-5 py-4">
+          <div className="mb-3 rounded-lg bg-redownload-soft px-3 py-2 text-xs text-redownload">
+            {tt("注册表键无法进回收站：删除前会先导出 .reg 备份，备份失败将拒绝删除。如需恢复，双击备份文件即可。")}
           </div>
-        )}
-      </div>
-
-      {/* 确认抽屉：备份先行说明 + 勾选清单（destructive 语义由文案与描边按钮承担）。 */}
-      <Drawer open={confirmOpen} onClose={() => setConfirmOpen(false)} title={tt("确认清理注册表条目")}>
-        <div className="flex min-h-0 flex-1 flex-col">
-          <div className="min-h-0 flex-1 overflow-auto px-5 py-4">
-            <div className="mb-3 rounded-lg bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-400">
-              {tt(
-                "注册表键无法进回收站：删除前会先导出 .reg 备份，备份失败将拒绝删除。如需恢复，双击备份文件即可。",
-              )}
+          {selectedEntries.map((e) => (
+            <div key={e.name} className="border-b border-border/60 py-3">
+              <div className="text-sm font-medium">{e.name}</div>
+              <code className="mt-0.5 block truncate font-mono text-2xs text-text-muted">{e.path}</code>
+              <div className="mt-0.5 truncate text-2xs text-text-muted">{e.issue}</div>
             </div>
-            {selectedEntries.map((e) => (
-              <div key={e.name} className="border-b border-border/60 py-3">
-                <div className="text-sm font-medium">{e.name}</div>
-                <code className="mt-0.5 block truncate font-mono text-2xs text-text-muted">{e.path}</code>
-                <div className="mt-0.5 truncate text-2xs text-text-muted">{e.issue}</div>
-              </div>
-            ))}
-          </div>
-          <div className="flex justify-end gap-2 border-t border-border px-5 py-4">
-            <Button variant="ghost" onClick={() => setConfirmOpen(false)}>
-              {tt("取消")}
-            </Button>
-            <Button variant="primary" icon={Trash2} disabled={deleting} onClick={() => void runDelete()}>
-              {tt("备份并删除（{n}）", { n: selectedEntries.length })}
-            </Button>
-          </div>
+          ))}
         </div>
-      </Drawer>
-    </div>
-  );
+        <div className="flex justify-end gap-2 border-t border-border px-5 py-4">
+          <Button variant="ghost" onClick={() => setConfirmOpen(false)}>{tt("取消")}</Button>
+          <Button variant="primary" icon={Trash2} disabled={deleting} onClick={() => void runDelete()}>{tt("备份并删除（{n}）", { n: selectedEntries.length })}</Button>
+        </div>
+      </div>
+    </Drawer>
+  </>;
 }

@@ -6,6 +6,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -33,7 +34,11 @@ type TaskService struct {
 	// Settings 由 app.go 注入；Scan/Clean 每次读取最新值，
 	// 使 keepRecentDays / confirmPolicy / defaultMethod / customRulesDir
 	// 等设置即时生效，无需重启。
-	Settings *SettingsService
+	Settings     *SettingsService
+	Uninstall    *UninstallService
+	LargeFiles   *LargeFilesService
+	Duplicates   *DuplicatesService
+	DiskAnalysis *DiskAnalysisService
 
 	mu       sync.Mutex
 	executor clean.Executor
@@ -77,6 +82,8 @@ func (t *TaskService) ServiceStartup(ctx context.Context, _ application.ServiceO
 	t.executor = clean.NewLocalWithVetoer(newPolicyFor(t.settings()), bin, t.guard)
 	t.taskRuns = map[string][]clean.Result{}
 	t.activeCleanTasks = map[string]bool{}
+	// 恢复上次进程内的深度清理历史；其余模块历史由各自服务在启动时加载。
+	t.history = loadCleanHistory()
 	go t.autoScanLoop(ctx)
 	go t.autoCleanLoop(ctx)
 	return nil
@@ -224,9 +231,11 @@ const (
 
 // ScanProgressDTO is one streaming progress tick for a scan run.
 type ScanProgressDTO struct {
-	Current string `json:"current"` // rule name just measured
-	Done    int    `json:"done"`
-	Total   int    `json:"total"`
+	Current      string `json:"current"` // rule name just measured
+	Done         int    `json:"done"`
+	Total        int    `json:"total"`
+	FilesChecked int    `json:"filesChecked"`
+	BytesScanned int64  `json:"bytesScanned"`
 }
 
 // CleanProgressDTO is one streaming tick for a clean run: the item being
@@ -317,9 +326,9 @@ func (t *TaskService) Scan() (SummaryDTO, error) {
 	reg = t.applySystemFilter(reg)
 	reg = t.applyCategoryScope(reg)
 	policy := newPolicyFor(t.settings())
-	scanner := scan.New(reg, policy, homeDir()).WithProgress(func(done, total int, name string) {
-		t.updateScanProgress(run, done, total)
-		t.emit(EventScanProgress, ScanProgressDTO{Current: name, Done: done, Total: total})
+	scanner := scan.New(reg, policy, homeDir()).WithProgress(func(p scan.Progress) {
+		t.updateScanProgress(run, p.Done, p.Total)
+		t.emit(EventScanProgress, ScanProgressDTO{Current: p.Current, Done: p.Done, Total: p.Total, FilesChecked: p.FilesChecked, BytesScanned: p.BytesScanned})
 	})
 	// keepRecentDays：最近 N 天内使用过的缓存不推荐清理（0 = 不过滤）。
 	// minItemMB / maxItemMB：候选大小筛选（0 = 不限）。
@@ -588,6 +597,7 @@ func (t *TaskService) Clean(ids []string, confirmMeasureOnly bool) CleanResultDT
 		Results:        result.Results,
 		Undoable:       movedCount > 0,
 	}}, t.history...)
+	saveCleanHistory(t.history)
 	t.mu.Unlock()
 
 	t.emit(EventCleanDone, result)
@@ -640,6 +650,23 @@ func (t *TaskService) GetHistory() []HistoryDTO {
 		if err != nil || !ts.Before(cutoff) {
 			out = append(out, h)
 		}
+	}
+	if t.Uninstall != nil {
+		out = append(out, t.Uninstall.History()...)
+	}
+	// 大文件清理与重复文件清理（系统维护模块）的历史同样并入统一时间线。
+	if t.LargeFiles != nil {
+		out = append(out, t.LargeFiles.History()...)
+	}
+	if t.Duplicates != nil {
+		out = append(out, t.Duplicates.History()...)
+	}
+	// 磁盘空间分析的删除记录也并入「空间变化历史」。
+	if t.DiskAnalysis != nil {
+		out = append(out, t.DiskAnalysis.History()...)
+	}
+	if t.Uninstall != nil || t.LargeFiles != nil || t.Duplicates != nil || t.DiskAnalysis != nil {
+		sort.SliceStable(out, func(i, j int) bool { return out[i].StartedAt > out[j].StartedAt })
 	}
 	return out
 }

@@ -54,6 +54,30 @@ func Run(assets embed.FS) {
 	application.RegisterEvent[services.CleanProgressDTO]("task:clean:start")
 	application.RegisterEvent[services.CleanProgressDTO]("task:clean:item")
 	application.RegisterEvent[services.CleanResultDTO]("task:clean:done")
+	application.RegisterEvent[services.AiExplainDeltaDTO]("ai:explain:delta")
+	application.RegisterEvent[services.AiExplainDoneDTO]("ai:explain:done")
+	application.RegisterEvent[services.UninstallScanProgressDTO]("sysmaint:uninstall:start")
+	application.RegisterEvent[services.UninstallScanProgressDTO]("sysmaint:uninstall:error")
+	application.RegisterEvent[services.UninstallScanProgressDTO]("sysmaint:uninstall:done")
+	application.RegisterEvent[services.UninstallScanItemDTO]("sysmaint:uninstall:item")
+	application.RegisterEvent[services.UninstallScanDoneDTO]("sysmaint:uninstall:complete")
+	// 应用更新：扫描进度、逐条结果与结束。
+	application.RegisterEvent[services.AppUpdateProgressDTO]("appmgr:updates:start")
+	application.RegisterEvent[services.AppUpdateItemDTO]("appmgr:updates:item")
+	application.RegisterEvent[services.AppUpdateDoneDTO]("appmgr:updates:done")
+	// 磁盘空间分析：进度（100ms 节流）与结束（结果经 Result(scanID) 拉取）。
+	application.RegisterEvent[services.FileCleanProgressDTO]("sysmaint:diskanalysis:progress")
+	application.RegisterEvent[services.DiskScanDoneDTO]("sysmaint:diskanalysis:done")
+	// 大文件清理与重复文件清理：start/progress/error 用统一进度载荷；
+	// done 用各自的结果 DTO（会话由服务按 scanID 保存，前端按需 Filter/分页）。
+	application.RegisterEvent[services.FileCleanProgressDTO]("sysmaint:largefiles:start")
+	application.RegisterEvent[services.FileCleanProgressDTO]("sysmaint:largefiles:progress")
+	application.RegisterEvent[services.FileCleanProgressDTO]("sysmaint:largefiles:error")
+	application.RegisterEvent[services.LargeFilesResultDTO]("sysmaint:largefiles:done")
+	application.RegisterEvent[services.FileCleanProgressDTO]("sysmaint:duplicates:start")
+	application.RegisterEvent[services.FileCleanProgressDTO]("sysmaint:duplicates:progress")
+	application.RegisterEvent[services.FileCleanProgressDTO]("sysmaint:duplicates:error")
+	application.RegisterEvent[services.DuplicatesResultDTO]("sysmaint:duplicates:done")
 
 	// Create a new Wails application by providing the necessary options.
 	// 'Name' and 'Description' are application metadata.
@@ -62,14 +86,24 @@ func Run(assets embed.FS) {
 	// Settings 先构造并注入 TaskService：清理/扫描行为（删除方式、确认策略、
 	// 保留天数、自定义规则目录）由设置驱动，每次 Scan/Clean 读取最新值。
 	settingsSvc := &services.SettingsService{}
-	taskSvc := &services.TaskService{Settings: settingsSvc}
+	uninstallSvc := &services.UninstallService{Settings: settingsSvc}
+	appUpdatesSvc := &services.AppUpdatesService{Settings: settingsSvc}
+	largeFilesSvc := &services.LargeFilesService{Settings: settingsSvc}
+	dupSvc := &services.DuplicatesService{Settings: settingsSvc}
+	taskSvc := &services.TaskService{Settings: settingsSvc, Uninstall: uninstallSvc, LargeFiles: largeFilesSvc, Duplicates: dupSvc}
 	skillsSvc := &services.SkillsService{Settings: settingsSvc}
+	aiAgentsSvc := &services.AIAgentsService{}
 	updateSvc := &services.UpdateService{Settings: settingsSvc}
 	processSvc := &services.ProcessService{Settings: settingsSvc}
 	startupSvc := &services.StartupService{Settings: settingsSvc}
-	uninstallSvc := &services.UninstallService{Settings: settingsSvc}
 	slimSvc := &services.SlimService{Settings: settingsSvc}
 	registrySvc := &services.RegistryService{Settings: settingsSvc}
+	optimizationSvc := &services.SystemOptimizationService{Settings: settingsSvc}
+	diskSvc := &services.DiskAnalysisService{Settings: settingsSvc}
+	aiExplainSvc := services.NewAiExplainService(settingsSvc)
+	// 磁盘分析历史并入 TaskService.GetHistory 的统一「空间变化历史」时间线。
+	taskSvc.DiskAnalysis = diskSvc
+	statusSvc := services.NewSystemStatusService()
 	panelSvc := &PanelService{}
 
 	// 主窗口在下方创建；单实例回调需要引用它，故先声明。
@@ -86,11 +120,19 @@ func Run(assets embed.FS) {
 		Services: []application.Service{
 			application.NewService(taskSvc),
 			application.NewService(skillsSvc),
+			application.NewService(aiAgentsSvc),
 			application.NewService(processSvc),
 			application.NewService(startupSvc),
 			application.NewService(uninstallSvc),
+			application.NewService(appUpdatesSvc),
+			application.NewService(largeFilesSvc),
+			application.NewService(dupSvc),
 			application.NewService(slimSvc),
 			application.NewService(registrySvc),
+			application.NewService(optimizationSvc),
+			application.NewService(diskSvc),
+			application.NewService(aiExplainSvc),
+			application.NewService(statusSvc),
 			application.NewService(settingsSvc),
 			application.NewService(updateSvc),
 			application.NewService(panelSvc),

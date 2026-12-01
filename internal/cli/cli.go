@@ -51,6 +51,10 @@ func Main(args []string) int {
 		return cmdUndo(args[1:])
 	case "skills":
 		return cmdSkills(args[1:])
+	case "large-files":
+		return cmdLargeFiles(args[1:])
+	case "dupes":
+		return cmdDupes(args[1:])
 	case "schema":
 		return cmdSchema()
 	case "version":
@@ -75,6 +79,8 @@ Usage:
   cachepal undo <task-id> [--yes]  撤销一次崩溃中断的清理（缺省 dry-run）
   cachepal skills list [--dirs a,b]  列出各 AI 工具技能目录中的技能（只读）
   cachepal skills trash --paths p1,p2 --yes  把技能移入系统回收站（--yes 才真正执行）
+  cachepal large-files [--roots a,b] [--min-mb 100]  只读扫描大文件（≥50MB 硬下限）
+  cachepal dupes [--roots a,b] [--min-kb 200]  只读检测重复文件（两段哈希，只报告不删除）
   cachepal schema                 输出命令面 schema
   cachepal version
 
@@ -248,6 +254,8 @@ func cmdSchema() int {
 			{"name": "undo", "args": []string{"<task-id>", "--yes"}, "desc": "撤销一次清理（从崩溃恢复台账还原回收站条目）；缺省 dry-run；删除路径唯一，复用 Executor.Undo"},
 			{"name": "skills list", "args": []string{"--dirs <目录，逗号分隔>", "--home <目录>"}, "desc": "列出各 AI 工具技能目录中的技能；--dirs 缺省读取设置"},
 			{"name": "skills trash", "args": []string{"--paths <路径，逗号分隔>", "--yes"}, "desc": "把技能移入系统回收站；缺省 dry-run；只接受技能清单中的条目"},
+			{"name": "large-files", "args": []string{"--roots <目录，逗号分隔>", "--min-mb <MB>", "--limit <条数>"}, "desc": "只读扫描大文件（遍历保留 ≥50MB 候选，阈值重过滤不重扫）；范围缺省读取设置 largeFilesRoots"},
+			{"name": "dupes", "args": []string{"--roots <目录，逗号分隔>", "--min-kb <KB>"}, "desc": "只读检测重复文件（大小分组→硬链接去重→采样→全量 sha256，按保留一份可释放量排序）；范围缺省读取设置 duplicateFilesRoots"},
 			{"name": "schema", "args": []string{}, "desc": "输出本 schema"},
 		},
 	})

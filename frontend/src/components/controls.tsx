@@ -208,12 +208,14 @@ export function TextField({
   label,
   type = "text",
   placeholder,
+  className = "",
 }: {
   value: string;
   onChange: (v: string) => void;
   label: string;
   type?: "text" | "password";
   placeholder?: string;
+  className?: string;
 }) {
   return (
     <input
@@ -222,7 +224,7 @@ export function TextField({
       value={value}
       placeholder={placeholder}
       onChange={(e) => onChange(e.target.value)}
-      className="focus-ring interactive h-[var(--control-h)] w-48 rounded-lg border border-border bg-surface px-3 text-sm text-text shadow-sm transition-[border-color,box-shadow] duration-150 placeholder:text-text-muted focus:border-border-strong focus:shadow-[0_0_0_3px_var(--accent-soft)]"
+      className={`focus-ring interactive h-[var(--control-h)] w-48 rounded-lg border border-border bg-surface px-3 text-sm text-text shadow-sm transition-[border-color,box-shadow] duration-150 placeholder:text-text-muted focus:border-border-strong focus:shadow-[0_0_0_3px_var(--accent-soft)] ${className}`}
     />
   );
 }

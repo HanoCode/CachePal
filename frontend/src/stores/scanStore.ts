@@ -3,6 +3,7 @@ import { create } from "zustand";
 import { Events } from "@wailsio/runtime";
 import type { AgentStats, DiskInfo, ScanState, ScanSummary } from "@/services/types";
 import { fetchAgents, fetchDisk, fetchLastScan, fetchScanSummary } from "@/services/api";
+import { openPrivacySettings } from "@/services/api";
 
 /**
  * Mirrors the backend task state machine (§6). The backend TaskService is the
@@ -15,6 +16,8 @@ export interface ScanProgress {
   current: string;
   done: number;
   total: number;
+  filesChecked: number;
+  bytesScanned: number;
 }
 
 interface ScanStore {
@@ -30,10 +33,16 @@ interface ScanStore {
   error: string | null;
   /** 用户收起进度面板后为 true：扫描继续，但结果页面保持可见。 */
   background: boolean;
+  permissionPrompt: boolean;
+  permissionPaths: number;
+  dismissPermissionPrompt: () => void;
+  openPermissionSettings: () => Promise<void>;
 
   startScan: () => Promise<void>;
   /** 启动时读取持久化结果并回填；扫描中/已有结果时不覆盖。 */
   loadLastScan: () => Promise<void>;
+  /** 强制从持久化快照恢复上次扫描结果（深度清理页「上次扫描」历史入口）。 */
+  restoreLastScan: () => Promise<boolean>;
   loadDisk: () => Promise<void>;
   loadAgents: () => Promise<void>;
   setBackground: (v: boolean) => void;
@@ -51,6 +60,8 @@ export const useScanStore = create<ScanStore>((set, get) => ({
   startedAt: null,
   error: null,
   background: false,
+  permissionPrompt: false,
+  permissionPaths: 0,
 
   /** 启动恢复上次结果；若扫描已开始或已有结果则跳过，避免覆盖新数据。 */
   loadLastScan: async () => {
@@ -62,6 +73,18 @@ export const useScanStore = create<ScanStore>((set, get) => ({
       }
     } catch {
       // 文件缺失/损坏时保持空态，不影响本次启动。
+    }
+  },
+
+  /** 深度清理页历史入口：从持久化快照恢复上次扫描结果，强制覆盖当前状态。 */
+  restoreLastScan: async () => {
+    try {
+      const saved = await fetchLastScan();
+      if (!saved) return false;
+      set({ summary: saved, state: "done", progress: null, error: null, background: false });
+      return true;
+    } catch {
+      return false;
     }
   },
 
@@ -84,7 +107,7 @@ export const useScanStore = create<ScanStore>((set, get) => ({
         const raw = e?.data ?? e;
         const d = Array.isArray(raw) ? raw[0] : raw;
         if (!d || typeof d.current !== "string") return;
-        set({ progress: { current: d.current, done: d.done ?? 0, total: d.total ?? 0 } });
+        set({ progress: { current: d.current, done: d.done ?? 0, total: d.total ?? 0, filesChecked: d.filesChecked ?? 0, bytesScanned: d.bytesScanned ?? 0 } });
       });
       // Backend emits task:error on failed scans (including background/protocol
       // scans with no awaiting promise). Surface the message instead of swallowing it.
@@ -96,7 +119,7 @@ export const useScanStore = create<ScanStore>((set, get) => ({
       });
     }
 
-    set({ state: "scanning", error: null, background: false, startedAt: Date.now(), progress: { current: t("准备中…"), done: 0, total: 0 } });
+    set({ state: "scanning", error: null, background: false, startedAt: Date.now(), progress: { current: t("准备中…"), done: 0, total: 0, filesChecked: 0, bytesScanned: 0 } });
     try {
       // The summary and the agents breakdown come from the SAME scan; fetch
       // them in parallel so a slow/failing agents call can't leave the UI
@@ -108,10 +131,12 @@ export const useScanStore = create<ScanStore>((set, get) => ({
       if (!summary || summary.sources.length === 0) {
         // A failed scan now rejects above, so reaching here means a real,
         // successful scan that simply found no cache — show the honest empty state.
-        set({ summary, agents, error: null, background: false, state: "done", progress: null });
+        const denied = summary?.coverage?.permissionDenied ?? 0;
+        set({ summary, agents, error: null, background: false, state: "done", progress: null, permissionPrompt: denied > 0, permissionPaths: denied });
         return;
       }
-      set({ summary, agents, error: null, background: false, state: "done", progress: null });
+      const denied = summary?.coverage?.permissionDenied ?? 0;
+      set({ summary, agents, error: null, background: false, state: "done", progress: null, permissionPrompt: denied > 0, permissionPaths: denied });
     } catch (e) {
       // Go Scan now returns an error on failure, so a rejected promise means the
       // scan did not complete. Clear summary so Dashboard renders the error state
@@ -122,6 +147,8 @@ export const useScanStore = create<ScanStore>((set, get) => ({
         summary: null,
         progress: null,
         background: false,
+        permissionPrompt: false,
+        permissionPaths: 0,
       });
     }
   },
@@ -136,5 +163,11 @@ export const useScanStore = create<ScanStore>((set, get) => ({
   },
 
   setBackground: (v) => set({ background: v }),
+  dismissPermissionPrompt: () => set({ permissionPrompt: false }),
+  openPermissionSettings: async () => {
+    await openPrivacySettings();
+    // macOS applies TCC changes asynchronously; a later scan re-probes it.
+    set({ permissionPrompt: false });
+  },
   clearError: () => set({ error: null }),
 }));

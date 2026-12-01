@@ -1,5 +1,5 @@
 import { t } from "@/lib/i18n";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { useScrollFade } from "@/lib/useScrollFade";
 import { AnimatePresence, motion } from "motion/react";
 
@@ -9,6 +9,8 @@ import { AnimatePresence, motion } from "motion/react";
  *   在途中被抓取并反向，而不是播放固定关键帧。
  * - Enters and exits along the SAME path (from/to the right) — spatial consistency.
  * - Backdrop is subtle so the main list stays readable. Esc closes.
+ * - dismissible=false keeps an active operation visible; only its owning
+ *   workflow may close it. initialFocusSelector focuses the safe action.
  *
  * We animate transform/opacity only (compositor-friendly). AnimatePresence runs
  * the exit spring on unmount; `animate` starts from the live value on interrupt.
@@ -17,23 +19,33 @@ export function Drawer({
   open,
   onClose,
   title,
+  dismissible = true,
+  initialFocusSelector,
   children,
 }: {
   open: boolean;
   onClose: () => void;
   title: React.ReactNode;
+  dismissible?: boolean;
+  initialFocusSelector?: string;
   children: React.ReactNode;
 }) {
   const scrollRef = useScrollFade<HTMLDivElement>();
+  const focusRoot = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || !dismissible) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
+  }, [open, dismissible, onClose]);
+
+  useEffect(() => {
+    if (!open || !initialFocusSelector) return;
+    focusRoot.current?.querySelector<HTMLElement>(initialFocusSelector)?.focus();
+  }, [open, initialFocusSelector]);
 
   return (
     <AnimatePresence>
@@ -42,7 +54,7 @@ export function Drawer({
           {/* Scrim: dim to focus. Fades with the panel. */}
           <motion.div
             className="absolute inset-0 bg-black/30"
-            onClick={onClose}
+            onClick={dismissible ? onClose : undefined}
             aria-hidden="true"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
@@ -66,23 +78,25 @@ export function Drawer({
           >
             <header className="flex h-12 shrink-0 items-center justify-between border-b border-border px-4">
               <h2 className="text-sm font-semibold">{title}</h2>
-              <button
-                type="button"
-                onClick={onClose}
-                aria-label={t("关闭")}
-                className="icon-tilt focus-ring interactive rounded-lg p-1 text-text-secondary hover:bg-surface-2 hover:text-text"
-              >
-                <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
-                  <path
-                    d="M4 4l8 8M12 4l-8 8"
-                    stroke="currentColor"
-                    strokeWidth="1.5"
-                    strokeLinecap="round"
-                  />
-                </svg>
-              </button>
+              {dismissible && (
+                <button
+                  type="button"
+                  onClick={onClose}
+                  aria-label={t("关闭")}
+                  className="icon-tilt focus-ring interactive rounded-lg p-1 text-text-secondary hover:bg-surface-2 hover:text-text"
+                >
+                  <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+                    <path
+                      d="M4 4l8 8M12 4l-8 8"
+                      stroke="currentColor"
+                      strokeWidth="1.5"
+                      strokeLinecap="round"
+                    />
+                  </svg>
+                </button>
+              )}
             </header>
-            <div ref={scrollRef} className="scroll-fade flex-1 overflow-auto p-4">{children}</div>
+            <div ref={(node) => { focusRoot.current = node; scrollRef(node); }} className="scroll-fade flex-1 overflow-auto p-4">{children}</div>
 
           </motion.aside>
         </div>

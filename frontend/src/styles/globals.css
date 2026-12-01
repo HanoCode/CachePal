@@ -44,6 +44,14 @@
     --leading-tight: var(--leading-tight);
     --leading-normal: var(--leading-normal);
 
+    /* Semantic typography roles → utility-friendly tokens. */
+    --text-page-title: var(--text-page-title-size);
+    --text-section-title: var(--text-section-title-size);
+    --font-weight-page-title: var(--text-page-title-weight);
+    --font-weight-section-title: var(--text-section-title-weight);
+    --leading-page-title: var(--text-page-title-leading);
+    --leading-section-title: var(--text-section-title-leading);
+
     /* Control heights → h-{size} utilities. */
     --spacing-control-h-sm: var(--control-h-sm);
     --spacing-control-h: var(--control-h);
@@ -165,6 +173,173 @@
     }
 }
 
+/* Geometry invariant (enforced by scripts/check-style-system.mjs):
+   hover feedback may change color/border/shadow only — never position or size.
+   The brief :active press scale is kept: it uses `transform`, which does not
+   affect layout. Tailwind v4 registers these as custom properties, so reset
+   both the variables and the independent translate/scale properties. */
+@layer utilities {
+    :where(button, [role="button"]):hover {
+        --tw-translate-x: 0 !important;
+        --tw-translate-y: 0 !important;
+        --tw-translate-z: 0 !important;
+        translate: 0 0 !important;
+        scale: 1 !important;
+    }
+}
+
+/* ── PageShell / ResultWorkspace: one stable frame for every view state ──
+   Sizes come from the named --layout-* scale in tokens.css. The frame adds no
+   padding of its own, so existing views keep their own content spacing. */
+.page-shell {
+    display: flex;
+    min-width: 0;
+    min-height: 0;
+    flex: 1;
+    flex-direction: column;
+}
+.page-shell-header {
+    display: grid;
+    min-height: var(--layout-page-header-height);
+    grid-template-columns: minmax(0, 1fr) minmax(0, auto);
+    align-items: center;
+    gap: 14px;
+    flex: none;
+    padding-inline: var(--layout-page-padding-inline);
+}
+.page-shell-heading {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    justify-content: center;
+}
+.page-shell-title {
+    margin: 0;
+    overflow: hidden;
+    font-size: var(--text-page-title-size);
+    font-weight: var(--text-page-title-weight);
+    line-height: var(--text-page-title-leading);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.page-shell-subtitle {
+    margin: 6px 0 0;
+    font-size: var(--text-sm);
+    color: var(--text-muted);
+}
+.page-shell-actions {
+    display: flex;
+    min-height: 36px;
+    flex: none;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+}
+.page-shell-stage {
+    position: relative;
+    display: flex;
+    min-width: 0;
+    min-height: 0;
+    flex: 1;
+}
+.page-shell-content {
+    display: flex;
+    min-width: 0;
+    min-height: 0;
+    flex: 1;
+    flex-direction: column;
+    overflow-x: hidden;
+}
+.page-shell[data-content-width="readable"] .page-shell-content > *,
+.page-shell[data-content-width="wide"] .page-shell-content > * {
+    width: 100%;
+    margin-inline: auto;
+}
+.page-shell[data-content-width="readable"] .page-shell-content > * {
+    max-width: var(--layout-page-readable-width);
+}
+.page-shell[data-content-width="wide"] .page-shell-content > * {
+    max-width: var(--layout-page-wide-width);
+}
+.page-shell-footer {
+    display: flex;
+    min-height: var(--layout-action-bar-height);
+    flex: none;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 12px;
+}
+.result-workspace {
+    display: flex;
+    min-width: 0;
+    min-height: 0;
+    flex: 1;
+    flex-direction: column;
+}
+.result-workspace-summary {
+    flex: none;
+    border-bottom: 1px solid var(--border);
+}
+.result-workspace-toolbar {
+    display: flex;
+    height: var(--layout-workspace-toolbar-height);
+    min-height: var(--layout-workspace-toolbar-height);
+    flex: none;
+    align-items: center;
+    border-bottom: 1px solid var(--border);
+}
+.result-workspace-notice {
+    flex: none;
+    padding: 8px 16px;
+    background: var(--surface-2);
+    color: var(--text-muted);
+    font-size: var(--text-2xs);
+}
+.result-workspace-body {
+    display: flex;
+    min-width: 0;
+    min-height: 0;
+    flex: 1;
+    flex-direction: column;
+}
+
+/* 深度清理：参考磁盘工具的左右分屏，但沿用 CachePal 的 token 与风险语义。 */
+.deep-clean-page {
+    background: var(--surface);
+}
+.deep-clean-category {
+    border: 1px solid transparent;
+    transition: background var(--motion-fast) var(--motion-ease), border-color var(--motion-fast) var(--motion-ease);
+}
+.deep-clean-category:hover,
+.deep-clean-category:focus-visible {
+    background: var(--accent-soft);
+    border-color: color-mix(in srgb, var(--accent) 28%, transparent);
+}
+.deep-clean-list .card {
+    box-shadow: none;
+}
+@media (max-width: 860px) {
+    .deep-clean-sidebar {
+        width: 208px;
+    }
+}
+@media (max-width: 680px) {
+    .deep-clean-body {
+        flex-direction: column;
+        overflow: auto;
+    }
+    .deep-clean-sidebar {
+        width: 100%;
+        max-height: 180px;
+        border-right: 0;
+        border-bottom: 1px solid var(--border);
+    }
+    .deep-clean-list {
+        overflow: visible;
+    }
+}
+
 /* Large stat number: tight leading + negative tracking as it grows (§15).
    Pair with .tabular for equal-width digits. */
 @layer utilities {
@@ -172,6 +347,30 @@
         font-weight: 600;
         letter-spacing: -0.02em;
         line-height: 1.05;
+    }
+
+    /* Semantic typography roles — keep page/section/dialog titles consistent. */
+    .typo-page-title {
+        font-size: var(--text-page-title-size);
+        font-weight: var(--text-page-title-weight);
+        line-height: var(--text-page-title-leading);
+    }
+    .typo-section-title {
+        font-size: var(--text-section-title-size);
+        font-weight: var(--text-section-title-weight);
+        line-height: var(--text-section-title-leading);
+    }
+    .typo-body {
+        font-size: var(--text-body-size);
+        line-height: var(--leading-normal);
+    }
+    .typo-body-secondary {
+        font-size: var(--text-body-secondary-size);
+        line-height: var(--leading-normal);
+    }
+    .typo-meta {
+        font-size: var(--text-meta-size);
+        line-height: var(--leading-normal);
     }
 }
 
@@ -538,12 +737,12 @@
     pointer-events: none;
 }
 .startup-splash-title {
-    font-size: 22px;
+    font-size: var(--text-xl);
     font-weight: 700;
     letter-spacing: -.02em;
     color: var(--text);
 }
 .startup-splash-sub {
-    font-size: 13px;
+    font-size: var(--text-sm);
     color: var(--text-secondary);
 }

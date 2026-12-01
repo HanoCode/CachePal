@@ -47,8 +47,24 @@ func parsePSLine(line string) (Info, bool) {
 	if line == "" {
 		return Info{}, false
 	}
-	// 6 个分隔空格 → 7 列；args 里可能再有空白，SplitN 保底不丢行。
-	parts := strings.SplitN(line, " ", 7)
+	// ps 的列间空格数量不固定，不能按单个空格切分；args 里可能再有空白，
+	// 先取固定的前六列，再把剩余部分作为完整命令行。
+	parts := strings.Fields(line)
+	if len(parts) < 7 {
+		return Info{}, false
+	}
+	commandStart := 0
+	for i := 0; i < 6; i++ {
+		idx := strings.Index(line[commandStart:], parts[i])
+		if idx < 0 {
+			return Info{}, false
+		}
+		commandStart += idx + len(parts[i])
+	}
+	command := strings.TrimSpace(line[commandStart:])
+	if command == "" {
+		return Info{}, false
+	}
 	if len(parts) < 7 {
 		return Info{}, false
 	}
@@ -66,7 +82,7 @@ func parsePSLine(line string) (Info, bool) {
 		CPU:       cpu,
 		RSS:       rssKB * 1024,
 		StartTime: strings.TrimSpace(parts[5]),
-		Command:   strings.TrimSpace(parts[6]),
+		Command:   command,
 	}, true
 }
 

@@ -2,9 +2,13 @@ import { useEffect, useState } from "react";
 import { useScrollFade } from "@/lib/useScrollFade";
 import {
   History as HistoryIcon,
+  LayoutDashboard,
+  PackageOpen,
+  FileSearch,
+  Copy,
+  PieChart,
   Search,
   Trash2,
-  Check,
   SkipForward,
   XCircle,
   ChevronDown,
@@ -12,20 +16,30 @@ import {
   HardDriveDownload,
   Package,
   Timer,
+  Check,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { CleanRecord, ScanRecord } from "@/services/types";
 import { useScanStore } from "@/stores/scanStore";
+import { useTaskStore } from "@/stores/taskStore";
 import { useSettingsStore } from "@/stores/settingsStore";
-import { fetchScanHistory } from "@/services/api";
+import { fetchScanHistory, fetchHistory, clearSpaceHistory } from "@/services/api";
+import { showToast } from "@/stores/toastStore";
 import { SizeText } from "@/components/SizeText";
 import { formatBytes, formatCount, formatScanTime } from "@/lib/format";
 import { t } from "@/lib/i18n";
+import { OperationResultDetails } from "@/components/OperationResultDetails";
+import { ToolPageShell } from "@/components/ToolPageShell";
+import { Button } from "@/components/Button";
+import { Modal } from "@/components/Modal";
 
-const STATUS_META: Record<CleanRecord["results"][number]["status"], { icon: LucideIcon; cls: string; label: string }> = {
-  deleted: { icon: Check, cls: "text-regenerable", label: "已删除" },
-  skipped: { icon: SkipForward, cls: "text-text-muted", label: "跳过" },
-  failed: { icon: XCircle, cls: "text-destructive", label: "失败" },
+/** 记录来源模块的图标与名称，对应后端 HistoryDTO.Source。 */
+const SOURCE_META: Record<NonNullable<CleanRecord["source"]>, { icon: LucideIcon; label: string }> = {
+  clean: { icon: LayoutDashboard, label: "深度清理" },
+  uninstall: { icon: PackageOpen, label: "应用卸载" },
+  largefiles: { icon: FileSearch, label: "大文件清理" },
+  duplicates: { icon: Copy, label: "重复文件清理" },
+  diskanalysis: { icon: PieChart, label: "磁盘空间分析" },
 };
 
 const METHOD_META: Record<CleanRecord["method"], { icon: LucideIcon; label: string }> = {
@@ -37,6 +51,7 @@ const METHOD_META: Record<CleanRecord["method"], { icon: LucideIcon; label: stri
 function HistoryRow({ record }: { record: CleanRecord }) {
   const [open, setOpen] = useState(false);
   const method = METHOD_META[record.method];
+  const source = SOURCE_META[record.source ?? "clean"];
   return (
     <div className="border-b border-border last:border-b-0">
       <button
@@ -53,7 +68,10 @@ function HistoryRow({ record }: { record: CleanRecord }) {
           </div>
         </div>
         <div className="min-w-0 flex-1 truncate text-sm text-text-secondary">
-          {record.sources.join(" · ")}
+          <span className="mr-2 inline-flex translate-y-px items-center gap-1 rounded-sm bg-surface-2 px-1.5 py-0.5 text-2xs text-text-secondary">
+            <source.icon size={10} /> {t(source.label)}
+          </span>
+          {record.sources.length > 0 ? record.sources.join(" · ") : t(source.label)}
         </div>
         <SizeText bytes={record.reclaimedBytes} className="w-28 text-right font-medium" />
         <div className="flex w-40 items-center justify-end gap-3 text-2xs text-text-muted">
@@ -70,18 +88,8 @@ function HistoryRow({ record }: { record: CleanRecord }) {
 
       {open && (
         <div className="bg-surface-2/50 px-4 pb-4 pt-2">
-          <div className="ml-6 space-y-1.5">
-            {record.results.map((r, i) => {
-              const meta = STATUS_META[r.status];
-              return (
-                <div key={i} className="flex items-center gap-2 text-xs">
-                  <meta.icon size={12} className={meta.cls} />
-                  <span className="w-48 text-text">{r.label}</span>
-                  <span className={`w-14 ${meta.cls}`}>{t(meta.label)}</span>
-                  {r.note && <span className="flex-1 text-text-muted">{r.note}</span>}
-                </div>
-              );
-            })}
+          <div className="ml-6">
+            <OperationResultDetails entries={record.results} />
           </div>
         </div>
       )}
@@ -129,86 +137,126 @@ export function HistoryView() {
   const scrollRef = useScrollFade<HTMLDivElement>();
   const { summary } = useScanStore();
   const settings = useSettingsStore((s) => s.settings);
-  const history: CleanRecord[] = summary ? summary.history ?? [] : [];
+  const task = useTaskStore();
+  // 统一「空间变化历史」：深度清理 + 应用卸载 + 大文件/重复文件/磁盘分析（后端聚合，最新在前）。
+  const [history, setHistory] = useState<CleanRecord[]>([]);
   const [scanHistory, setScanHistory] = useState<ScanRecord[]>([]);
+  const [clearOpen, setClearOpen] = useState(false);
+  const [clearing, setClearing] = useState(false);
 
-  // 扫描历史由后端持久化，进入页面时拉取一次；扫描完成后刷新。
-  useEffect(() => {
-    let alive = true;
-    fetchScanHistory().then((list) => {
-      if (alive) setScanHistory(list);
-    });
-    return () => {
-      alive = false;
-    };
-  }, [summary?.scannedAt]);
+  const reload = () => {
+    void fetchHistory().then(setHistory);
+    void fetchScanHistory().then(setScanHistory);
+  };
+
+  // 历史由后端持久化：进入页面拉取一次；清理完成（lastResult 变化）或扫描完成后刷新。
+  useEffect(reload, [task.lastResult?.taskId, summary?.scannedAt]);
 
   const totalReclaimed = history.reduce((a, r) => a + r.reclaimedBytes, 0);
   const totalCount = history.reduce((a, r) => a + r.deletedCount, 0);
 
+  const confirmClear = async () => {
+    setClearing(true);
+    try {
+      await clearSpaceHistory();
+      setHistory([]);
+      setClearOpen(false);
+      showToast(t("已清空空间变化历史"), "success");
+    } finally {
+      setClearing(false);
+    }
+  };
+
   return (
-    <div ref={scrollRef} className="scroll-fade flex-1 overflow-auto p-6">
-      <div className="mb-4 flex items-center justify-between">
-        <h1 className="text-xl font-semibold">{t("清理历史")}</h1>
-      </div>
-
-      {/* Summary cards */}
-      <div className="mb-5 grid grid-cols-3 gap-3">
-        <div className="card p-4">
-          <div className="mb-1 flex items-center gap-1.5 text-xs text-text-muted">
-            <HardDriveDownload size={12} /> {t("累计释放")}
+    <>
+      <ToolPageShell
+        title={t("空间变化历史")}
+        subtitle={t("累计 {n} 次清理 · 可展开查看逐项结果", { n: history.length })}
+        divided={false}
+        bodyRef={scrollRef}
+        actions={
+          history.length > 0 && (
+            <Button variant="ghost" size="sm" icon={Trash2} disabled={clearing} onClick={() => setClearOpen(true)}>
+              {t("清空历史")}
+            </Button>
+          )
+        }
+        footer={<>
+          <span className="text-xs text-text-muted">{t("累计释放")} {formatBytes(totalReclaimed)} · {t("累计清理")} {formatCount(totalCount)} {t("项")}</span>
+          <span className="hidden text-xs text-text-muted sm:inline">{t("点击记录展开逐项结果和失败原因")}</span>
+        </>}
+      >
+        <div className="p-5">
+        {/* Summary cards */}
+        <div className="mb-5 grid grid-cols-3 gap-3">
+          <div className="card p-4">
+            <div className="mb-1 flex items-center gap-1.5 text-xs text-text-muted">
+              <HardDriveDownload size={12} /> {t("累计释放")}
+            </div>
+            <div className="stat-number tabular text-2xl tabular-nums">{formatBytes(totalReclaimed)}</div>
           </div>
-          <div className="stat-number tabular text-2xl tabular-nums">{formatBytes(totalReclaimed)}</div>
-        </div>
-        <div className="card p-4">
-          <div className="mb-1 flex items-center gap-1.5 text-xs text-text-muted">
-            <Check size={12} /> {t("累计清理项")}
+          <div className="card p-4">
+            <div className="mb-1 flex items-center gap-1.5 text-xs text-text-muted">
+              <Check size={12} /> {t("累计清理项")}
+            </div>
+            <div className="stat-number tabular text-2xl tabular-nums">{formatCount(totalCount)}</div>
           </div>
-          <div className="stat-number tabular text-2xl tabular-nums">{formatCount(totalCount)}</div>
-        </div>
-        <div className="card p-4">
-          <div className="mb-1 flex items-center gap-1.5 text-xs text-text-muted">
-            <HistoryIcon size={12} /> {t("清理次数")}
+          <div className="card p-4">
+            <div className="mb-1 flex items-center gap-1.5 text-xs text-text-muted">
+              <HistoryIcon size={12} /> {t("清理次数")}
+            </div>
+            <div className="stat-number tabular text-2xl tabular-nums">{formatCount(history.length)}</div>
           </div>
-          <div className="stat-number tabular text-2xl tabular-nums">{formatCount(history.length)}</div>
         </div>
-      </div>
 
-      {/* Records */}
-      {history.length > 0 ? (
-        <div className="card overflow-hidden">
-          {history.map((r) => (
-            <HistoryRow key={r.id} record={r} />
-          ))}
-        </div>
-      ) : (
-        <div className="card flex h-40 items-center justify-center text-text-muted">
-          {t("还没有清理记录")}
-        </div>
-      )}
-      <p className="mt-3 text-xs text-text-muted">
-        {t("点击记录展开逐项结果和失败原因。这是你第二次信任 CachePal 的依据。")}
-      </p>
+        {/* Records：深度清理 / 应用卸载 / 大文件 / 重复文件 / 磁盘分析 */}
+        {history.length > 0 ? (
+          <div className="card overflow-hidden">
+            {history.map((r) => (
+              <HistoryRow key={`${r.id}-${r.startedAt}`} record={r} />
+            ))}
+          </div>
+        ) : (
+          <div className="card flex h-40 items-center justify-center text-text-muted">
+            {t("还没有清理记录")}
+          </div>
+        )}
+        <p className="mt-3 text-xs text-text-muted">
+          {t("点击记录展开逐项结果和失败原因。这是你第二次信任 CachePal 的依据。")}
+        </p>
 
-      {/* 扫描历史：每次成功扫描的记录，条数由设置控制 */}
-      <div className="mb-3 mt-8 flex items-center justify-between">
-        <h2 className="text-base font-semibold">{t("扫描历史")}</h2>
-        <span className="text-2xs text-text-muted">{t("保留最近 {n} 条", { n: settings.scanHistoryCount })}</span>
-      </div>
-      {scanHistory.length > 0 ? (
-        <div className="card overflow-hidden">
-          {scanHistory.map((s, i) => (
-            <ScanRow key={s.startedAt} record={s} latest={i === 0} />
-          ))}
+        {/* 扫描历史：每次成功扫描的记录，条数由设置控制 */}
+        <div className="mb-3 mt-8 flex items-center justify-between">
+          <h2 className="text-md font-semibold">{t("扫描历史")}</h2>
+          <span className="text-2xs text-text-muted">{t("保留最近 {n} 条", { n: settings.scanHistoryCount })}</span>
         </div>
-      ) : (
-        <div className="card flex h-28 items-center justify-center text-text-muted">
-          {t("还没有扫描记录")}
+        {scanHistory.length > 0 ? (
+          <div className="card overflow-hidden">
+            {scanHistory.map((s, i) => (
+              <ScanRow key={s.startedAt} record={s} latest={i === 0} />
+            ))}
+          </div>
+        ) : (
+          <div className="card flex h-28 items-center justify-center text-text-muted">
+            {t("还没有扫描记录")}
+          </div>
+        )}
+        <p className="mt-3 text-xs text-text-muted">
+          {t("每次扫描都会记录耗时与发现，条数可在设置的「清理」中调整。")}
+        </p>
         </div>
-      )}
-      <p className="mt-3 text-xs text-text-muted">
-        {t("每次扫描都会记录耗时与发现，条数可在设置的「清理」中调整。")}
-      </p>
-    </div>
+      </ToolPageShell>
+
+      {/* 清空确认：只删记录，不动文件。 */}
+      <Modal open={clearOpen} onClose={() => setClearOpen(false)} label={t("确认清空全部空间变化历史？")} width={440}>
+        <h2 className="text-lg font-semibold">{t("确认清空全部空间变化历史？")}</h2>
+        <p className="mt-3 text-sm text-text-secondary">{t("此操作只删除历史记录，不影响已清理的文件，且不可恢复。")}</p>
+        <p className="mt-1 text-sm text-text-muted">{t("共 {n} 条记录", { n: history.length })}</p>
+        <div className="mt-5 flex justify-end gap-2">
+          <Button variant="secondary" onClick={() => setClearOpen(false)}>{t("取消")}</Button>
+          <Button variant="danger" disabled={clearing} onClick={() => void confirmClear()}>{t("清空历史")}</Button>
+        </div>
+      </Modal>
+    </>
   );
 }

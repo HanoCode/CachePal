@@ -15,12 +15,19 @@
 
 # Agent-specific protected paths: config/session dirs and key files that must
 # never be deleted, even by a buggy rule. Merged and deduplicated with _shared.toml's
-# global list.
+# global list. These are hard-protect paths — always denied regardless of recency/reserve.
+#
+# ~.claude/projects and ~.codex/sessions are NOT here anymore.
+# They are governed by agent_deep.toml's needs_opt_in + reserve window + trash-first
+# deletion three-tier protection (see agent_deep.toml). Only the absolute
+# minimum config/credential basenames remain hard-protected.
+
+# Claude Code：只硬保护配置与凭据。会话/快照/旧版本不再整体保护，
+# 改由 agent_deep.toml 的 needs_opt_in + 保留窗口 + 回收站三层保护。
+# logs 子目录由规则可清理，因此不能整体保护 ~/.claude。
+# .credentials.json 另由 safety.ProtectedNames 按 basename 强制保护。
 protected = [
-  # Claude Code：只硬保护配置与凭据。会话/快照/旧版本不再整体保护，
-  # 改由 agent_deep.toml 的 needs_opt_in + 保留窗口 + 回收站三层保护。
-  # logs 子目录由规则可清理，因此不能整体保护 ~/.claude。
-  # .credentials.json 另由 safety.ProtectedNames 按 basename 强制保护。
+  # Claude Code：只硬保护配置与凭据
   "~/.claude/settings.json",
   "~/.claude/settings.json.bak",
   "~/.claude/keybindings.json",
@@ -41,6 +48,14 @@ protected = [
 
 # ---- Claude Code ----
 # Sessions and configuration live under ~/.claude; logs are regenerable.
+# ~/.claude/projects 和 ~/.claude/sessions 现在由 agent_deep.toml 的
+# needs_opt_in + 24h 保留窗口 + 回收站三层保护管理，默认不预选。
+#
+# 同理，~.codex/sessions 由 agent_deep.toml 管理。
+#
+# 要启用这些规则，请在设置中打开 "agentDeepClean"，或在扫描时显式勾选。
+# 启用后，每条规则默认均未勾选（risk sensitive/遗憾/确认），
+# 并受 24h 最近使用守卫 + 先移入回收站 + 显式开关 约束。
 
 [[rules]]
 id = "agent-claude-logs"

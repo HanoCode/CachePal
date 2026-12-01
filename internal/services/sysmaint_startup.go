@@ -16,6 +16,9 @@ type StartupItemDTO struct {
 	CanToggle   bool   `json:"canToggle"`   // 是否允许禁用/启用
 	Unknown     bool   `json:"unknown"`     // 状态不可得（锁定操作）
 	AppleSystem bool   `json:"appleSystem"` // com.apple.* / 系统程序
+	IconDataURL string `json:"iconDataUrl,omitempty"`
+	Arguments   string `json:"arguments,omitempty"`
+	Kind        string `json:"kind"`
 }
 
 // StartupListDTO 是清单响应；Denied 表示开关未启用（fail-closed）。
@@ -58,6 +61,9 @@ func (s *StartupService) List() StartupListDTO {
 			CanToggle:   it.CanToggle,
 			Unknown:     it.Unknown,
 			AppleSystem: it.AppleSystem,
+			IconDataURL: it.IconDataURL,
+			Arguments:   it.Arguments,
+			Kind:        it.Kind,
 		})
 	}
 	return StartupListDTO{Items: out}

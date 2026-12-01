@@ -103,7 +103,7 @@ export function HomeView({
               <Sparkles size={12} />
               {t("CachePal 缓存管家")}
             </span>
-            <h1 className="mt-3 text-2xl font-semibold leading-tight tracking-tight">
+            <h1 className="mt-3 text-lg font-semibold leading-tight tracking-tight">
               {t("看清每一份缓存，精准释放本地空间")}
             </h1>
             <p className="mt-2 max-w-xl text-xs leading-relaxed text-white/90">

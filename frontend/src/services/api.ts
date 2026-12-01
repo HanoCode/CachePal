@@ -5,15 +5,23 @@ import {
   type ItemKind,
   type Regenerability,
   type ScanRecord,
+  type ScanSkippedItem,
   type ScanSummary,
+  type OverviewSnapshot,
   type Settings,
   type SourceCategory,
 } from "./types";
 import {
   TaskService,
   SettingsService,
+  SystemOptimizationService,
+  SystemStatusService,
 } from "../../bindings/github.com/HanoCode/CachePal/internal/services";
 import type { SummaryDTO } from "../../bindings/github.com/HanoCode/CachePal/internal/services/models.js";
+import type {
+  MachineInfo,
+  Sample as SystemSample,
+} from "../../bindings/github.com/HanoCode/CachePal/internal/core/sysstatus/models.js";
 
 /**
  * Service boundary — backed by the real Go TaskService over Wails. The frontend
@@ -79,6 +87,19 @@ function toScanSummary(dto: SummaryDTO): ScanSummary {
     reclaimableBytes: dto.reclaimableBytes,
     scannedAt: dto.scannedAt,
     history: [],
+    coverage: dto.coverage
+      ? {
+          skippedCount: dto.coverage.skippedCount,
+          permissionDenied: dto.coverage.permissionDenied,
+          readErrors: dto.coverage.readErrors,
+          excluded: dto.coverage.excluded,
+          truncated: dto.coverage.truncated,
+          items: (dto.coverage.items ?? []).map((it) => ({
+            path: it.path,
+            reason: it.reason as ScanSkippedItem["reason"],
+          })),
+        }
+      : undefined,
   };
 }
 
@@ -112,6 +133,46 @@ export async function fetchScanSummary(): Promise<ScanSummary> {
   return toScanSummary(dto);
 }
 
+/** 系统状态：与菜单栏弹窗共用同一份后端采样，界面不做二次计算。 */
+export async function fetchSystemSnapshot(): Promise<SystemSample> {
+  return SystemStatusService.Snapshot();
+}
+
+export async function fetchMachineInfo(): Promise<MachineInfo> {
+  return SystemStatusService.MachineInfo();
+}
+
+export async function fetchOverview(): Promise<OverviewSnapshot> {
+  const dto = await TaskService.Overview();
+  return {
+    device: {
+      cpuPercent: dto.device?.cpuPercent ?? 0,
+      memoryPercent: dto.device?.memoryPercent ?? 0,
+      gpuPercent: dto.device?.gpuPercent ?? undefined,
+      cpuTemperatureC: dto.device?.cpuTemperatureC ?? undefined,
+      networkUploadBps: dto.device?.networkUploadBps ?? 0,
+      networkDownloadBps: dto.device?.networkDownloadBps ?? 0,
+      diskReadBps: dto.device?.diskReadBps ?? 0,
+      diskWriteBps: dto.device?.diskWriteBps ?? 0,
+      cpuAvailable: dto.device?.cpuAvailable ?? false,
+      memoryAvailable: dto.device?.memoryAvailable ?? false,
+      gpuAvailable: dto.device?.gpuAvailable ?? false,
+      temperatureAvailable: dto.device?.temperatureAvailable ?? false,
+      networkAvailable: dto.device?.networkAvailable ?? false,
+      diskIOAvailable: dto.device?.diskIOAvailable ?? false,
+    },
+    hardware: dto.hardware,
+    cleanup: dto.cleanup,
+    disk: {
+      label: dto.disk?.label ?? "系统盘",
+      totalBytes: dto.disk?.totalBytes ?? 0,
+      freeBytes: dto.disk?.freeBytes ?? 0,
+      reclaimableBytes: dto.disk?.reclaimableBytes ?? 0,
+    },
+    updatedAt: dto.updatedAt,
+  };
+}
+
 /** 上次成功扫描的结果（后端持久化文件）；null = 尚未扫描或文件不可用。 */
 export async function fetchLastScan(): Promise<ScanSummary | null> {
   const dto = await TaskService.LastScan();
@@ -143,6 +204,41 @@ export interface RuleInfo {
   impact: string;
   impactWarning?: string;
   paths: string[];
+  risk: string;
+  guide: string[];
+  noPathDelete: boolean;
+}
+
+export type OptimizationItem = {
+  id: string; category: string; risk: "standard" | "caution" | "high"; name: string;
+  description: string; optimized: boolean; available: boolean; requiresRestart: boolean; requiresElevation: boolean;
+};
+export type OptimizationCatalog = { scanId: string; platform: string; scannedAt: number; items: OptimizationItem[] };
+export type OptimizationChange = { id: string; target: "optimized" | "default" };
+export type OptimizationPresetMode = "unchanged" | "smart" | "performance" | "privacy";
+export type OptimizationPreset = { mode: OptimizationPresetMode | "manual"; ids: string[] };
+
+export async function fetchSystemOptimization(): Promise<OptimizationCatalog> {
+  const dto = await SystemOptimizationService.Scan();
+  return { scanId: dto.scanId, platform: dto.platform, scannedAt: dto.scannedAt, items: (dto.items ?? []).map((item) => ({
+    id: item.id, category: item.category, risk: item.risk as OptimizationItem["risk"], name: item.name,
+    description: item.description, optimized: item.optimized, available: item.available,
+    requiresRestart: item.requiresRestart, requiresElevation: item.requiresElevation,
+  })) };
+}
+
+/** 方案期望状态由后端计算（分类与基线语义在 core），前端只渲染草稿。 */
+export async function fetchSystemOptimizationPreset(scanId: string, mode: OptimizationPresetMode): Promise<OptimizationPreset> {
+  const dto = await SystemOptimizationService.Preset(scanId, mode);
+  return { mode: (dto.mode as OptimizationPreset["mode"]) ?? mode, ids: dto.ids ?? [] };
+}
+
+export async function prepareSystemOptimization(scanId: string, changes: OptimizationChange[]) {
+  return SystemOptimizationService.Prepare(scanId, changes);
+}
+
+export async function executeSystemOptimization(planId: string) {
+  return SystemOptimizationService.Execute(planId);
 }
 
 /** 当前生效的全部规则（内置 + 自定义目录），只读。 */
@@ -155,6 +251,9 @@ export async function fetchRules(): Promise<RuleInfo[]> {
     impact: r.impact,
     impactWarning: r.impactWarning || undefined,
     paths: r.paths ?? [],
+    risk: r.risk ?? "unknown",
+    guide: r.guide ?? [],
+    noPathDelete: r.noPathDelete === true,
   }));
 }
 
@@ -178,7 +277,16 @@ export async function fetchHistory(): Promise<CleanRecord[]> {
       note: r.note,
     })),
     undoable: h.undoable,
+    // 后端 Source 覆盖五个模块；空值（旧记录）回填为深度清理。
+    source: (["uninstall", "largefiles", "duplicates", "diskanalysis"].includes(h.source ?? "")
+      ? h.source
+      : "clean") as CleanRecord["source"],
   }));
+}
+
+/** 清空全部空间变化历史（只清记录，不触碰回收站或用户文件）。 */
+export async function clearSpaceHistory(): Promise<void> {
+  await TaskService.ClearSpaceHistory();
 }
 
 /** 扫描历史：每次成功扫描的记录（最新在前），条数由设置 scanHistoryCount 控制。 */
@@ -285,6 +393,7 @@ export const defaultSettings: Settings = {
   sessionArchiveMaxSessionsPerAgent: 10,
   sessionArchivePerAgent: { codex: 14, claude: 30 },
   skillsManagement: true,
+  skillsAutoCheckUpdates: true,
   skillDirs: [
     "~/.agents/skills",
     "~/.claude/skills",
@@ -299,6 +408,10 @@ export const defaultSettings: Settings = {
   largeFilesEnabled: false,
   largeFileMinMB: 100,
   largeFilesRoots: [],
+  duplicateFilesEnabled: false,
+  duplicateFileMinKB: 200,
+  duplicateFilesRoots: [],
+  duplicateKeeperRule: "shortestPath",
   similarPhotosEnabled: false,
   photoSimilarity: 0.92,
   photoScanLimit: 5000,
@@ -311,16 +424,19 @@ export const defaultSettings: Settings = {
   sysmaintUninstall: false,
   sysmaintRegistry: false,
   sysmaintSlim: false,
+  sysmaintDisk: false,
 
   aiExplain: false,
   aiProvider: "ollama",
   aiEndpoint: "http://127.0.0.1:11434",
   aiModel: "",
   aiAPIKey: "", // 用户提供的 API Key，仅发送到配置的 endpoint
-  aiTemperature: 0.2, // 0-2，解释类任务低温更稳定
-  aiMaxTokens: 512, // 单次响应上限，默认 512
+  aiReasoning: "default",
+  aiTemperature: null, // 服务商默认
+  aiMaxTokens: null, // 服务商默认
   aiTimeoutMs: 8000,
   aiBatchSize: 20,
+  aiCustomHeaders: [],
 
   refCheckEnabled: true,
   refCheckScope: "project",
@@ -384,6 +500,15 @@ import {
 import type {
   SkillsList,
   SkillTrashResult,
+  SkillOrigin,
+  SkillUpdate,
+  SkillVersion,
+  SkillInstallTarget,
+  SkillCatalogEntry,
+  SkillDiscoveryEntry,
+  SkillCatalogInstallResult,
+  SkillUpgradeRequest,
+  SkillUpgradeResult,
 } from "./types";
 
 /** 扫描技能目录，返回清单（skillsManagement 关闭时为空清单）。 */
@@ -407,6 +532,89 @@ export async function trashSkills(paths: string[]): Promise<SkillTrashResult> {
 /** 从回收站还原一次技能移除。 */
 export async function undoSkillTrash(taskId: string): Promise<boolean> {
   return SkillsService.Undo(taskId) as unknown as Promise<boolean>;
+}
+
+/** 技能根目录（可安装目标）。 */
+export async function listSkillInstallTargets(): Promise<SkillInstallTarget[]> {
+  return ((await SkillsService.ListSkillInstallTargets()) ?? []) as unknown as SkillInstallTarget[];
+}
+
+/** 浏览 GitHub 仓库中含 SKILL.md 的技能目录。 */
+export async function browseSkillRepository(repo: string, ref: string, subdir: string): Promise<SkillCatalogEntry[]> {
+  return ((await SkillsService.BrowseSkillRepository(repo, ref, subdir)) ?? []) as unknown as SkillCatalogEntry[];
+}
+
+/** 搜索 skills.sh。 */
+export async function searchSkillCatalog(query: string): Promise<SkillDiscoveryEntry[]> {
+  return ((await SkillsService.SearchSkillCatalog(query)) ?? []) as unknown as SkillDiscoveryEntry[];
+}
+
+/** 把选中的技能树安装到所选技能根目录。 */
+export async function installCatalogSkill(origin: SkillOrigin, dirs: string[]): Promise<SkillCatalogInstallResult[]> {
+  // 绑定模型的 remote/tree 为必填字符串；本地类型允许缺省，缺省时补空串。
+  const payload = { ...origin, remote: origin.remote ?? "", tree: origin.tree ?? "" };
+  return ((await SkillsService.InstallCatalogSkill(payload, dirs)) ?? []) as unknown as SkillCatalogInstallResult[];
+}
+
+/** 给现有技能目录绑定上游来源（内容保持原样）。 */
+export async function bindCatalogSkillSource(folder: string, origin: SkillOrigin): Promise<SkillUpdate> {
+  const payload = { ...origin, remote: origin.remote ?? "", tree: origin.tree ?? "" };
+  return (await SkillsService.BindCatalogSkillSource(folder, payload)) as unknown as SkillUpdate;
+}
+
+/** 列出保存的技能版本（folder 为空 = 全部）。 */
+export async function listSkillHistory(folder = ""): Promise<SkillVersion[]> {
+  return ((await SkillsService.ListSkillHistory(folder)) ?? []) as unknown as SkillVersion[];
+}
+
+/** 恢复一个技能版本到原始路径；路径被占用时需 replace 确认。 */
+export async function restoreSkillVersion(id: string, replace: boolean): Promise<void> {
+  await SkillsService.RestoreSkillVersion(id, replace);
+}
+
+/** 离线列出有来源的技能（不访问网络）。 */
+export async function listSkillOrigins(): Promise<SkillUpdate[]> {
+  return ((await SkillsService.ListSkillOrigins()) ?? []) as unknown as SkillUpdate[];
+}
+
+/** 检查技能更新。 */
+export async function checkSkillUpdates(): Promise<SkillUpdate[]> {
+  return ((await SkillsService.CheckSkillUpdates()) ?? []) as unknown as SkillUpdate[];
+}
+
+/** 升级技能到其来源。 */
+export async function upgradeSkills(reqs: SkillUpgradeRequest[]): Promise<SkillUpgradeResult[]> {
+  return ((await SkillsService.UpgradeSkills(reqs)) ?? []) as unknown as SkillUpgradeResult[];
+}
+
+/* ── AI 工具（AIAgentsService）─────────────────────────────────────────────── */
+
+import {
+  AIAgentsService,
+} from "../../bindings/github.com/HanoCode/CachePal/internal/services";
+import type {
+  AiAgentsList,
+  AiTrashResult,
+} from "./types";
+
+/** 扫描全部 AI agent：安装状态 + 可清理条目（含大小与风险）。 */
+export async function fetchAiAgents(): Promise<AiAgentsList> {
+  const dto = (await AIAgentsService.List()) as unknown as AiAgentsList;
+  return {
+    ...dto,
+    agents: (dto.agents ?? []).map((a) => ({ ...a, items: a.items ?? [] })),
+  };
+}
+
+/** 把勾选条目移入系统回收站；只接受已识别条目的绝对路径。 */
+export async function trashAiItems(paths: string[]): Promise<AiTrashResult> {
+  const dto = (await AIAgentsService.Trash(paths)) as unknown as AiTrashResult;
+  return { ...dto, items: dto.items ?? [] };
+}
+
+/** 从回收站还原一次 AI 工具清理。 */
+export async function undoAiTrash(taskId: string): Promise<boolean> {
+  return AIAgentsService.Undo(taskId) as unknown as Promise<boolean>;
 }
 
 /** macOS 完全磁盘访问权限状态（其他平台恒为 granted）。 */
@@ -438,14 +646,54 @@ export async function archiveSessions(paths: string[]) {
   return TaskService.ArchiveSessions(paths);
 }
 
+/** 会话同步配置（口令只回是否已设置）。 */
+export async function fetchSessionSyncConfig() {
+  return TaskService.GetSessionSyncConfig();
+}
+
+/** 保存会话同步配置；passphrase 为空表示沿用已有口令。 */
+export async function saveSessionSyncConfig(target: string, passphrase: string) {
+  return TaskService.SaveSessionSyncConfig(target, passphrase);
+}
+
+/** 会话同步状态：配置 + 本机/远端会话概况。 */
+export async function fetchSessionSyncStatus() {
+  return TaskService.SessionSyncStatus();
+}
+
+/** 推送本机会话到同步目录（增量，加密）。 */
+export async function sessionSyncPush() {
+  return TaskService.SessionSyncPush();
+}
+
+/** 从同步目录拉取本机没有的会话（只补缺，不覆盖）。 */
+export async function sessionSyncPull() {
+  return TaskService.SessionSyncPull();
+}
+
+
 /** 扫描趋势：7/30 天增长榜 + APFS 本地快照提示（只读，默认关）。 */
 export async function fetchScanTrend() {
   return TaskService.ScanTrend();
 }
 
 /** 卸载残留清单（默认关、只列不清、全部默认不勾）。 */
-export async function fetchResidues() {
-  return TaskService.ListResidues();
+/** 一条卸载残留（对齐 Go ResidueDTO）。risk: confirm=低风险 / review=需复核 / audit=仅审计不可清理。 */
+export interface AppResidue {
+  path: string;
+  bundle?: string;
+  bundleId?: string;
+  risk: "confirm" | "review" | "audit";
+  selectable: boolean;
+}
+
+export async function fetchResidues(): Promise<AppResidue[]> {
+  return ((await TaskService.ListResidues()) ?? []) as unknown as AppResidue[];
+}
+
+/** 清理用户勾选的卸载残留：一律进回收站、可撤销，返回卸载同款结果。 */
+export async function cleanResidues(paths: string[]): Promise<UninstallResult> {
+  return (await UninstallService.CleanResidues(paths)) as unknown as UninstallResult;
 }
 
 /** 清理前复查残留项是否已被重装；true 表示必须中止。 */
@@ -494,6 +742,8 @@ export interface ProcessInfo {
   rssBytes: number;
   startTime: string;
   user: string;
+  appName?: string;
+  iconDataUrl?: string;
   agentId?: string;
   agent?: string;
 }
@@ -503,6 +753,11 @@ export interface ProcessList {
   denied: boolean;
   current: string;
   items: ProcessInfo[];
+  error?: string;
+  page: number;
+  pageSize: number;
+  total: number;
+  pages: number;
 }
 
 /** 结束进程结果；needsConfirm=true 时带 agentId/agent 弹二次确认。 */
@@ -515,8 +770,8 @@ export interface KillOutcome {
 }
 
 /** 拉取进程清单（按 CPU 降序；sysmaintProcess 关闭时 denied=true）。 */
-export async function fetchProcesses(): Promise<ProcessList> {
-  const dto = (await ProcessService.List()) as unknown as ProcessList;
+export async function fetchProcesses(page = 1, pageSize = 25, query = ""): Promise<ProcessList> {
+  const dto = (await ProcessService.List(page, pageSize, query)) as unknown as ProcessList;
   return { ...dto, items: dto.items ?? [] };
 }
 
@@ -546,6 +801,9 @@ export interface StartupItem {
   canToggle: boolean;
   unknown: boolean;
   appleSystem: boolean;
+  iconDataUrl?: string;
+  arguments?: string;
+  kind: string;
 }
 
 /** 启动项清单响应；denied=true 表示 sysmaintStartup 未启用。 */
@@ -577,9 +835,21 @@ export interface InstalledApp {
   path: string;
   bundleId: string;
   version: string;
+  installedAt?: string;
+  lastUsedAt?: string;
   sizeBytes?: number;
+  iconDataUrl?: string;
+  detailsPending?: boolean;
   running: boolean;
+  runningKnown: boolean;
   protected: boolean;
+  metadataError?: string;
+  installSource?: string;
+  publisher?: string;
+  installLocation?: string;
+  uninstallGuide?: string[];
+  canUninstall: boolean;
+  uninstallMode: string;
   leftovers: AppLeftover[];
 }
 
@@ -588,11 +858,16 @@ export interface AppLeftover {
   path: string;
   location: string;
   kind: string; // bundle | name | group
+  confidence?: string;
+  reason?: string;
 }
 
 /** 应用清单响应；denied=true 表示 sysmaintUninstall 未启用。 */
 export interface AppList {
   denied: boolean;
+  supported: boolean;
+  platform: string;
+  error?: string;
   apps: InstalledApp[];
 }
 
@@ -615,10 +890,33 @@ export interface UninstallResult {
   items: UninstallItem[];
 }
 
+export interface OfficialUninstallResult {
+  taskId: string;
+  status: "started" | "completed" | "failed" | "unsupported";
+  exitCode: number;
+  note?: string;
+  startedAt: string;
+}
+
 /** 拉取已安装应用清单（含预发现残留；sysmaintUninstall 关闭时 denied=true）。 */
 export async function fetchInstalledApps(): Promise<AppList> {
   const dto = (await UninstallService.List()) as unknown as AppList;
   return { ...dto, apps: (dto.apps ?? []).map((a) => ({ ...a, leftovers: a.leftovers ?? [] })) };
+}
+
+export async function fetchCachedInstalledApps(): Promise<AppList> {
+  const dto = (await UninstallService.CachedList()) as unknown as AppList;
+  return { ...dto, apps: (dto.apps ?? []).map((a) => ({ ...a, leftovers: a.leftovers ?? [] })) };
+}
+
+/** 启动后台卸载扫描；结果通过 sysmaint:uninstall:* 事件流返回。 */
+export async function startUninstallScan(): Promise<string> {
+  return UninstallService.StartScan() as unknown as Promise<string>;
+}
+
+/** 取消后台卸载扫描。 */
+export async function cancelUninstallScan(): Promise<boolean> {
+  return UninstallService.CancelScan() as unknown as Promise<boolean>;
 }
 
 /** 按需统计应用/残留大小（前端点击时才取，避免清单阶段全量磁盘遍历）。 */
@@ -630,6 +928,11 @@ export async function appSize(path: string): Promise<number> {
 export async function uninstallApp(appPath: string, leftoverPaths: string[]): Promise<UninstallResult> {
   const dto = (await UninstallService.Uninstall(appPath, leftoverPaths)) as unknown as UninstallResult;
   return { ...dto, items: dto.items ?? [] };
+}
+
+/** 执行后端固定的官方卸载入口，前端不能传入命令或参数。 */
+export async function executeOfficialUninstall(appPath: string): Promise<OfficialUninstallResult> {
+  return UninstallService.ExecuteOfficialUninstall(appPath, true) as unknown as Promise<OfficialUninstallResult>;
 }
 
 /** 从回收站还原一次卸载。 */
@@ -723,4 +1026,438 @@ export async function scanRegistry(): Promise<RegistryScan> {
 /** 删除勾选条目：备份先行（失败整批拒绝），.reg 备份登记台账。 */
 export async function deleteRegistryEntries(names: string[]): Promise<RegistryDelete> {
   return RegistryService.Delete(names) as unknown as Promise<RegistryDelete>;
+}
+
+/* ── 大文件清理与重复文件清理（LargeFilesService / DuplicatesService，系统维护模块）── */
+
+import {
+  LargeFilesService,
+  DuplicatesService,
+} from "../../bindings/github.com/HanoCode/CachePal/internal/services";
+
+/** 前端侧大文件条目（对齐 Go LargeFileEntryDTO）。 */
+export interface LargeFileEntry {
+  name: string;
+  path: string;
+  parentPath: string;
+  size: number;
+  modified: string;
+}
+
+/** 大文件扫描结果；denied 未启用时服务返回空对象，这里以字段缺失兜底。 */
+export interface LargeFilesResult {
+  taskId: string;
+  roots: string[];
+  scannedAt: string;
+  minBytes: number;
+  totalBytes: number;
+  totalCount: number;
+  returnedCount: number;
+  truncated: boolean;
+  skippedCount: number;
+  entries: LargeFileEntry[];
+}
+
+/** 扫描/删除共用进度与错误载荷（对齐 Go FileCleanProgressDTO）。 */
+export interface FileCleanProgress {
+  taskId: string;
+  stage: string; // analyzing | validating | hashing
+  currentPath?: string;
+  filesScanned: number;
+  bytesScanned: number;
+  foundItems?: number;
+  foundBytes?: number;
+  hashedFiles?: number;
+  elapsedMs: number;
+  error?: string;
+}
+
+/** 逐项删除结果。 */
+export interface FileCleanItem {
+  path: string;
+  name?: string;
+  status: "deleted" | "skipped" | "failed";
+  note?: string;
+}
+
+/** 批量删除结果（文件已进系统回收站，可撤销）。 */
+export interface FileCleanResult {
+  taskId: string;
+  deletedCount: number;
+  skippedCount: number;
+  failedCount: number;
+  reclaimed: number;
+  undoable: boolean;
+  items: FileCleanItem[];
+}
+
+/** 重复副本条目；policy=protected 的成员不可勾选删除。 */
+export interface DupEntry {
+  path: string;
+  name: string;
+  parentPath: string;
+  size: number;
+  modified: string;
+  policy: "cleanable" | "protected";
+}
+
+/** 内容相同的一组文件。 */
+export interface DupGroup {
+  id: string;
+  sha256: string;
+  bytesPerFile: number;
+  reclaimBytes: number;
+  sharedHint: string;
+  note?: string;
+  members: DupEntry[];
+}
+
+/** 重复扫描结果（首页随 done 事件下发，余量走 getDuplicateGroups）。 */
+export interface DuplicatesResult {
+  taskId: string;
+  locations: string[];
+  minBytes: number;
+  scannedAt: string;
+  filesScanned: number;
+  skippedCount: number;
+  degraded: boolean;
+  totalReclaim: number;
+  groupCount: number;
+  groups: DupGroup[];
+}
+
+/** GetGroups 的一页。 */
+export interface DupGroupsPage {
+  taskId: string;
+  offset: number;
+  total: number;
+  groups: DupGroup[];
+}
+
+/** 打开原生目录选择器，返回所选目录（取消为空串）。 */
+export async function selectScanFolder(kind: "largefiles" | "dupes"): Promise<string> {
+  if (kind === "largefiles") return LargeFilesService.SelectFolder();
+  return DuplicatesService.SelectFolder();
+}
+
+/** 打开原生目录选择器（通用，供深度扫描页选扫描范围），返回所选目录（取消为空串）。 */
+export async function selectFolder(): Promise<string> {
+  return LargeFilesService.SelectFolder();
+}
+
+/** 后台扫描大文件，返回任务 ID；mode=quick 走 Spotlight，其余走完整遍历。 */
+export async function scanLargeFiles(roots: string[], minMB: number, mode: "quick" | "full" = "full"): Promise<string> {
+  return LargeFilesService.Scan(roots, minMB, mode);
+}
+
+/** 按新阈值内存重过滤（不重扫）。 */
+export async function filterLargeFiles(scanId: string, minMB: number): Promise<LargeFilesResult> {
+  const dto = (await LargeFilesService.Filter(scanId, minMB)) as unknown as LargeFilesResult;
+  return { ...dto, roots: dto.roots ?? [], entries: dto.entries ?? [] };
+}
+
+/** 取消当前大文件扫描。 */
+export async function cancelLargeFiles(): Promise<boolean> {
+  return LargeFilesService.Cancel();
+}
+
+/** 删除选中的大文件（进系统回收站，可撤销）。 */
+export async function deleteLargeFiles(scanId: string, paths: string[]): Promise<FileCleanResult> {
+  const dto = (await LargeFilesService.Delete(scanId, paths)) as unknown as FileCleanResult;
+  return { ...dto, items: dto.items ?? [] };
+}
+
+/** 从回收站还原一次大文件删除。 */
+export async function undoLargeFiles(taskId: string): Promise<boolean> {
+  return LargeFilesService.Undo(taskId);
+}
+
+/** 后台检测重复文件，返回任务 ID；首页经 sysmaint:duplicates:done 下发。 */
+export async function scanDuplicates(locations: string[], minKB: number): Promise<string> {
+  return DuplicatesService.Scan(locations, minKB);
+}
+
+/** 分页拉取重复分组。 */
+export async function getDuplicateGroups(scanId: string, offset: number, limit: number): Promise<DupGroupsPage> {
+  const dto = (await DuplicatesService.GetGroups(scanId, offset, limit)) as unknown as DupGroupsPage;
+  return { ...dto, groups: dto.groups ?? [] };
+}
+
+/** 取消当前重复扫描。 */
+export async function cancelDuplicates(): Promise<boolean> {
+  return DuplicatesService.Cancel();
+}
+
+/** 删除选中的副本（服务端强制每组至少保留一个；进回收站）。 */
+export async function deleteDuplicates(scanId: string, paths: string[]): Promise<FileCleanResult> {
+  const dto = (await DuplicatesService.Delete(scanId, paths)) as unknown as FileCleanResult;
+  return { ...dto, items: dto.items ?? [] };
+}
+
+/** 从回收站还原一次副本删除。 */
+export async function undoDuplicates(taskId: string): Promise<boolean> {
+  return DuplicatesService.Undo(taskId);
+}
+
+/* ── 磁盘空间分析（DiskAnalysisService，系统维护模块）─────────────────────── */
+
+import {
+  DiskAnalysisService,
+} from "../../bindings/github.com/HanoCode/CachePal/internal/services";
+
+/** 可分析的存储卷（对齐 Go DiskVolumeDTO）。 */
+export interface DiskVolume {
+  name: string;
+  mountPoint: string;
+  totalBytes: number;
+  availableBytes: number;
+  usedBytes: number;
+}
+
+export interface DiskVolumeList {
+  denied: boolean;
+  volumes: DiskVolume[];
+}
+
+/** 标准文件夹与最近分析过的根路径（范围选择下拉的数据源）。 */
+export interface DiskFolders {
+  denied: boolean;
+  home: string;
+  folders: string[];
+  recent: string[];
+}
+
+/** 扫描覆盖缺口（跳过一律计数，不静默丢弃）。 */
+export interface DiskCoverage {
+  permissionDenied: number;
+  readErrors: number;
+  linkOrMount: number;
+}
+
+/** 扫描结束事件载荷（对齐 Go DiskScanDoneDTO）；结果本体经 fetchDiskResult 拉取。 */
+export interface DiskScanDone {
+  taskId: string;
+  scanId: string;
+  root: string;
+  cancelled: boolean;
+  error?: string;
+  totalBytes: number;
+  totalEntryCount: number;
+  skippedCount: number;
+  coverage: DiskCoverage;
+}
+
+/** 当前目录下一条可见条目。 */
+export interface DiskEntry {
+  name: string;
+  path: string;
+  bytes: number;
+  fileCount: number;
+  isDir: boolean;
+  modifiedAt: number; // unix 毫秒
+}
+
+/** 层级树节点（treemap 数据源）。 */
+export interface DiskDirNode {
+  name: string;
+  path: string;
+  bytes: number;
+  fileCount: number;
+  children: DiskDirNode[];
+}
+
+/** 一次扫描的结果（可见条目 + 层级树）；denied/error 需先判空。 */
+export interface DiskAnalysisResult {
+  denied: boolean;
+  error?: string;
+  scanId: string;
+  root: string;
+  scannedAt: string;
+  totalBytes: number;
+  totalEntryCount: number;
+  skippedCount: number;
+  coverage: DiskCoverage;
+  entries: DiskEntry[];
+  remainderCount: number;
+  directoryHierarchy: DiskDirNode | null;
+}
+
+export interface DiskRemainderPage {
+  denied: boolean;
+  error?: string;
+  entries: DiskEntry[];
+  total: number;
+}
+
+/** 快照元数据（空间变化页的对比对象）。 */
+export interface DiskSnapshotMeta {
+  id: string;
+  root: string;
+  scannedAt: string;
+  totalBytes: number;
+  totalEntryCount: number;
+  truncated: boolean;
+}
+
+export interface DiskSnapshotList {
+  denied: boolean;
+  root: string;
+  error?: string;
+  snapshots: DiskSnapshotMeta[];
+}
+
+/** 一条目录级差异。 */
+export interface DiskDirDelta {
+  path: string;
+  bytesA: number;
+  bytesB: number;
+  deltaBytes: number;
+  filesA: number;
+  filesB: number;
+  added: boolean;
+  removed: boolean;
+}
+
+/** 两次快照的对比结果。 */
+export interface DiskDiff {
+  denied: boolean;
+  error?: string;
+  root: string;
+  scannedAtA: string;
+  scannedAtB: string;
+  totalBytesA: number;
+  totalBytesB: number;
+  totalDeltaBytes: number;
+  changedCount: number;
+  addedCount: number;
+  removedCount: number;
+  truncated: boolean;
+  dirs: DiskDirDelta[];
+}
+
+/** 可分析卷列表（sysmaintDisk 关闭时 denied=true）。 */
+export async function fetchDiskVolumes(): Promise<DiskVolumeList> {
+  const dto = (await DiskAnalysisService.Volumes()) as unknown as DiskVolumeList;
+  return { ...dto, volumes: dto.volumes ?? [] };
+}
+
+/** 标准文件夹 + 最近分析根路径。 */
+export async function fetchDiskFolders(): Promise<DiskFolders> {
+  const dto = (await DiskAnalysisService.StandardFolders()) as unknown as DiskFolders;
+  return { ...dto, folders: dto.folders ?? [], recent: dto.recent ?? [] };
+}
+
+/** 打开原生目录选择器（取消返回空串）。 */
+export async function selectDiskFolder(): Promise<string> {
+  return DiskAnalysisService.SelectFolder();
+}
+
+/** 后台扫描 root，返回任务 ID；进度/结束经 sysmaint:diskanalysis:* 事件下发。 */
+export async function startDiskScan(root: string): Promise<string> {
+  return DiskAnalysisService.StartScan(root) as unknown as Promise<string>;
+}
+
+/** 取消当前扫描（只读扫描，取消不删不改）。 */
+export async function cancelDiskScan(): Promise<boolean> {
+  return DiskAnalysisService.CancelScan() as unknown as Promise<boolean>;
+}
+
+/** 拉取扫描结果（可见条目 + 层级树；余量走 fetchDiskRemainder）。 */
+export async function fetchDiskResult(scanId: string): Promise<DiskAnalysisResult> {
+  const dto = (await DiskAnalysisService.Result(scanId)) as unknown as DiskAnalysisResult;
+  return { ...dto, entries: dto.entries ?? [] };
+}
+
+/** 余量分页（可见条目之外的隐藏条目）。 */
+export async function fetchDiskRemainder(scanId: string, offset: number, limit: number): Promise<DiskRemainderPage> {
+  const dto = (await DiskAnalysisService.Remainder(scanId, offset, limit)) as unknown as DiskRemainderPage;
+  return { ...dto, entries: dto.entries ?? [] };
+}
+
+/** 某根路径的快照列表（新→旧）。 */
+export async function fetchDiskSnapshots(root: string): Promise<DiskSnapshotList> {
+  const dto = (await DiskAnalysisService.Snapshots(root)) as unknown as DiskSnapshotList;
+  return { ...dto, snapshots: dto.snapshots ?? [] };
+}
+
+/** 对比两份快照（a 为基线，b 为当前）。 */
+export async function fetchDiskDiff(root: string, idA: string, idB: string): Promise<DiskDiff> {
+  const dto = (await DiskAnalysisService.Diff(root, idA, idB)) as unknown as DiskDiff;
+  return { ...dto, dirs: dto.dirs ?? [] };
+}
+
+/** 在访达中显示条目（只读操作；返回错误信息，空串为成功）。 */
+export async function revealDiskEntry(path: string): Promise<string> {
+  return DiskAnalysisService.Reveal(path) as unknown as Promise<string>;
+}
+
+/** 把分析条目移入回收站（会话内校验 + safety 拦截；可撤销）。 */
+export async function deleteDiskEntries(scanId: string, paths: string[]): Promise<FileCleanResult> {
+  const dto = (await DiskAnalysisService.Delete(scanId, paths)) as unknown as FileCleanResult;
+  return { ...dto, items: dto.items ?? [] };
+}
+
+/** 从回收站还原一次磁盘分析删除。 */
+export async function undoDiskDelete(taskId: string): Promise<boolean> {
+  return DiskAnalysisService.Undo(taskId) as unknown as Promise<boolean>;
+}
+
+/* ── 应用更新（AppUpdatesService）──────────────────────────────────────────── */
+
+import { AppUpdatesService } from "../../bindings/github.com/HanoCode/CachePal/internal/services";
+
+/** 一条应用更新状态（对齐 Go AppUpdateDTO）。 */
+export interface AppUpdateInfo {
+  id: string;
+  source: string;
+  current: string;
+  latest: string;
+  state: string;
+  reason: string;
+  notesUrl: string;
+  action: string;
+}
+
+/** 一次更新动作的结果（对齐 Go AppUpgradeResultDTO）。 */
+export interface AppUpgradeResult {
+  id: string;
+  done: boolean;
+  version: string;
+  code: string;
+  detail: string;
+  command: string;
+}
+
+export interface AppUpdateProgress {
+  taskId: string;
+  phase: string;
+  done: number;
+  total: number;
+  current: string;
+  error?: string;
+}
+
+/** 当前平台是否支持应用更新（macOS 支持）。 */
+export async function appUpdatesSupported(): Promise<boolean> {
+  return AppUpdatesService.Supported() as unknown as Promise<boolean>;
+}
+
+/** 上一次完成的检查结果，用于快速首屏。 */
+export async function cachedAppUpdates(): Promise<AppUpdateInfo[]> {
+  return (await AppUpdatesService.CachedUpdates()) ?? [];
+}
+
+/** 扫描已安装应用并检查更新；结果经 appmgr:updates:* 事件推送。 */
+export async function startAppUpdateScan(): Promise<string> {
+  return AppUpdatesService.StartScan() as unknown as Promise<string>;
+}
+
+/** 取消当前更新检查。 */
+export async function cancelAppUpdateScan(): Promise<boolean> {
+  return AppUpdatesService.CancelScan() as unknown as Promise<boolean>;
+}
+
+/** 更新应用；只传应用 ID，命令由后端在检查时固定。 */
+export async function upgradeApp(id: string): Promise<AppUpgradeResult> {
+  return AppUpdatesService.Upgrade(id) as unknown as Promise<AppUpgradeResult>;
 }

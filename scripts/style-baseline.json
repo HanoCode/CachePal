@@ -1,0 +1,19 @@
+{
+  "frontend/src/app/App.tsx|native-title|<button\n      type=\"button\"\n      aria-label={label}\n      title=": 1,
+  "frontend/src/app/App.tsx|native-title|<button\n        type=\"button\"\n        onClick={onOpenWebsite}\n        title=": 1,
+  "frontend/src/components/SizeText.tsx|native-title|<span\n      title=": 1,
+  "frontend/src/components/TimeBucketChart.tsx|native-title|<button\n            key={b.key}\n            type=\"button\"\n            title=": 1,
+  "frontend/src/components/TrendCard.tsx|native-title|<span className=\"min-w-0 flex-1 truncate text-text-secondary\" title=": 1,
+  "frontend/src/components/pills.tsx|native-title|<span\n      title=": 1,
+  "frontend/src/views/CacheHub.tsx|native-title|<div key={s.id} className={dim ? \"opacity-60\" : undefined} title=": 1,
+  "frontend/src/views/HistoryView.tsx|native-title|<span title=": 3,
+  "frontend/src/views/ProcessView.tsx|native-title|<div className=\"truncate text-2xs text-text-muted\" title=": 1,
+  "frontend/src/views/SkillsView.tsx|native-title|<button\n            type=\"button\"\n            onClick={onOpenDetail}\n            title=": 1,
+  "frontend/src/views/SkillsView.tsx|native-title|<span className=\"shrink-0 truncate font-mono text-2xs text-text-muted\" title=": 1,
+  "frontend/src/views/SkillsView.tsx|native-title|<div className=\"mt-0.5 truncate text-xs text-text-secondary\" title=": 1,
+  "frontend/src/views/SkillsView.tsx|native-title|<button\n        type=\"button\"\n        onClick={onOpen}\n        className=\"focus-ring interactive shrink-0 rounded-lg px-2 py-1 text-2xs text-text-muted hover:bg-surface-2 hover:text-text\"\n        title=": 1,
+  "frontend/src/views/SkillsView.tsx|native-title|<div className=\"truncate text-2xs text-text-muted\" title=": 1,
+  "frontend/src/views/SkillsView.tsx|native-title|<span className=\"truncate font-mono text-2xs\" title=": 1,
+  "frontend/src/views/StartupView.tsx|native-title|<div className=\"mt-0.5 truncate text-2xs text-text-muted\" title=": 1,
+  "frontend/src/views/UninstallView.tsx|native-title|<span className=\"rounded bg-redownload-soft px-1.5 py-0.5 text-2xs text-redownload\" title=": 1
+}

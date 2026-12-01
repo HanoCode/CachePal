@@ -442,3 +442,89 @@ SenseScrub 在 GUI 之前先把 CLI 跑通，价值是**不依赖 GUI 即可验�
   新增「系统维护」分区（SettingsView SECTIONS）。CPU/内存/温度留待后续（macOS
   温度需 IOKit HID 或 powermetrics 免密配置，成本高，先不做）。托盘仅展示数字，
   不做"一键加速"类暗示（守住 DESIGN.md 第 247 行）。
+- [x] **系统优化目录对齐 mangodisk**（2026-12-01）：`internal/core/sysmaint/optimization`
+  原目录仅 9 项且只支持 bool 偏好，与参考实现 temp/mangodisk 的 macOS 目录（71 项，
+  bool/int/text 三类值）差距过大。对齐后：Definitions 扩至 71 项（分类计数与参考一致：
+  性能响应 10 / 效率体验 41 / 隐私与干扰 9 / 存储维护 4 / 外观偏好 7；仅「自动清理旧
+  废纸篓项目」为 caution 档）；darwin 侧新增 defaultValue（出厂默认，键缺失时作为生效
+  值）/recommended（已优化）/disabled（可选关闭值，缺省回退默认，nil 删除键）三值语义，
+  修复 `dock.spring-loading` 误写 `enable-spring-loading`（正确键为
+  `enable-spring-load-actions-on-all-items`）的问题。生效刷新收敛为仅
+  `finder.show-hidden-files` 立即重启 Finder——重启 Finder 可能触发「自动清理旧废纸篓」
+  等副作用，其余设置按目录 RequiresRestart 标注重启生效（与参考实现一致）。
+  既有 9 个条目 ID 保持不变；DTO 与服务方法签名未变，bindings 无需重新生成。
+  实机验证项：写入/恢复各一次的 defaults 往返（本次仅验证只读扫描 71/71 available）。
+- [x] **系统优化预设方案对齐**（2026-12-01）：原前端「智能推荐」按钮把全部非 high 项
+  一键全选（60+ 项一次性写入），与参考实现的方案语义不符。对齐后方案选择逻辑下沉到
+  core（`optimization.Preset` / `PresetDraft`，符合「领域逻辑不进前端」约定）：
+  `smartBaseline`（一键项 ∪ 参考实现 SMART_EXTRAS，共 40 项）+ 聚焦方案
+  （performance / privacy 分类 + `focusedExtras` 跨类补充）；预设只增不减——不会关掉
+  已生效优化，高风险与不可用项永不自动选入。服务层新增 `Preset(scanID, mode)`
+  （过期扫描 / 未知方案返回空列表 fail-closed），bindings 已重新生成；前端页脚改为
+  方案下拉（保持当前设置 / 智能推荐 / 性能优先 / 隐私优先），手动调整开关后显示
+  「自定义选择」。不变式测试守护 baseline ⊆ 目录、高风险不选入、只增不减。
+- [x] **大文件清理 + 重复文件清理（2026-12-01，参考 temp/mangodisk 完整移植）**：
+  上方 P2「大文件 / 相似照片 / 应用卸载残留」条目此前只计 core 侧（extras 遍历器
+  与设置键），UI 与服务绑定本次补齐；重复文件清理为全新功能。落地：
+  `internal/core/largefiles`（遍历保留 ≥50MiB 硬下限候选、Filter 内存重过滤不重扫、
+  上限 2000 截断、排除目录/名称 + safety protected 跳过计数）、
+  `internal/core/duplicates`（嵌套根剔除 → 大小分组 → (dev,ino) 硬链接去重（复用
+  identity.Capture）→ 16KiB 头/中/尾采样 sha256（只排除不证明）→ 幸存组全量
+  sha256（并发 ≤4，哈希后复核大小）→ diskusage.Annotate 释放估算：硬链接 0 /
+  APFS 克隆 PrivateBytes / 独立按 AllocatedBytes 上限）、服务层
+  `fileclean_large.go` / `fileclean_dupes.go` / 共用 `fileclean.go`（扫描会话
+  按 scanID 留服务内，上限 8 个 FIFO；删除只接受会话内且大小未变的路径；重复文件
+  服务端强制**每组至少保留一个副本**（core `ValidateDeletion`），受保护
+  （Policy=protected）一律拒绝；删除统一走 clean 管线 + MethodTrash，回收站
+  不可用整体拒绝；历史与撤销 journal 持久化 `~/.cachepal/fileclean-journals/`，
+  并入 `TaskService.GetHistory()` 统一时间线）、前端 `LargeFilesView` /
+  `DuplicatesView`（阈值预设切换调 Filter 不重扫；重复文件组卡片 + keeper 规则
+  智能选择 + protected 徽章 + 每组至少一份的前端拦截 + 分页加载）、侧栏入口
+  由 `largeFilesEnabled`（既有，默认关）与 `duplicateFilesEnabled`（新增，默认关）
+  控制、设置页「系统维护 → 文件清理」分区两个开关、CLI `cachepal large-files` /
+  `cachepal dupes` **只读**扫描（stdout 单份 JSON，CLI 不提供删除入口）。
+  **有意不做**（对齐裁决）：mangodisk 的"彻底删除"未移植——删除语义仅回收站，
+  永久删除留待用户显式选择的独立入口；Spotlight 快速扫描模式（macOS 专属）未做；
+  哈希结果缓存与 dirindex 加速留作后续优化；机械盘单 worker 限速未做（当前固定
+  ≤4 worker）。
+
+## 十六、磁盘空间分析（2026-12-01 新增，对标 temp/mangodisk）
+
+**已落地**：core `internal/core/diskanalysis`（scan.go 固定 worker 池 + pending
+折叠的目录任务队列——goroutine 数与目录规模无关；du 语义 st_blocks*512、blocks==0
+回退 st_size；(dev,ino) 硬链接全局去重；符号链接不跟随、跨挂载点（st_dev）不深入，
+跳过一律计入 Coverage{PermissionDenied, ReadErrors, LinkOrMount}；进度 100ms 节流
++ 结束必发，跨边界只传稳定字段；结果有界投影：根条目 ≤500 + 层级树（深度 ≤6/每层
+≤64/预算 2048）+ 内存会话 8 个 LRU 供余量分页；dirindex.Index 加速二次扫描，
+存储 ~/.cachepal/diskanalysis/dirindex.json）、快照（每次成功扫描自动持久化精简
+目录聚合到 ~/.cachepal/diskanalysis/snapshots/<root-slug>/，每根保留 10 份）与
+DiffSnapshots 两两对比（路径级增删改，|delta| 降序 ≤500）、服务
+DiskAnalysisService（SysmaintDisk 开关默认关；StartScan 后台扫描 + 事件
+`sysmaint:diskanalysis:progress/done`，done 只带小载荷、结果经 Result(scanID)
+拉取；Delete 复用 fileclean 管线：会话内路径 + 文件大小未变/目录仍存在 +
+safety 拦截 + 回收站可用性闸门 + 撤销 journal；Reveal 在访达中显示；Volumes/
+StandardFolders/SelectFolder 范围选择）、前端 DiskAnalysisView（空间分布/空间
+变化两个标签页；扫描中覆盖态文案对齐 mangodisk：正在扫描文件夹…/已检查文件/
+已扫描数据/已用时间/只读提示/取消；treemap 移植 mangodisk squarified + 页眉
+下钻 + 「其他」余量分页；变化页快照勾选两份对比）。
+
+**决策记录**（用户确认）：①「空间变化」做完整版多快照对比（mangodisk 无此功能，
+本项目自设计）；②入口用默认关的 `sysmaintDisk` 开关；③条目操作为「在访达中
+显示 + 移到废纸篓」，不做彻底删除（mangodisk 的永久删除未移植，同 §3.7 裁决）。
+
+**有意不做（本期）**：旭日图（canvas）；APFS 克隆感知大小（diskusage.Probe 细化，
+当前 st_blocks 已正确反映稀疏/克隆节省）；标准/快速双扫描模式；dirindex FSEvents
+watcher 接线（v1 仅 Index + 24h MaxCacheAge 兜底）。
+
+**顺手修复（超出本模块范围，记录备查）**：
+- safety.go 新增凭证红线硬底线（~/.ssh、~/.gnupg、~/.config）：此前这些路径只由
+  规则 TOML 的 protected 提供，规则库加载失败时 newSkillsPolicy 静默降级为无保护
+  策略（fail-open）。开发中曾因该缺陷把真实 ~/.ssh 移入废纸篓（已恢复），回归测试
+  TestCredentialRedlineFloorIsLoadIndependent。
+- 修复 internal/core/rule/rules 两处机械性损坏：agents.toml 尾部被截断（补回
+  claude-logs 的 paths/mode 与 Codex/Ollama 规则）、agent_deep.toml 单规则内
+  重复键（TOML 解析失败导致整个规则库 LoadBuiltin 报错）。
+- **未解决，留规则库负责人**：agent_deep.toml（staged）与 agent_residue.toml
+  对同一批 `agent-*-logs` 规则 ID 重复定义，LoadBuiltin 仍校验失败，`go test
+  ./internal/core/rule/ ./internal/core/scan/` 因此红——属在途编辑的语义冲突，
+  本模块不动。

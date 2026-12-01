@@ -1,0 +1,811 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  ArrowLeft,
+  ArrowRight,
+  ChevronsRight,
+  Folder,
+  FolderOpen,
+  HardDrive,
+  History,
+  Home,
+  PieChart,
+  RefreshCw,
+  Search,
+  Trash2,
+  Undo2,
+} from "lucide-react";
+import { Button } from "@/components/Button";
+import { EmptyState } from "@/components/EmptyState";
+import { Modal } from "@/components/Modal";
+import { PageShell } from "@/components/PageShell";
+import { formatBytes } from "@/lib/format";
+import { useT } from "@/lib/i18n";
+import { layoutHierarchical, type HierarchicalTreemapTile, type RemainderSelection } from "@/lib/diskanalysis/treemap";
+import { useDiskAnalysisStore, subscribeDiskEvents } from "@/stores/diskAnalysisStore";
+import { useSettingsStore } from "@/stores/settingsStore";
+import { useToastStore } from "@/stores/toastStore";
+import {
+  cancelDiskScan,
+  fetchDiskFolders,
+  fetchDiskRemainder,
+  fetchDiskVolumes,
+  revealDiskEntry,
+  selectDiskFolder,
+  type DiskEntry,
+  type DiskFolders,
+  type DiskVolume,
+} from "@/services/api";
+
+// 结果分批渲染（对齐 LargeFilesView 的分批策略，避免一次挂载数千行 DOM）。
+const RENDER_BATCH = 200;
+
+// treemap 配色：围绕品牌暖琥珀的低饱和阶梯（禁彩虹、禁红——DESIGN §8）。
+const TILE_TINTS = ["18%", "12%", "8%", "5%", "3%"];
+
+/** 把绝对路径按分隔符拆成 {name, path} 面包屑段。 */
+function crumbsOf(root: string, current: string): { name: string; path: string }[] {
+  const rel = current.startsWith(root) ? current.slice(root.length) : current;
+  const parts = rel.split("/").filter(Boolean);
+  const out: { name: string; path: string }[] = [];
+  let acc = root.endsWith("/") ? root : `${root}/`;
+  for (const p of parts) {
+    acc += p;
+    out.push({ name: p, path: acc });
+    acc += "/";
+  }
+  return out;
+}
+
+/**
+ * 磁盘空间分析页（系统维护模块）。布局对齐参考实现：
+ * 顶栏「空间分布 | 空间变化」两个标签页 + 右侧范围选择；扫描中显示
+ * 当前目录 / 已检查文件 / 已扫描数据 / 已用时间（只读提示 + 取消）；
+ * 空间分布为左侧条目列表 + 右侧 treemap（页眉下钻 + 「其他」余量分页）；
+ * 空间变化为本地快照两两对比。
+ */
+export function DiskAnalysisView() {
+  const t = useT();
+  const showToast = useToastStore((s) => s.show);
+  const store = useDiskAnalysisStore();
+  const settingsDiskEnabled = useSettingsStore((s) => s.settings.sysmaintDisk === true);
+
+  const [volumes, setVolumes] = useState<DiskVolume[]>([]);
+  const [folders, setFolders] = useState<DiskFolders | null>(null);
+  const [scopeOpen, setScopeOpen] = useState(false);
+  const [depth, setDepth] = useState(4);
+  const [renderCount, setRenderCount] = useState(RENDER_BATCH);
+  const [confirmTrash, setConfirmTrash] = useState<DiskEntry | null>(null);
+  const [trashBusy, setTrashBusy] = useState(false);
+  const [remainder, setRemainder] = useState<(RemainderSelection & { page: DiskEntry[]; total: number; offset: number }) | null>(null);
+
+  const treemapRef = useRef<HTMLDivElement | null>(null);
+  const [viewport, setViewport] = useState({ width: 0, height: 0 });
+
+  // 订阅后端扫描事件（一次）。
+  useEffect(() => subscribeDiskEvents(), []);
+
+  // 范围选择数据源：卷 + 标准文件夹 + 最近分析。
+  useEffect(() => {
+    void fetchDiskVolumes().then((v) => setVolumes(v.volumes ?? []));
+    void fetchDiskFolders().then(setFolders);
+  }, []);
+
+  // treemap 视口尺寸。
+  useEffect(() => {
+    const el = treemapRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => {
+      setViewport({ width: el.clientWidth, height: el.clientHeight });
+    });
+    ro.observe(el);
+    setViewport({ width: el.clientWidth, height: el.clientHeight });
+    return () => ro.disconnect();
+  }, [store.tab, store.phase]);
+
+  // 空间变化页：随根路径加载快照列表。
+  useEffect(() => {
+    if (store.tab === "changes" && store.scope) {
+      void store.loadSnapshots(store.scope);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [store.tab, store.scope]);
+
+  const result = store.result;
+  const scanning = store.phase === "scanning";
+
+  const tiles = useMemo(() => {
+    if (!result || store.tab !== "distribution") return [] as HierarchicalTreemapTile[];
+    const roots = result.directoryHierarchy ? [result.directoryHierarchy] : [];
+    return layoutHierarchical(result.entries, roots, result.totalBytes, result.totalEntryCount, result.root, depth, viewport);
+  }, [result, depth, viewport, store.tab]);
+
+  const startScan = useCallback(
+    (root: string) => {
+      if (!root) return;
+      setRenderCount(RENDER_BATCH);
+      void store.startScan(root);
+    },
+    [store],
+  );
+
+  const openRemainder = useCallback(
+    async (sel: RemainderSelection) => {
+      const page = await fetchDiskRemainder(result?.scanId ?? "", 0, 200);
+      setRemainder({ ...sel, page: page.entries, total: page.total, offset: 0 });
+    },
+    [result],
+  );
+
+  const loadMoreRemainder = useCallback(async () => {
+    if (!remainder) return;
+    const next = remainder.offset + remainder.page.length;
+    const page = await fetchDiskRemainder(result?.scanId ?? "", next, 200);
+    setRemainder({ ...remainder, page: page.entries, total: page.total, offset: next });
+  }, [remainder, result]);
+
+  const runTrash = useCallback(
+    async (entry: DiskEntry) => {
+      setTrashBusy(true);
+      try {
+        const taskId = await store.deleteEntries([entry.path]);
+        setConfirmTrash(null);
+        if (taskId) {
+          showToast(t("已移入废纸篓，重新分析后更新大小"), "success");
+        }
+      } finally {
+        setTrashBusy(false);
+      }
+    },
+    [store, showToast, t],
+  );
+
+  const undoTrash = useCallback(async () => {
+    const ok = await store.undoDelete();
+    showToast(ok ? t("已从废纸篓恢复") : t("恢复失败"), ok ? "success" : "error");
+    // 恢复后重新分析当前路径，恢复权威大小。
+    if (ok && result) void store.startScan(result.root, { silent: true });
+  }, [store, result, showToast, t]);
+
+  const reveal = useCallback(
+    async (path: string) => {
+      const err = await revealDiskEntry(path);
+      if (err) showToast(err, "error");
+    },
+    [showToast],
+  );
+
+  // ── 开关兜底（侧栏入口本身已随 sysmaintDisk 隐藏）──────────────────────────
+  if (!settingsDiskEnabled) {
+    return (
+      <PageShell title={t("磁盘空间分析")}>
+        <EmptyState
+          title={t("磁盘空间分析未启用")}
+          description={t("在设置的「系统维护」分区开启后可用")}
+          actionLabel={t("打开设置")}
+          onAction={() => showToast(t("请先在设置中开启磁盘空间分析"), "info")}
+          icon={PieChart}
+        />
+      </PageShell>
+    );
+  }
+
+  const crumbs = result ? crumbsOf(store.root || result.root, result.root) : [];
+
+  const scopeLabel = (() => {
+    if (!store.scope) return t("选择分析范围");
+    const vol = volumes.find((v) => v.mountPoint === store.scope);
+    if (vol) return vol.name;
+    return store.scope;
+  })();
+
+  return (
+    <PageShell
+      title={t("磁盘空间分析")}
+      subtitle={store.phase === "done" && result ? t("共 {total}，{count} 个条目", { total: formatBytes(result.totalBytes), count: String(result.totalEntryCount) }) : undefined}
+      actions={
+        <div className="flex items-center gap-2">
+          {/* 范围选择：卷 / 标准文件夹 / 最近分析 / 自选文件夹。 */}
+          <div className="relative">
+            <Button variant="secondary" icon={HardDrive} onClick={() => setScopeOpen((v) => !v)}>
+              <span className="max-w-56 truncate">{scopeLabel}</span>
+            </Button>
+            {scopeOpen && (
+              <div
+                className="surface absolute right-0 z-30 mt-1 max-h-96 w-72 overflow-auto rounded-xl p-1.5 shadow-lg"
+                role="menu"
+              >
+                <ScopeSection label={t("磁盘")}>
+                  {volumes.map((v) => (
+                    <ScopeItem
+                      key={v.mountPoint}
+                      label={v.name}
+                      hint={`${formatBytes(v.usedBytes)} / ${formatBytes(v.totalBytes)}`}
+                      active={store.scope === v.mountPoint}
+                      onClick={() => {
+                        setScopeOpen(false);
+                        store.setScope(v.mountPoint);
+                        startScan(v.mountPoint);
+                      }}
+                    />
+                  ))}
+                </ScopeSection>
+                {folders && folders.folders.length > 0 && (
+                  <ScopeSection label={t("常用位置")}>
+                    {folders.folders.map((f) => (
+                      <ScopeItem
+                        key={f}
+                        label={f === folders.home ? t("主目录") : f.split("/").pop() || f}
+                        hint={f}
+                        active={store.scope === f}
+                        onClick={() => {
+                          setScopeOpen(false);
+                          store.setScope(f);
+                          startScan(f);
+                        }}
+                      />
+                    ))}
+                  </ScopeSection>
+                )}
+                {folders && folders.recent.length > 0 && (
+                  <ScopeSection label={t("最近分析")}>
+                    {folders.recent.slice(0, 5).map((f) => (
+                      <ScopeItem
+                        key={f}
+                        label={f}
+                        active={store.scope === f}
+                        onClick={() => {
+                          setScopeOpen(false);
+                          store.setScope(f);
+                          startScan(f);
+                        }}
+                      />
+                    ))}
+                  </ScopeSection>
+                )}
+                <ScopeSection label="">
+                  <ScopeItem
+                    label={t("选择文件夹…")}
+                    onClick={async () => {
+                      setScopeOpen(false);
+                      const dir = await selectDiskFolder();
+                      if (dir) {
+                        store.setScope(dir);
+                        startScan(dir);
+                      }
+                    }}
+                  />
+                </ScopeSection>
+              </div>
+            )}
+          </div>
+          {store.phase === "done" ? (
+            <Button variant="primary" icon={RefreshCw} onClick={() => startScan(result?.root ?? store.scope)}>
+              {t("重新分析")}
+            </Button>
+          ) : (
+            <Button variant="primary" icon={Search} disabled={!store.scope || scanning} onClick={() => startScan(store.scope)}>
+              {t("开始分析")}
+            </Button>
+          )}
+        </div>
+      }
+      footer={
+        store.lastDeleteTaskId ? (
+          <div className="flex items-center justify-between gap-3">
+            <span className="text-sm text-text-secondary">{t("已移入废纸篓，可撤销")}</span>
+            <Button variant="secondary" icon={Undo2} onClick={() => void undoTrash()}>
+              {t("撤销")}
+            </Button>
+          </div>
+        ) : undefined
+      }
+      overlay={
+        scanning ? (
+          <ScanOverlay onCancel={() => void cancelDiskScan()} />
+        ) : undefined
+      }
+    >
+      {/* 标签页：空间分布 | 空间变化。 */}
+      <div className="mb-4 flex items-center gap-1 border-b border-border">
+        <TabButton active={store.tab === "distribution"} onClick={() => store.setTab("distribution")}>
+          {t("空间分布")}
+        </TabButton>
+        <TabButton active={store.tab === "changes"} onClick={() => store.setTab("changes")}>
+          {t("空间变化")}
+        </TabButton>
+      </div>
+
+      {store.tab === "changes" ? (
+        <ChangesTab />
+      ) : store.phase === "idle" && !result ? (
+        <EmptyState
+          title={t("查看磁盘空间分布")}
+          description={t("选择磁盘或文件夹开始分析，了解空间都去哪了、哪些可以安全清理")}
+          actionLabel={t("开始分析")}
+          onAction={() => startScan(store.scope || folders?.home || "")}
+          icon={PieChart}
+        />
+      ) : store.phase === "error" && !result ? (
+        <EmptyState title={t("分析失败")} description={store.error ?? ""} actionLabel={t("重试")} onAction={() => startScan(store.scope)} icon={PieChart} />
+      ) : result ? (
+        <div className="flex min-h-0 flex-1 flex-col gap-3">
+          {/* 工具栏：后退/前进/返回起点 + 面包屑 + 层数。 */}
+          <div className="flex items-center gap-1.5">
+            <Button variant="ghost" icon={ArrowLeft} disabled={!store.canGoBack()} onClick={() => void store.goBack()} aria-label={t("后退")} />
+            <Button variant="ghost" icon={ArrowRight} disabled={!store.canGoForward()} onClick={() => void store.goForward()} aria-label={t("前进")} />
+            <Button variant="ghost" icon={Home} disabled={!store.root || result.root === store.root} onClick={() => void store.goHome()} aria-label={t("返回本次分析起点")} />
+            <nav className="flex min-w-0 flex-1 items-center gap-0.5 overflow-hidden text-sm" aria-label={t("路径")}>
+              <button type="button" className="focus-ring interactive truncate rounded px-1.5 py-0.5 text-text-secondary hover:bg-surface-2 hover:text-text" onClick={() => void store.navigate(store.root)}>
+                {t("起点")}
+              </button>
+              {crumbs.map((c) => (
+                <span key={c.path} className="flex min-w-0 items-center">
+                  <ChevronsRight size={12} className="shrink-0 text-text-muted" />
+                  <button
+                    type="button"
+                    className="focus-ring interactive truncate rounded px-1.5 py-0.5 text-text-secondary hover:bg-surface-2 hover:text-text"
+                    onClick={() => void store.navigate(c.path)}
+                  >
+                    {c.name}
+                  </button>
+                </span>
+              ))}
+            </nav>
+            <div className="flex shrink-0 items-center gap-1" role="group" aria-label={t("图表层数")}>
+              {[2, 3, 4, 5, 6].map((d) => (
+                <button
+                  key={d}
+                  type="button"
+                  onClick={() => setDepth(d)}
+                  className={`focus-ring interactive rounded px-2 py-0.5 text-xs tabular ${depth === d ? "bg-accent-soft font-medium text-accent" : "text-text-secondary hover:bg-surface-2"}`}
+                >
+                  {d}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* 双栏：左条目列表 + 右 treemap。 */}
+          <div className="grid min-h-0 flex-1 grid-cols-[minmax(340px,2fr)_minmax(280px,3fr)] gap-3">
+            <section className="surface flex min-h-0 flex-col overflow-hidden rounded-xl" aria-label={t("条目列表")}>
+              <header className="flex items-center gap-2 border-b border-border px-3 py-2 text-xs text-text-muted">
+                <span className="flex-1">{t("名称")}</span>
+                <span className="w-20 text-right">{t("大小")}</span>
+                <span className="w-16 text-right">{t("文件数")}</span>
+                <span className="w-40 text-right">{t("最近修改")}</span>
+                <span className="w-16" />
+              </header>
+              <div className="min-h-0 flex-1 overflow-auto">
+                {result.entries.slice(0, renderCount).map((e) => (
+                  <EntryRow
+                    key={e.path}
+                    entry={e}
+                    total={result.totalBytes}
+                    onOpen={() => (e.isDir ? void store.drillDown(e.path) : void reveal(e.path))}
+                    onReveal={() => void reveal(e.path)}
+                    onTrash={() => setConfirmTrash(e)}
+                  />
+                ))}
+                {result.entries.length > renderCount && (
+                  <div className="p-2 text-center">
+                    <Button variant="secondary" onClick={() => setRenderCount((n) => n + RENDER_BATCH)}>
+                      {t("加载更多")}（{result.entries.length - renderCount}）
+                    </Button>
+                  </div>
+                )}
+                {result.remainderCount > 0 && (
+                  <button
+                    type="button"
+                    className="focus-ring interactive flex w-full items-center gap-2 border-t border-border px-3 py-2.5 text-left text-sm text-text-secondary hover:bg-surface-2"
+                    onClick={() => {
+                      const visible = result.entries.map((e) => e.path);
+                      void openRemainder({ parentPath: result.root, bytes: 0, visiblePaths: visible });
+                    }}
+                  >
+                    <FolderOpen size={15} className="text-text-muted" />
+                    {t("其他隐藏条目")}
+                    <span className="tabular text-xs text-text-muted">{result.remainderCount}</span>
+                  </button>
+                )}
+              </div>
+            </section>
+
+            <section ref={treemapRef} className="surface relative min-h-0 overflow-hidden rounded-xl" aria-label={t("空间分布图")}>
+              {tiles.length === 0 && <div className="flex h-full items-center justify-center text-sm text-text-muted">{t("暂无可显示的数据")}</div>}
+              {tiles.map((tile) => (
+                <TreemapTileView key={tile.key} tile={tile} onDrill={(p) => void store.drillDown(p)} onRemainder={(sel) => void openRemainder(sel)} />
+              ))}
+            </section>
+          </div>
+
+          {result.coverage.permissionDenied + result.coverage.readErrors + result.coverage.linkOrMount > 0 && (
+            <p className="text-xs text-text-muted">
+              {t("部分内容未能扫描：拒绝访问 {a}，读取失败 {b}，链接或挂载点 {c}", {
+                a: String(result.coverage.permissionDenied),
+                b: String(result.coverage.readErrors),
+                c: String(result.coverage.linkOrMount),
+              })}
+            </p>
+          )}
+        </div>
+      ) : null}
+
+      {/* 移入废纸篓确认。 */}
+      <Modal open={confirmTrash !== null} onClose={() => setConfirmTrash(null)} label={t("移到废纸篓")}>
+        <div className="flex flex-col gap-4">
+          <div>
+            <h2 className="text-lg font-semibold">{t("移到废纸篓？")}</h2>
+            <p className="mt-1 text-sm text-text-secondary">
+              {t("「{name}」将移入系统废纸篓，可随时放回原位置。不会直接删除。", { name: confirmTrash?.name ?? "" })}
+            </p>
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button variant="secondary" onClick={() => setConfirmTrash(null)}>
+              {t("取消")}
+            </Button>
+            <Button variant="primary" icon={Trash2} disabled={trashBusy} onClick={() => confirmTrash && void runTrash(confirmTrash)}>
+              {t("移到废纸篓")}
+            </Button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* 「其他」余量分页对话框。 */}
+      <Modal open={remainder !== null} onClose={() => setRemainder(null)} label={t("其他条目")} width={560}>
+        <div className="flex flex-col gap-3">
+          <h2 className="text-lg font-semibold">{t("其他条目")}</h2>
+          <div className="max-h-96 overflow-auto">
+            {remainder?.page.map((e) => (
+              <EntryRow
+                key={e.path}
+                entry={e}
+                total={result?.totalBytes ?? 0}
+                onOpen={() => {
+                  setRemainder(null);
+                  if (e.isDir) void store.drillDown(e.path);
+                  else void reveal(e.path);
+                }}
+                onReveal={() => void reveal(e.path)}
+                onTrash={() => {
+                  setRemainder(null);
+                  setConfirmTrash(e);
+                }}
+              />
+            ))}
+            {remainder && remainder.page.length === 0 && <p className="py-6 text-center text-sm text-text-muted">{t("没有更多条目")}</p>}
+          </div>
+          <div className="flex items-center justify-between">
+            <span className="text-xs text-text-muted">
+              {remainder ? `${remainder.offset + remainder.page.length} / ${remainder.total}` : ""}
+            </span>
+            <Button variant="secondary" disabled={!remainder || remainder.offset + remainder.page.length >= remainder.total} onClick={() => void loadMoreRemainder()}>
+              {t("加载更多")}
+            </Button>
+          </div>
+        </div>
+      </Modal>
+    </PageShell>
+  );
+}
+
+/* ── 扫描中覆盖态（对齐截图：正在扫描文件夹… + 统计行 + 取消）────────────── */
+
+function ScanOverlay({ onCancel }: { onCancel: () => void }) {
+  const t = useT();
+  const progress = useDiskAnalysisStore((s) => s.progress);
+  const seconds = Math.max(1, Math.round((progress?.elapsedMs ?? 0) / 1000));
+  return (
+    <div className="absolute inset-0 z-20 flex items-center justify-center bg-surface/80 backdrop-blur-sm">
+      <div className="flex w-full max-w-xl flex-col items-center gap-5 px-8 text-center">
+        <div className="grid h-24 w-32 place-items-center rounded-2xl bg-accent-soft">
+          <PieChart size={40} className="text-accent" />
+        </div>
+        <h2 className="text-lg font-semibold">{t("正在扫描文件夹…")}</h2>
+        <div className="flex w-full items-center gap-2 text-sm text-text-secondary">
+          <Folder size={15} className="shrink-0 text-text-muted" />
+          <span className="truncate tabular" title={progress?.currentPath}>
+            {progress?.currentPath || "…"}
+          </span>
+        </div>
+        <div className="h-1 w-full overflow-hidden rounded-full bg-surface-2">
+          <div className="h-full w-1/3 animate-pulse rounded-full bg-accent" />
+        </div>
+        <dl className="flex items-center gap-6 text-sm">
+          <div className="flex items-center gap-1.5">
+            <dt className="text-text-secondary">{t("已检查文件")}</dt>
+            <dd className="font-semibold tabular">{(progress?.filesScanned ?? 0).toLocaleString()}</dd>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <dt className="text-text-secondary">{t("已扫描数据")}</dt>
+            <dd className="font-semibold tabular">{formatBytes(progress?.bytesScanned ?? 0)}</dd>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <dt className="text-text-secondary">{t("已用时间")}</dt>
+            <dd className="font-semibold tabular">{seconds} {t("秒")}</dd>
+          </div>
+        </dl>
+        <p className="text-xs text-text-muted">{t("扫描只读取文件信息，取消不会删除或修改任何内容")}</p>
+        <Button variant="secondary" onClick={onCancel}>
+          {t("取消")}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/* ── 空间变化标签页：快照列表 + 两两对比 ──────────────────────────────────── */
+
+function ChangesTab() {
+  const t = useT();
+  const showToast = useToastStore((s) => s.show);
+  const { snapshots, snapshotsRoot, diff, diffLoading, scope } = useDiskAnalysisStore();
+  const compareSnapshots = useDiskAnalysisStore((s) => s.compareSnapshots);
+  const [picked, setPicked] = useState<string[]>([]);
+
+  const toggle = (id: string) => {
+    setPicked((prev) => {
+      if (prev.includes(id)) return prev.filter((x) => x !== id);
+      if (prev.length >= 2) return [prev[1], id];
+      return [...prev, id];
+    });
+  };
+
+  if (snapshots.length < 2) {
+    return (
+      <EmptyState
+        title={t("暂无可对比的快照")}
+        description={t("每次分析会自动保存快照；对同一路径至少分析两次后，可在此对比空间变化")}
+        actionLabel={t("知道了")}
+        onAction={() => showToast(t("先在「空间分布」完成两次分析"), "info")}
+        icon={History}
+      />
+    );
+  }
+
+  if (diff) {
+    return (
+      <div className="flex flex-col gap-4">
+        <div className="flex items-center justify-between gap-3">
+          <div className="text-sm">
+            <span className="tabular text-text-secondary">{formatTime(diff.scannedAtA)}</span>
+            <span className="mx-2 text-text-muted">→</span>
+            <span className="tabular text-text">{formatTime(diff.scannedAtB)}</span>
+            <span className={`mx-3 font-semibold tabular ${diff.totalDeltaBytes >= 0 ? "text-text" : "text-text-muted"}`}>
+              {diff.totalDeltaBytes >= 0 ? "+" : "−"}
+              {formatBytes(Math.abs(diff.totalDeltaBytes))}
+            </span>
+          </div>
+          <Button variant="secondary" onClick={() => setPicked([])}>
+            {t("返回快照列表")}
+          </Button>
+        </div>
+        {diff.truncated && <p className="text-xs text-text-muted">{t("快照超出目录记录上限，对比结果不完整")}</p>}
+        <div className="surface overflow-hidden rounded-xl">
+          <header className="flex items-center gap-2 border-b border-border px-3 py-2 text-xs text-text-muted">
+            <span className="flex-1">{t("目录")}</span>
+            <span className="w-24 text-right">{t("变化量")}</span>
+            <span className="w-24 text-right">{t("上次")}</span>
+            <span className="w-24 text-right">{t("本次")}</span>
+            <span className="w-20 text-right">{t("文件数")}</span>
+          </header>
+          <div className="max-h-[60vh] overflow-auto">
+            {diff.dirs.map((d) => (
+              <div key={d.path} className="flex items-center gap-2 px-3 py-2 text-sm odd:bg-surface-2/40">
+                <span className="min-w-0 flex-1 truncate" title={d.path}>
+                  {d.added ? <Badge>{t("新增")}</Badge> : d.removed ? <Badge>{t("已删除")}</Badge> : null}
+                  <span className="ml-1">{d.path.replace(snapshotsRoot || diff.root, "") || d.path}</span>
+                </span>
+                <span className={`w-24 text-right tabular ${d.deltaBytes === 0 ? "text-text-muted" : ""}`}>
+                  {d.deltaBytes >= 0 ? "+" : "−"}
+                  {formatBytes(Math.abs(d.deltaBytes))}
+                </span>
+                <span className="w-24 text-right tabular text-text-secondary">{d.removed ? "—" : formatBytes(d.bytesA)}</span>
+                <span className="w-24 text-right tabular text-text-secondary">{d.added ? "—" : formatBytes(d.bytesB)}</span>
+                <span className="w-20 text-right tabular text-text-secondary">{d.filesB - d.filesA >= 0 ? "+" : "−"}{Math.abs(d.filesB - d.filesA)}</span>
+              </div>
+            ))}
+            {diff.dirs.length === 0 && <p className="py-8 text-center text-sm text-text-muted">{t("两次分析之间没有目录级变化")}</p>}
+          </div>
+        </div>
+        <p className="text-xs text-text-muted">
+          {t("变化 {changed}，新增 {added}，已删除 {removed}", {
+            changed: String(diff.changedCount),
+            added: String(diff.addedCount),
+            removed: String(diff.removedCount),
+          })}
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-3">
+      <p className="text-sm text-text-secondary">
+        {t("勾选两份快照进行对比（基线 → 当前）")} · {scope}
+      </p>
+      <div className="surface overflow-hidden rounded-xl">
+        <header className="flex items-center gap-2 border-b border-border px-3 py-2 text-xs text-text-muted">
+          <span className="w-8" />
+          <span className="flex-1">{t("分析时间")}</span>
+          <span className="w-28 text-right">{t("总大小")}</span>
+          <span className="w-24 text-right">{t("条目数")}</span>
+          <span className="w-16" />
+        </header>
+        <div>
+          {snapshots.map((s, i) => (
+            <div key={s.id} className="flex items-center gap-2 px-3 py-2.5 text-sm odd:bg-surface-2/40">
+              <input
+                type="checkbox"
+                className="ml-1 h-4 w-8 accent-[var(--accent)]"
+                checked={picked.includes(s.id)}
+                onChange={() => toggle(s.id)}
+                aria-label={`${t("选择快照")} ${i + 1}`}
+              />
+              <span className="min-w-0 flex-1 truncate">
+                <span className="tabular">{formatTime(s.scannedAt)}</span>
+                {i === 0 && <span className="ml-2 text-xs text-text-muted">{t("最新")}</span>}
+                {s.truncated && <span className="ml-2 text-xs text-text-muted">{t("不完整")}</span>}
+              </span>
+              <span className="w-28 text-right tabular">{formatBytes(s.totalBytes)}</span>
+              <span className="w-24 text-right tabular text-text-secondary">{s.totalEntryCount.toLocaleString()}</span>
+              <span className="w-16" />
+            </div>
+          ))}
+        </div>
+      </div>
+      <div className="flex justify-end">
+        <Button
+          variant="primary"
+          icon={History}
+          disabled={picked.length !== 2 || diffLoading}
+          onClick={() => void compareSnapshots(snapshotsRoot, picked[1], picked[0])}
+        >
+          {diffLoading ? t("正在对比…") : t("对比所选快照")}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/* ── 小组件 ───────────────────────────────────────────────────────────────── */
+
+function TabButton({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`focus-ring interactive -mb-px rounded-t-lg border-b-2 px-3 py-2 text-sm ${
+        active ? "border-accent font-medium text-accent" : "border-transparent text-text-secondary hover:text-text"
+      }`}
+    >
+      {children}
+    </button>
+  );
+}
+
+function ScopeSection({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="py-1">
+      {label && <div className="px-3 py-1 text-2xs text-text-muted">{label}</div>}
+      {children}
+    </div>
+  );
+}
+
+function ScopeItem({ label, hint, active, onClick }: { label: string; hint?: string; active?: boolean; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      role="menuitem"
+      onClick={onClick}
+      className={`focus-ring interactive flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-left text-sm ${
+        active ? "bg-accent-soft text-accent" : "hover:bg-surface-2"
+      }`}
+    >
+      <span className="min-w-0 flex-1 truncate">{label}</span>
+      {hint && <span className="max-w-28 truncate text-xs text-text-muted" title={hint}>{hint}</span>}
+    </button>
+  );
+}
+
+function EntryRow({
+  entry,
+  total,
+  onOpen,
+  onReveal,
+  onTrash,
+}: {
+  entry: DiskEntry;
+  total: number;
+  onOpen: () => void;
+  onReveal: () => void;
+  onTrash: () => void;
+}) {
+  const t = useT();
+  const share = total > 0 ? (entry.bytes / total) * 100 : 0;
+  return (
+    <div className="group flex items-center gap-2 px-3 py-2 text-sm hover:bg-surface-2/60">
+      <button type="button" onClick={onOpen} className="focus-ring interactive flex min-w-0 flex-1 items-center gap-2 rounded text-left">
+        {entry.isDir ? <Folder size={15} className="shrink-0 text-accent" /> : <span className="w-[15px] shrink-0" />}
+        <span className="truncate">{entry.name}</span>
+      </button>
+      <span className="w-20 shrink-0 text-right tabular text-text-secondary" title={String(entry.bytes)}>
+        {formatBytes(entry.bytes)}
+      </span>
+      <span className="w-16 shrink-0 text-right tabular text-text-muted">{entry.isDir ? entry.fileCount.toLocaleString() : "—"}</span>
+      <span className="w-40 shrink-0 text-right text-xs text-text-muted">
+        {entry.modifiedAt > 0 ? new Date(entry.modifiedAt).toLocaleString() : "—"}
+      </span>
+      <span className="w-14 shrink-0 text-right text-xs tabular text-text-muted" title={`${share.toFixed(2)}% ${t("占当前目录")}`}>
+        {share >= 0.1 ? `${share.toFixed(1)}%` : "<0.1%"}
+      </span>
+      <span className="flex w-14 shrink-0 items-center justify-end gap-0.5 opacity-0 transition group-hover:opacity-100">
+        <button type="button" className="focus-ring interactive rounded p-1 text-text-secondary hover:bg-surface-2 hover:text-text" title={t("在访达中显示")} onClick={onReveal}>
+          <FolderOpen size={14} />
+        </button>
+        <button type="button" className="focus-ring interactive rounded p-1 text-text-secondary hover:bg-surface-2 hover:text-text" title={t("移到废纸篓")} onClick={onTrash}>
+          <Trash2 size={14} />
+        </button>
+      </span>
+    </div>
+  );
+}
+
+function TreemapTileView({
+  tile,
+  onDrill,
+  onRemainder,
+}: {
+  tile: HierarchicalTreemapTile;
+  onDrill: (path: string) => void;
+  onRemainder: (sel: RemainderSelection) => void;
+}) {
+  const t = useT();
+  const tint = TILE_TINTS[tile.colorIndex % TILE_TINTS.length];
+  const isRemainder = tile.kind === "remainder";
+  const clickable = isRemainder ? Boolean(tile.remainder) : Boolean(tile.entry?.path);
+  const onClick = () => {
+    if (isRemainder && tile.remainder) onRemainder(tile.remainder);
+    else if (tile.entry?.path) onDrill(tile.entry.path);
+  };
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={!clickable}
+      className="focus-ring interactive absolute overflow-hidden rounded-md border border-surface text-left"
+      style={{
+        left: `${tile.left}%`,
+        top: `${tile.top}%`,
+        width: `${tile.width}%`,
+        height: `${tile.height}%`,
+        background: `color-mix(in srgb, var(--accent) ${tint}, var(--surface))`,
+        zIndex: tile.depth,
+      }}
+      title={`${tile.entry?.name ?? t("其他")} · ${formatBytes(tile.bytes)}${tile.entryCount != null ? ` · ${tile.entryCount}` : ""}`}
+    >
+      {tile.headerHeight > 0 && tile.entry && (
+        <span className="flex items-center gap-1 truncate px-1.5 font-medium" style={{ height: tile.headerHeight }}>
+          <Folder size={11} className="shrink-0" />
+          <span className="truncate text-xs">{tile.entry.name}</span>
+          <span className="ml-auto shrink-0 text-2xs tabular opacity-70">{formatBytes(tile.bytes)}</span>
+        </span>
+      )}
+      {tile.headerHeight === 0 && (
+        <span className="flex h-full flex-col justify-end p-1.5">
+          <span className="truncate text-xs font-medium">{isRemainder ? t("其他") : tile.entry?.name}</span>
+          <span className="truncate text-2xs tabular opacity-70">{formatBytes(tile.bytes)}</span>
+        </span>
+      )}
+    </button>
+  );
+}
+
+function Badge({ children }: { children: React.ReactNode }) {
+  return <span className="mr-1 inline-block rounded bg-surface-2 px-1.5 py-0.5 text-2xs text-text-secondary">{children}</span>;
+}
+
+function formatTime(iso: string): string {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString();
+}

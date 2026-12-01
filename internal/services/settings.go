@@ -21,6 +21,12 @@ type SettingsService struct {
 	path string
 }
 
+// AiHeader 是一条自定义请求头（mangodisk AiCustomHeader 同构）。
+type AiHeader struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
+
 // Settings mirrors frontend `Settings`. Zero values are not meaningful — the
 // frontend always merges over DefaultSettings, and SaveSettings persists the
 // full object, so the backend just stores and returns it verbatim.
@@ -62,6 +68,9 @@ type Settings struct {
 	// Cleaning
 	MinItemMB            int      `json:"minItemMB"`
 	MaxItemMB            int      `json:"maxItemMB"`
+	BudgetMaxItems       int      `json:"budgetMaxItems"`
+	BudgetMaxBytes       int64    `json:"budgetMaxBytes"`
+	BudgetMaxSensitive   int      `json:"budgetMaxSensitive"`
 	IgnoredRuleIDs       []string `json:"ignoredRuleIds"`
 	HistoryRetentionDays int      `json:"historyRetentionDays"`
 	// ScanHistoryCount 扫描历史保留条数：每次扫描都记录，0 = 不记录。
@@ -84,19 +93,28 @@ type Settings struct {
 	// Per-agent retention overrides (P1-1b): map[agent]maxAgeDays.
 	SessionArchivePerAgent map[string]int `json:"sessionArchivePerAgent"`
 	SkillsManagement       bool           `json:"skillsManagement"`
+	SkillsAutoCheckUpdates bool           `json:"skillsAutoCheckUpdates"`
 	SkillDirs              []string       `json:"skillDirs"`
 	SkillIdleWindowDays    int            `json:"skillIdleWindowDays"`
 
 	// Space accounting
-	SizeAccounting       string   `json:"sizeAccounting"`
-	SpaceReconcile       bool     `json:"spaceReconcile"`
-	LargeFilesEnabled    bool     `json:"largeFilesEnabled"`
-	LargeFileMinMB       int      `json:"largeFileMinMB"`
-	LargeFilesRoots      []string `json:"largeFilesRoots"`
-	SimilarPhotosEnabled bool     `json:"similarPhotosEnabled"`
-	PhotoSimilarity      float64  `json:"photoSimilarity"`
-	PhotoScanLimit       int      `json:"photoScanLimit"`
-	AppResidueEnabled    bool     `json:"appResidueEnabled"`
+	SizeAccounting    string   `json:"sizeAccounting"`
+	SpaceReconcile    bool     `json:"spaceReconcile"`
+	LargeFilesEnabled bool     `json:"largeFilesEnabled"`
+	LargeFileMinMB    int      `json:"largeFileMinMB"`
+	LargeFilesRoots   []string `json:"largeFilesRoots"`
+	// DuplicateFiles* 驱动重复文件清理（系统维护模块）。默认关；
+	// MinKB 单位为 KB（mangodisk 预设 200KB/1MB/10MB/100MB/500MB）。
+	DuplicateFilesEnabled bool     `json:"duplicateFilesEnabled"`
+	DuplicateFileMinKB    int      `json:"duplicateFileMinKB"`
+	DuplicateFilesRoots   []string `json:"duplicateFilesRoots"`
+	// DuplicateKeeperRule 是前端智能选择的保留规则：
+	// shortestPath / shortestName / oldestModified / newestModified。
+	DuplicateKeeperRule  string  `json:"duplicateKeeperRule"`
+	SimilarPhotosEnabled bool    `json:"similarPhotosEnabled"`
+	PhotoSimilarity      float64 `json:"photoSimilarity"`
+	PhotoScanLimit       int     `json:"photoScanLimit"`
+	AppResidueEnabled    bool    `json:"appResidueEnabled"`
 
 	// 系统维护模块开关（docs/sysmaint-design.md §4）：全部默认关，开启后
 	// 才渲染对应侧栏入口与服务方法可用；不进主清理链路。
@@ -106,17 +124,24 @@ type Settings struct {
 	SysmaintUninstall bool `json:"sysmaintUninstall"`
 	SysmaintRegistry  bool `json:"sysmaintRegistry"`
 	SysmaintSlim      bool `json:"sysmaintSlim"`
+	SysmaintDisk      bool `json:"sysmaintDisk"` // 磁盘空间分析（只读分析 + 回收站删除）
 
 	// AI analysis
-	AIExplain      bool    `json:"aiExplain"`
-	AIProvider     string  `json:"aiProvider"` // ollama | openai-compatible
-	AIEndpoint     string  `json:"aiEndpoint"`
-	AIModel        string  `json:"aiModel"`
-	AIAPIKey       string  `json:"aiApiKey"`      // 用户提供的 API Key，仅发送到配置的 endpoint
-	AITemperature  float64 `json:"aiTemperature"` // 0-2，默认 0.2（解释类任务低温更稳定）
-	AIMaxTokens    int     `json:"aiMaxTokens"`   // 单次响应上限，默认 512
-	AITimeoutMs    int     `json:"aiTimeoutMs"`
-	AIBatchSize    int     `json:"aiBatchSize"`
+	AIExplain   bool   `json:"aiExplain"`
+	AIProvider  string `json:"aiProvider"` // ollama | openai-compatible
+	AIEndpoint  string `json:"aiEndpoint"`
+	AIModel     string `json:"aiModel"`
+	AIAPIKey    string `json:"aiApiKey"`    // 用户提供的 API Key，仅发送到配置的 endpoint
+	AIReasoning string `json:"aiReasoning"` // default | disabled（disabled 对齐 mangodisk：发送 thinking/enable_thinking 关闭标志）
+	// AITemperature / AIMaxTokens 为 nil 表示「服务商默认」：请求体不携带该字段
+	// （mangodisk transport.rs 同语义：只有显式覆盖才写入 body）。
+	AITemperature *float64 `json:"aiTemperature"`
+	AIMaxTokens   *int     `json:"aiMaxTokens"`
+	AITimeoutMs   int      `json:"aiTimeoutMs"`
+	AIBatchSize   int      `json:"aiBatchSize"`
+	// AICustomHeaders 追加到 AI 请求的自定义请求头（name/value）；
+	// 值支持 {uuid}/{timestamp} 占位符，每次请求展开一次。
+	AICustomHeaders []AiHeader `json:"aiCustomHeaders"`
 
 	// Safety
 	RefCheckEnabled      bool     `json:"refCheckEnabled"`
@@ -219,37 +244,45 @@ func (s *SettingsService) DefaultSettings() Settings {
 		SessionArchiveMaxCount: 10,
 		SessionArchivePerAgent: map[string]int{"codex": 14, "claude": 30},
 		SkillsManagement:       true,
+		SkillsAutoCheckUpdates: true,
 		SkillDirs:              []string{"~/.agents/skills", "~/.claude/skills", "~/.codex/skills", "~/.config/opencode/skills", "~/.workbuddy/skills"},
 		SkillIdleWindowDays:    14,
 
-		SizeAccounting:       "reclaimable",
-		SpaceReconcile:       true,
-		LargeFilesEnabled:    false,
-		LargeFileMinMB:       100,
-		LargeFilesRoots:      []string{},
-		SimilarPhotosEnabled: false,
-		PhotoSimilarity:      0.92,
-		PhotoScanLimit:       5000,
-		AppResidueEnabled:    false,
+		SizeAccounting:        "reclaimable",
+		SpaceReconcile:        true,
+		LargeFilesEnabled:     false,
+		LargeFileMinMB:        100,
+		LargeFilesRoots:       []string{},
+		DuplicateFilesEnabled: false,
+		DuplicateFileMinKB:    200,
+		DuplicateFilesRoots:   []string{},
+		DuplicateKeeperRule:   "shortestPath",
+		SimilarPhotosEnabled:  false,
+		PhotoSimilarity:       0.92,
+		PhotoScanLimit:        5000,
+		AppResidueEnabled:     false,
 
 		// 系统维护模块：仪表盘为纯展示、无删除能力，默认开以保持既有托盘行为；
-		// 其余五项涉及删除/系统操作，默认关（docs/sysmaint-design.md 硬约束 2）。
+		// 其余六项涉及删除/系统操作，默认关（docs/sysmaint-design.md 硬约束 2）。
 		SysmaintMetrics:   true,
 		SysmaintProcess:   false,
 		SysmaintStartup:   false,
 		SysmaintUninstall: false,
 		SysmaintRegistry:  false,
 		SysmaintSlim:      false,
+		SysmaintDisk:      false,
 
-		AIExplain:     false,
-		AIProvider:    "ollama",
-		AIEndpoint:    "http://127.0.0.1:11434",
-		AIModel:       "",
-		AIAPIKey:      "",
-		AITemperature: 0.2,
-		AIMaxTokens:   512,
-		AITimeoutMs:   8000,
-		AIBatchSize:   20,
+		AIExplain:       false,
+		AIProvider:      "ollama",
+		AIEndpoint:      "http://127.0.0.1:11434",
+		AIModel:         "",
+		AIAPIKey:        "",
+		AIReasoning:     "default",
+		AITemperature:   nil, // 服务商默认
+		AIMaxTokens:     nil, // 服务商默认
+		AITimeoutMs:     8000,
+		AIBatchSize:     20,
+		AICustomHeaders: []AiHeader{},
 
 		RefCheckEnabled:      true,
 		RefCheckScope:        "project",

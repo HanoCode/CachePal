@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -160,17 +161,40 @@ func kindLabel(kind string) string {
 	}
 }
 
+// Header is one custom request header appended to AI calls.
+// Values may contain {uuid}/{timestamp} placeholders, expanded once per request.
+type Header struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
+
 // Client calls a local or remote model to enrich explanations. It is read-only
 // and sends metadata only. On any error it returns ok=false so callers can use
-// the rule-based text.
+// the rule-based text. Temperature/MaxTokens nil = provider default: the field
+// is omitted from the request body entirely (mangodisk transport semantics).
 type Client struct {
 	Provider    string // ollama | openai-compatible
 	Endpoint    string
 	Model       string
 	APIKey      string // 可选；仅发送到用户配置的 endpoint
-	Temperature float64
-	MaxTokens   int
+	Reasoning   string // default | disabled（空 = default）
+	Temperature *float64
+	MaxTokens   *int
 	Timeout     time.Duration
+	Headers     []Header
+}
+
+// applyCommonBody removed in favor of inline body construction.
+
+func (c *Client) reasoningDisabled() bool {
+	return c.Reasoning == "disabled"
+}
+
+// expandHeaderValue expands {uuid}/{timestamp} placeholders once per request.
+func expandHeaderValue(v string, now time.Time, uuid string) string {
+	v = strings.ReplaceAll(v, "{uuid}", uuid)
+	v = strings.ReplaceAll(v, "{timestamp}", strconv.FormatInt(now.UnixMilli(), 10))
+	return v
 }
 
 // Explain asks the local model for four short plain-text fields. Output is
@@ -187,37 +211,46 @@ func (c *Client) Explain(ctx context.Context, m Meta) (Explanation, bool) {
 	defer cancel()
 
 	prompt := FourPart.Prompt(m)
-	maxTokens := c.MaxTokens
-	if maxTokens <= 0 {
-		maxTokens = 512
-	}
 	temperature := c.Temperature
-	if temperature < 0 {
-		temperature = 0.2
-	}
+	maxTokens := c.MaxTokens
 
 	var payload []byte
 	var err error
 	switch c.Provider {
 	case "openai-compatible":
 		body := map[string]any{
-			"model":       c.Model,
-			"stream":      false,
-			"temperature": temperature,
-			"max_tokens":  maxTokens,
+			"model":  c.Model,
+			"stream": false,
 			"messages": []map[string]string{
 				{"role": "system", "content": "你是 CachePal 的缓存解释助手。只解释事实、风险和保留影响，不给清理建议，不输出可执行命令。"},
 				{"role": "user", "content": prompt},
 			},
 		}
+		if temperature != nil {
+			body["temperature"] = *temperature
+		}
+		if maxTokens != nil {
+			body["max_tokens"] = *maxTokens
+		}
+		if c.reasoningDisabled() {
+			body["thinking"] = map[string]string{"type": "disabled"}
+			body["enable_thinking"] = false
+		}
 		payload, err = json.Marshal(body)
 	default: // ollama
+		options := map[string]any{}
+		if temperature != nil {
+			options["temperature"] = *temperature
+		}
+		if maxTokens != nil {
+			options["num_predict"] = *maxTokens
+		}
 		body := map[string]any{
 			"model":   c.Model,
 			"prompt":  prompt,
 			"stream":  false,
 			"format":  "json",
-			"options": map[string]any{"temperature": temperature, "num_predict": maxTokens},
+			"options": options,
 		}
 		payload, err = json.Marshal(body)
 	}
@@ -237,6 +270,13 @@ func (c *Client) Explain(ctx context.Context, m Meta) (Explanation, bool) {
 	req.Header.Set("Content-Type", "application/json")
 	if strings.TrimSpace(c.APIKey) != "" {
 		req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(c.APIKey))
+	}
+	for _, h := range c.Headers {
+		name := strings.TrimSpace(h.Name)
+		if name == "" || strings.EqualFold(name, "Authorization") || strings.EqualFold(name, "Content-Type") {
+			continue // 内建头不可被覆盖
+		}
+		req.Header.Set(name, expandHeaderValue(h.Value, time.Now(), requestUUID()))
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {

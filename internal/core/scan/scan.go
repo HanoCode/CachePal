@@ -77,6 +77,21 @@ type Candidate struct {
 // unlock a protected/unknown item. measure_only 可选，但删除需二次确认。
 func (c Candidate) Selectable() bool { return c.Risk.Selectable() }
 
+// Skip reason categories. Stable strings so the UI can group and localise
+// them without depending on Go error text.
+const (
+	SkipPermissionDenied = "permissionDenied"
+	SkipReadErrors       = "readErrors"
+	SkipExcluded         = "excluded"
+)
+
+// Skipped is one path the scanner could not measure. Path is the concrete
+// filesystem path (not a rule id); Reason is one of the Skip* constants.
+type Skipped struct {
+	Path   string `json:"path"`
+	Reason string `json:"reason"`
+}
+
 // Plan is the full scan result: candidates grouped for UI display.
 type Plan struct {
 	Candidates []Candidate
@@ -84,6 +99,10 @@ type Plan struct {
 	TotalBytes int64
 	// TotalSelected is the count of selected candidates.
 	TotalSelected int
+	// Skipped is capped evidence; SkipCounts holds the FULL per-reason totals
+	// so the UI reports exact numbers even when the list is truncated.
+	Skipped    []Skipped
+	SkipCounts map[string]int
 }
 
 // NewPlan derives totals from a candidate list.
