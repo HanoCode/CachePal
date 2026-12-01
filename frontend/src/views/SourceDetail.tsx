@@ -40,17 +40,9 @@ function lockedToast(item: CacheItem) {
 export function SourceDetail({
   source,
   onBack,
-  onOpenList,
-  selectedCount,
-  selectedBytes,
 }: {
   source: CacheSource;
   onBack: () => void;
-  /** 打开全局清理清单抽屉（底部浮动栏的「继续清理」）。 */
-  onOpenList?: () => void;
-  /** 全局已选项数与合计大小（与清理清单一致），用于底部浮动栏。 */
-  selectedCount: number;
-  selectedBytes: number;
 }) {
   const scrollRef = useScrollFade<HTMLDivElement>();
   const selected = useSelectionStore((s) => s.selected);
@@ -270,21 +262,6 @@ export function SourceDetail({
             />
           ))}
         </Group>
-      )}
-
-      {/* 浮动操作栏（Purrge 式）：随选择出现的玻璃拟态底栏。 */}
-      {selectedCount > 0 && (
-        <div className="fixed bottom-6 left-1/2 z-30 flex -translate-x-1/2 items-center gap-6 rounded-2xl border border-border bg-surface/90 py-3 pl-5 pr-3 shadow-pop backdrop-blur-md">
-          <div>
-            <div className="text-md font-medium">
-              {t("已选")} <span className="tabular">{selectedCount}</span> {t("项")} · <span className="tabular">{formatBytes(selectedBytes)}</span>
-            </div>
-            <div className="text-2xs text-text-muted">{t("首要清理进废纸篓，可撤销")}</div>
-          </div>
-          <Button variant="primary" onClick={() => onOpenList?.()}>
-            {t("继续清理")}
-          </Button>
-        </div>
       )}
 
       <Drawer open={infoOpen} onClose={() => setInfoOpen(false)} title={target?.child ? t("文件详情") : t("项详情")}>

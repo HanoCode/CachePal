@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+
+	"github.com/HanoCode/CachePal/internal/core/rule"
 )
 
 // lastScanFile 保存最近一次成功扫描的结果，路径与 settings.json 同目录，
@@ -51,6 +53,14 @@ func (t *TaskService) LastScan() SummaryDTO {
 	var s SummaryDTO
 	if err := json.Unmarshal(raw, &s); err != nil {
 		return SummaryDTO{}
+	}
+	// 旧版本缓存里 measure_only 的 selectable=false；按当前风险重算，
+	// 避免重启后仍显示「仅测量/不可选」，无需用户重新扫描。
+	for i := range s.Sources {
+		for j := range s.Sources[i].Items {
+			it := &s.Sources[i].Items[j]
+			it.Selectable = rule.Risk(it.Risk).Selectable()
+		}
 	}
 	t.mu.Lock()
 	t.lastSummary = s

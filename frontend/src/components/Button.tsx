@@ -16,6 +16,7 @@ export function Button({
   size = "md",
   icon: Icon,
   iconRight: IconRight,
+  spinning = false,
   children,
   className = "",
   ...rest
@@ -24,6 +25,7 @@ export function Button({
   size?: Size;
   icon?: LucideIcon;
   iconRight?: LucideIcon;
+  spinning?: boolean;
 }) {
   const variants: Record<Variant, string> = {
     primary:
@@ -44,9 +46,9 @@ export function Button({
       className={`icon-tilt focus-ring interactive inline-flex items-center justify-center gap-1.5 rounded-lg font-medium disabled:opacity-40 disabled:pointer-events-none ${variants[variant]} ${sizes[size]} ${className}`}
       {...rest}
     >
-      {Icon && <Icon size={14} />}
+      {Icon && <Icon size={14} className={spinning ? "animate-spin" : ""} />}
       {children}
-      {IconRight && <IconRight size={14} />}
+      {IconRight && <IconRight size={14} className={spinning ? "animate-spin" : ""} />}
     </button>
   );
 }

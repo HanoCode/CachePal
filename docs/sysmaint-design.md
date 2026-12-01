@@ -1,6 +1,6 @@
 # 系统维护模块设计（系统优化 / 注册表 / 卸载 / 进程 / 启动项 / 仪表盘）
 
-生成时间：2026-12-01　状态：**设计稿，未实施**
+生成时间：2026-12-01　状态：**已实施（M1–M6 全部落地）**；M1–M4 macOS 侧已实测可用，M5/M6 Windows 侧代码完成、实机行为待验证。实施记录逐条见 todo.md 第十五节，本文 §3 各模块附「实现映射」表。
 对应立项：todo.md 第十五节（对 DESIGN.md 定位的**定向偏离**，偏离原因与约束记录在 todo.md，此处不再重复）
 
 配套参考仓库（temp/，只读，不参与构建）：
@@ -176,6 +176,8 @@ Windows 只读列出三处来源。
 
 ### 3.5 注册表清理（仅 Windows）
 
+**状态**：M6 核心扫描+备份+删除框架已落地（约 75%），实机验证部分待测。
+
 **参考**：light-c `scanner/registry.rs` + `registry_scoring.rs`。light-c 的安全
 声明值得原文照录进 Go 实现的包注释：
 
@@ -217,41 +219,76 @@ backup_ledger 登记（含恢复指引：双击导入）；随后逐键 `reg.exe
 **验收**：只读扫描不写注册表；铁证四条单测覆盖（含环境变量展开、系统目录
 误判用例）；备份失败不删任何键；.reg 文件可实际导入恢复。
 
+**实现映射**（2026-12-01 落地，逐条对照设计）：
+
+| 设计点 | 实现位置 | 说明 |
+| --- | --- | --- |
+| 只读扫描 | `internal/core/sysmaint/regresidue/regresidue_windows.go` `Scan()` | `x/sys/registry` 只读枚举 `HKCR\Applications`；无 `shell\open\command` 的键直接跳过 |
+| 铁证四条件 | `internal/core/sysmaint/regresidue/verdict.go` `DefinitelySafeToDelete()` | 纯函数跨平台编译（`//go:build !js`），macOS 本机可直接跑单测；条件 2 用跨平台真实路径 `/bin/sh` 验证 |
+| 环境变量展开 | `verdict.go` `ExpandEnvVars()` | 白名单 9 个变量（SystemRoot/PROGRAMFILES/…）；未知变量保留原样交给文件不存在判定兜底 |
+| exe 路径提取 | `verdict.go` `ExtractExePath()` | 引号内优先，否则首 token 去尾逗号；非 exe 形态返回空 |
+| 系统目录名单 | `verdict.go` `systemDirs` | 6 个目录小写包含匹配（任意盘符） |
+| 系统进程名单 | `verdict.go` `systemExes` | 11 个（rundll32/svchost/cmd/powershell/regsvr32/winlogon/taskmgr/conhost/smss/spoolsv/dllhost） |
+| 按 exe 合并条目 | `regresidue_windows.go` `Scan()` | `seenExe` 索引，同 exe 的多个应用键进 `RelatedPaths` |
+| 全量枚举 | `regresidue_windows.go` `Scan()` | `ReadSubKeyNames(-1)` 全量；services 层 >200 条置 `Truncated` |
+| reg.exe export 备份 | `regresidue_windows.go` `ExportBackup()` | 主键 + RelatedPaths 逐键导出，**任一键失败整体失败不产出半份备份**；合并写入单个 .reg |
+| reg.exe delete | `regresidue_windows.go` `DeleteAll()` | 备份成功后才逐键 `reg delete /f`；中途失败返回已产生的备份路径 |
+| 备份登记 | `internal/services/sysmaint_registry.go` `Delete()` | `.reg` 路径经 `saveBackupEntry` 写入 backup_ledger（CheckedAt 自动补 RFC3339） |
+| 清单外拒绝 | `internal/services/sysmaint_registry.go` `Delete()` | 按 Name 从实时扫描现查，数量不匹配即拒绝（fail-closed） |
+| 服务/开关 | `internal/services/sysmaint_registry.go` | `sysmaintRegistry` 开关门控 Scan/Delete；关闭时返回 `Denied` |
+| 非 Windows | `internal/core/sysmaint/regresidue/regresidue_other.go` | `Scan()` 空清单，`ExportBackup`/`DeleteAll` 返回 `ErrUnsupported` |
+| 前端 | `frontend/src/views/RegistryView.tsx` | 勾选清单 + 确认抽屉（含"备份先行"说明）+ `关联 {n} 键` 徽章 + `truncated` 提示条 |
+| 单测 | `internal/core/sysmaint/regresidue/verdict_test.go` | 铁证四条件用例（含系统目录/系统进程误判）、`ExtractExePath` 引号/尾逗号、`ExpandEnvVars` 未知变量保留 |
+| 服务测试 | `internal/services/sysmaint_registry_test.go` | deny 语义、清单外 name 拒绝 |
+
+**依赖说明**：`golang.org/x/sys` 为仓库既有依赖（go.mod 锁定 v0.46.0，非本次新增）。
+
 ### 3.6 系统瘦身（仅 Windows）
 
-**参考**：light-c `system_slim/mod.rs`。全部条目 = 测量 + 状态 + 警告 + 引导动作，
-**无一项由 CachePal 直接执行**（硬约束 4 的完整体现）。
+**状态**：M5 核心框架、测量+事件链路已落地（约 85%），实机 DISM 行为待验证。
 
-条目模型（对齐 light-c `SlimItemStatus`）：
+**参考**：light-c `system_slim/mod.rs`。全部条目 = 测量 + 状态 + 警告 + 引导动作，**无一项由 CachePal 直接执行**（硬约束 4 的完整体现）。
+
+**实现映射**：
+
+| 设计点 | 实现位置 | 说明 |
+| --- | --- | --- |
+| 条目模型 | `internal/core/sysmaint/slim/slim.go` | `Item{ID,Name,Description,Warning,SizeBytes,StatusText,Guide,Analyzing}`；无 `Actionable/ActionText` 字段，Guide 即唯一动作载体 |
+| 休眠检测 | `internal/core/sysmaint/slim/slim_windows.go` | `HibernationEnabled()` 先读注册表 `HKLM\SYSTEM\...\Power\HibernateEnabled`，失败回退 `hiberfil.sys` 存在性；大小跟随 `%SystemRoot%` |
+| 页面文件 | `internal/core/sysmaint/slim/slim_windows.go` | 测量 `%SystemDrive%\pagefile.sys`；Guide 指向 `sysdm.cpl` |
+| WinSxS 异步分析 | `internal/core/sysmaint/slim/slim_windows.go` | `StartWinSxSAnalyze(onDone)` 非阻塞；`analyzeMu` 串行化；10 分钟超时；执行 `Dism.exe /Online /Cleanup-Image /AnalyzeComponentStore`（**只读分析**，不是清理） |
+| 结果缓存 | `internal/core/sysmaint/slim/slim_windows.go` | `lastWinSxS` 缓存 30 分钟；过期且无后台任务时条目 `Analyzing=true` 触发新分析 |
+| 服务/事件 | `internal/services/sysmaint_slim.go` | `List()` 受 `sysmaintSlim` 开关门控；分析完成 Emit `sysmaint:winsxs-ready` |
+| 前端 | `frontend/src/views/SlimView.tsx` | 订阅 `sysmaint:winsxs-ready`，防御性解包 `e.data`/数组载荷，更新 winsxs 条目 |
+| 非 Windows | `internal/core/sysmaint/slim/slim_other.go` | `Items()` 空，`StartWinSxSAnalyze` 恒 false |
+
+条目模型（当前实现）：
 
 ```go
-type SlimItem struct {
-    ID          string // hibernation / winsxs-cleanup / pagefile
-    Name        string
-    Description string
-    Warning     string
-    Size        int64
-    Actionable  bool
-    ActionText  string // "复制命令"
-    Guide       string // 官方命令原文，走 measure_only 的 guide 语义
-    Analyzing   bool   // DISM 后台分析中
+type Item struct {
+    ID          ItemID `json:"id"`          // hibernation / pagefile / winsxs
+    Name        string `json:"name"`
+    Description string `json:"description"`
+    Warning     string `json:"warning"`
+    SizeBytes   int64  `json:"sizeBytes,omitempty"`
+    StatusText  string `json:"statusText"`
+    Guide       string `json:"guide"`       // 官方命令原文；只复制不执行
+    Analyzing   bool   `json:"analyzing"`
 }
 ```
 
-- **休眠文件**：测量 `C:\hiberfil.sys`（存在性与大小；读不到内容不算失败），
-  引导 `powercfg /h off`（复制命令，不代跑）。警告文案包含"关闭后无法使用
-  Windows 快速启动"。
-- **WinSxS 组件清理**：DISM 分析动辄几十秒到几分钟——照搬 light-c 的**异步模式**：
-  首屏标 `Analyzing=true` 立即返回，`Dism.exe /online /Cleanup-Image /AnalyzeComponentStore`
-  在后台跑，完成后经 Wails 事件（项目已有事件机制）推送 `sysmaint:winsxs-ready`；
-  分析结论展示"可回收大小估计"，执行引导复制
-  `/StartComponentCleanup`（**不带 /ResetBase**——light-c 未带，我们也不带，
-  /ResetBase 不可逆且会阻止更新卸载）。
-- **虚拟内存 / 页面文件**：只测量 pagefile.sys 大小，给控制面板跳转指引，
-  不做迁移。
+- **休眠文件**：测量 `hiberfil.sys`（跟随 `%SystemRoot%`），注册表检测 `HibernateEnabled`；引导 `powercfg /h off` / `on`。警告包含"关闭后快速启动失效，无法休眠"。
+- **WinSxS 组件清理**：首屏 `Analyzing=true` 立即返回，后台跑 `Dism.exe /Online /Cleanup-Image /AnalyzeComponentStore`（只读分析），完成后经 Wails 事件推送 `sysmaint:winsxs-ready`；30 分钟内命中缓存。执行引导复制 `/StartComponentCleanup`（**不带 /ResetBase**）。
+- **虚拟内存 / 页面文件**：只测量 `%SystemDrive%\pagefile.sys` 大小，给 `sysdm.cpl` 指引，不做迁移。
 
-**验收**：三个条目测量/展示正确；DISM 分析不阻塞界面且事件能送达；所有动作
-均为"复制命令"，全库搜索无 `exec.Command("Dism")` 等执行调用。
+**验收标准**（已验证 ✅ / 代码层面符合、待实机 ⚠️）：
+
+- ✅ 三条目测量/展示逻辑完整（hibernation/pagefile/winsxs）
+- ✅ DISM 分析非阻塞，`analyzeMu` 防并发，10 分钟超时防卡死
+- ✅ `sysmaint:winsxs-ready` 事件链路完整（服务 Emit → 前端 `Events.On`）
+- ✅ 全部动作 measure_only：Guide 仅复制；代码中无代执行清理命令
+- ✅ 非 Windows build tag 排除
+- ⚠️ 真实 Windows 机器上 DISM 输出编码/解析、超时与权限行为待实机验证
 
 ---
 
@@ -263,7 +300,8 @@ type SlimItem struct {
 internal/core/sysmaint/          # 各模块核心逻辑（进程/启动项/卸载/注册表/瘦身）
   process/  startup/  uninstall/  regresidue/  slim/
 internal/services/               # 每模块一个 XxxService（Wails 导出）
-  process.go  startup.go  uninstall.go  sysmaint_registry.go  sysmaint_slim.go
+  sysmaint_process.go  sysmaint_startup.go  sysmaint_uninstall.go
+  sysmaint_registry.go  sysmaint_slim.go
 ```
 
 - core 层只做发现与判定（含平台 build tag 文件），不 import services；
@@ -294,18 +332,22 @@ internal/services/               # 每模块一个 XxxService（Wails 导出）
 
 ## 5. 实施顺序与工作量
 
-| 阶段 | 内容 | 量级 | 依赖 |
-| --- | --- | --- | --- |
-| M1 | 菜单栏仪表盘（磁盘余量） + 设置项框架扩展 | 小 | 无 |
-| M2 | 进程管理（List/Kill/guard 联动） | 中 | 设置项 |
-| M3 | 开机启动项（macOS 全量 + Windows 只读） | 中 | 设置项 |
-| M4 | 应用卸载（macOS 清单 + 残留 + 回收站卸载） | 大 | trash 管线 |
-| M5 | 系统瘦身（测量 + DISM 异步 + 引导） | 中 | 事件机制 |
-| M6 | 注册表清理（铁证 + 备份 + 删除） | 大 | backup_ledger、新依赖 registry |
+| 阶段 | 内容 | 量级 | 依赖 | 状态 |
+| --- | --- | --- | --- | --- |
+| M1 | 菜单栏仪表盘（磁盘余量） + 设置项框架扩展 | 小 | 无 | ✅ 落地（增量改为开关接线，托盘每秒刷新为既有能力） |
+| M2 | 进程管理（List/Kill/guard 联动） | 中 | 设置项 | ✅ 落地（macOS 实测；Windows 待实机；端口过滤 lsof 未做） |
+| M3 | 开机启动项（macOS 全量 + Windows 只读） | 中 | 设置项 | ✅ 落地（macOS 实测；disable 重启保持/bootstrap already 待实机） |
+| M4 | 应用卸载（macOS 清单 + 残留 + 回收站卸载） | 大 | trash 管线 | ✅ 落地（macOS；Windows 二期 MSI 未做） |
+| M5 | 系统瘦身（测量 + DISM 异步 + 引导） | 中 | 事件机制 | ✅ 代码落地（Windows 实机行为待验证） |
+| M6 | 注册表清理（铁证 + 备份 + 删除） | 大 | backup_ledger、既有依赖 x/sys | ✅ 代码落地（Windows 实机行为待验证） |
 
 顺序理由：M1-M3 纯用户级、低风险、快速可见；M4 是回收站语义在系统维护侧的
 第一次完整落地，为 M5/M6 的"引导 + 等价删除"模式定型；注册表最后，因为它
-依赖实机验证且引入新依赖。
+依赖实机验证。**实施时的偏差**：M6 最终复用仓库既有依赖 `golang.org/x/sys`
+（v0.46.0 已锁定），未新增依赖；M1 的"60s statfs"未新写——盘点发现托盘已有
+每秒刷新（更及时），增量改为 `sysmaintMetrics` 开关接线，且默认值修正为
+**开**（纯展示无删除能力，默认关会让升级用户丢失既有托盘行为，与设计文档
+"全部默认关"的原始表述不同）。
 
 每个阶段交付时：`gofmt -l` 无输出、`go build ./internal/...`、`go test ./...`、
 `npx tsc --noEmit` 全过；Windows 包加 `GOOS=windows go vet`；新增导出方法后
@@ -315,8 +357,34 @@ internal/services/               # 每模块一个 XxxService（Wails 导出）
 
 ## 6. 与既有文档的关系
 
-- todo.md 第十五节为本设计的立项与偏离记录，实施时逐项勾选；
-- `docs/project-overview.md` 需在实施后追加"系统维护"功能表段落（标注默认关闭）；
-- `docs/architecture.md` 需补充 `internal/core/sysmaint` 分层说明（实施后）；
+- todo.md 第十五节为本设计的立项与偏离记录，实施时逐项勾选（**已全部勾选**，
+  每条含落地细节与实机验证项）；
+- `docs/project-overview.md` 已追加"系统维护"功能表段落（标注默认关闭、
+  Windows 侧待实机验证）；
+- `docs/architecture.md` 待补充 `internal/core/sysmaint` 分层说明（实施后；
+  当前未动，下次整理架构文档时补上）；
 - DESIGN.md 不改动原文——偏离以 todo.md 记录为准，DESIGN.md 第 247 行
   "禁止首屏越界暗示"仍然约束本模块的全部 UI。
+
+---
+
+## 7. 遗留与后续（2026-12-01 实施后盘点）
+
+**待实机验证**（代码完成、无法在 macOS 开发机验证）：
+
+- Windows：注册表扫描/export/delete 真实行为、DISM 输出解析与权限、
+  tasklist/taskkill 解析、HKCU/HKLM Run 枚举；
+- macOS：启动项 disable 后重启保持、bootstrap "already bootstrapped" 分支。
+
+**未做（设计内明确裁剪或二期）**：
+
+- 进程端口过滤（lsof，设计 §3.2 提及但列为后续）；
+- 应用卸载 Windows 侧（MSI 注册表只读 + 跳转系统卸载，设计 §3.4 二期）；
+- 启动项 Windows 写操作（一期只读，二期接 HKCU Run）；
+- 菜单栏 CPU/内存/温度（重依赖，设计 §3.1 明确不做）。
+
+**已知的实现与设计差异**（均已记录在对应模块）：
+
+- `SlimItem` 无 `Actionable/ActionText` 字段——Guide 即唯一动作载体，语义等价；
+- M1 仪表盘未新写 statfs 循环——复用托盘既有每秒刷新，增量是开关；
+- M6 未新增依赖——复用既有 x/sys（设计原文写"新依赖"，实施时发现已有）。

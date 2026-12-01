@@ -87,6 +87,8 @@ func SettingBool(ss *SettingsService, key string) bool {
 	if ss == nil {
 		return false
 	}
+	// path 为空时 LoadSettings 直接返回默认值——托盘在 app.go 里总是拿到
+	// ServiceStartup 配好路径的同一实例，测试里则可通过 ServiceStartup 指向临时目录。
 	st := ss.LoadSettings()
 	switch key {
 	case "sysmaintMetrics":

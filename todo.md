@@ -368,28 +368,73 @@ SenseScrub 在 GUI 之前先把 CLI 跑通，价值是**不依赖 GUI 即可验�
 > ProcessService/MetricsService）、light-c（Windows Rust，registry.rs/system_slim.rs）。
 > 详细设计见 `docs/sysmaint-design.md`（模块划分、铁证条件、实施顺序 M1-M6、测试策略）。
 
-- [ ] **注册表清理（仅 Windows）**：参考 light-c `scanner/registry.rs`。只扫
-  `HKCR\Applications` 文件关联残留（铁证条件：关联 exe 不存在 + 非系统路径；删错最多
-  丢文件关联，不影响系统稳定性），删除前 `reg.exe export` 备份为 .reg 落入回收站语义
-  的备份台账（backup_ledger），用户确认后逐项删除。不碰系统关键区域。
-- [ ] **系统瘦身（仅 Windows）**：参考 light-c `system_slim.rs`。休眠文件（hiberfil.sys
-  大小测量 + `powercfg` 引导）、WinSxS 组件清理（DISM 分析在后台跑，结果经事件推送；
-  执行引导 `Dism.exe /online /Cleanup-Image /StartComponentCleanup` 复制命令由用户
-  自行执行，不代跑）、虚拟内存迁移仅给指引。全部 measure_only 语义 + 二次确认。
-- [ ] **应用卸载（macOS 起步）**：参考 dsh `UninstallService.swift`。应用清单
-  （/Applications + ~/Applications，bundle ID 精确匹配 + 保守名称变体，>=5 字符且非
-  通用词）+ 12 类残留位置发现（HTTPStorages/Cookies/Containers/Preferences/
-  LaunchAgents/Application Support/Caches/Logs/WebKit 等）；兄弟安装位守卫：同一
-  bundle ID 仍安装在别处时跳过共享数据。卸载 = App 本体 + 残留一并列清单 → 用户勾选
-  → 回收站。ProtectionList 同类硬保护（系统应用、聊天/密码/云盘数据不列）。
-- [ ] **进程管理**：参考 dsh `ProcessService.swift`（ps/lsof，无需 root）。按名称/PID/
-  端口查询，展示 CPU/RSS/启动时间/完整命令行；仅允许结束**当前用户**进程，结束前列出
-  受影响 agent 并联动 guard veto 语义（正在被清理流程依赖的 agent 进程不可结束）。
-- [ ] **开机启动项管理（macOS 起步）**：参考 dsh `StartupService.swift`。读取用户级
-  `~/Library/LaunchAgents` plist（Label/RunAtLoad/program/loaded/disabled 状态），
-  禁用/启用经 `launchctl print-disabled` 持久化；Windows 侧复用 internal/autostart
-  的 HKCU Run 值读写扩展为"查看全部"（只读列出，不代删第三方项，给出跳转指引）。
-- [ ] **菜单栏系统仪表盘**：参考 dsh `MetricsService.swift` + 托盘现状（feat(tray)）。
-  托盘菜单展示磁盘可用空间（60s 一次 statfs，零轮询）为第一版；CPU/内存/温度留待
-  后续（macOS 温度需 IOKit HID 或 powermetrics 免密配置，成本高，先不做）。托盘仅
-  展示数字，不做"一键加速"类暗示（守住 DESIGN.md 第 247 行）。
+- [x] **注册表清理（仅 Windows）**（2026-12-01 落地）：`internal/core/sysmaint/
+  regresidue`。只扫 `HKCR\Applications`（x/sys/registry 只读枚举），铁证四条件
+  全过才输出（exe 不存在 + 非系统目录（任意盘符小写包含）+ 非系统关键进程
+  （11 个名单）+ 路径可提取并展开白名单环境变量，未知变量保留原样交给文件
+  不存在判定）；按 exe 合并条目（RelatedPaths）；全量枚举不截断（>200 条置
+  Truncated 提示）。铁证判定为纯函数跨平台编译，macOS 本机直接跑单测
+  （条件 2 用例用跨平台真实路径 /bin/sh）；Windows 专属 Scan/Delete 经
+  GOOS=windows build+vet 保证编译，运行时行为待实机验证。删除语义（键无法进
+  回收站的等价实现）：按 Name 从实时扫描现查（清单外拒绝）→ reg.exe export
+  备份**先行**（任一键失败整批拒绝，不产出半份备份）→ reg.exe delete 逐键 →
+  .reg 备份登记 backup_ledger。前端 RegistryView（勾选清单、确认抽屉含备份
+  说明、关联键数徽章）+ 侧栏「注册表」入口 + bindings 已重新生成。
+  注：x/sys 已是仓库既有依赖（v0.46.0，go.mod 锁定），非新增。
+- [x] **系统瘦身（仅 Windows）**（2026-12-01 落地）：`internal/core/sysmaint/slim`。
+  三条目：hibernation（hiberfil.sys 跟随 SystemRoot + 注册表 HibernateEnabled 检测，
+  读不到回退文件存在性；引导 powercfg /h off|on 按当前状态切换文案）、pagefile
+  （只测量 + sysdm.cpl 指引）、winsxs（DISM /AnalyzeComponentStore **只读分析**
+  后台异步跑——唯一执行调用，10 分钟超时防卡死，并发触发互斥 light-c 同款；
+  分析结论「可回收大小」解析 + 30 分钟新鲜期缓存；引导 StartComponentCleanup
+  **不带 /ResetBase**，只出现在 Guide 字段）。services.SlimService 经事件
+  `sysmaint:winsxs-ready` 补推结果（载荷解包与 scanStore 同款防御）。前端 SlimView
+  （复制命令按钮 + 分析中徽章 + 警告文案）+ 侧栏「系统瘦身」入口 + bindings 已
+  重新生成。Windows 运行时行为待实机验证；非 Windows 空清单。
+- [x] **应用卸载**（2026-12-01 落地，macOS）：`internal/core/sysmaint/uninstall`。
+  清单 = /Applications + ~/Applications 的 .app，bundle ID 经 plutil 读 Info.plist
+  （二进制 plist 转 XML 后键提取）；运行中检测走 osascript System Events bundle
+  identifier。残留发现 = 11 类固定位置（bundle ID 精确 + 后缀变体）+ Group
+  Containers（后缀/包含匹配）+ 名称变体仅三类位置且 ≥5 字符非通用词（黑名单含
+  updater）；**兄弟安装位守卫**：同 bundle ID 在别处仍安装时全部共享数据跳过。
+  保护名单显式列出（系统核心 + 密码管理器 + 聊天/云盘），不做 com.apple.* 一刀切；
+  空 bundle ID 不提供卸载。services.UninstallService 复用 skills 的 clean 管线
+  （同一 safety 策略 + trash + Undo，taskRuns 按任务 ID 还原）；本体 + 勾选残留
+  逐项 confirm 候选；运行中/受保护/清单外应用与清单外残留路径一律拒绝；回收站
+  不可用整体拒绝。前端 UninstallView（展开残留完整路径、惰性取大小、确认抽屉、
+  撤销上次卸载）+ 侧栏「卸载」入口 + bindings 已重新生成。Windows 二期待做
+  （MSI 注册表只读 + 跳转系统卸载）。
+- [x] **进程管理**（2026-12-01 落地）：`internal/core/sysmaint/process`（Unix `ps -axo
+  user=,pid=,ppid=,pcpu=,rss=,etime=,args=` + Windows `tasklist /fo csv /v`，平台
+  defaultLister() 收口，services 层不引用平台类型）+ `services.ProcessService`
+  （List 按 CPU 降序、Kill 两段式）。guard 联动按静态名单（guard.Builtins 进程名）
+  标记 agent 归属，agent 进程首次 Kill 返回 NeedsConfirm，前端确认后 force 重试；
+  不实例化第二个 Guard（TaskService 已有 30s 轮询实例，重复轮询无益）。仅结束当前
+  用户进程（属主不匹配/未知一律 fail-closed 拒绝）；CachePal 自身 PID 拒绝。macOS
+  实测坑：不存在 PID 的 signal 返回 os.ErrProcessDone（errorString 非 SyscallError），
+  错误分类两路都要查。前端 ProcessView（搜索过滤/agent 徽章/确认 Modal）+ 侧栏
+  「进程」入口（sysmaintProcess 开关控制渲染）+ bindings 已重新生成。端口过滤
+  （lsof）未做，留待后续；Windows 侧单测缺位，仅 GOOS=windows build+vet 通过，
+  运行时行为待实机验证。
+- [x] **开机启动项管理**（2026-12-01 落地）：`internal/core/sysmaint/startup`。
+  macOS：枚举 `~/Library/LaunchAgents` + `/Library/LaunchAgents`（系统级只读），
+  plist 解析用简单 XML 键提取（Label/RunAtLoad `<true/>` 布尔标签/Program/
+  ProgramArguments[0]，解析失败 Label 退化文件名）；状态合并 `launchctl list`
+  + `print-disabled gui/uid`，任一失败全部标 Unknown（fail-closed 锁定操作）。
+  禁用 = bootout + disable 单参数 service-target `gui/<uid>/<label>`（launchctl
+  help 语法核实）；启用 = enable + bootstrap（already bootstrapped 豁免，dsh
+  同款）。com.apple.* / 系统路径程序 / Unknown 锁定 CanToggle。Toggle 走「清单内
+  按 label 现查」拒绝清单外目标（对齐 skills 语义）。Windows 一期只读：HKCU Run +
+  HKLM Run（最小 winreg 封装，不引 x/sys）+ 启动文件夹，CanToggle 全 false。
+  Linux 占位返回空清单。services.StartupService（List/Toggle）+ 前端 StartupView
+  （来源徽章/状态徽章/锁定提示）+ 侧栏「启动项」入口 + bindings 已重新生成。
+  实机验证项：disable 后重启保持、bootstrap already 分支。
+- [x] **菜单栏系统仪表盘**（2026-12-01 落地）：盘点发现托盘已有每秒磁盘状态行
+  （`app.go` 刷新循环 + `trayStatusRows`，仅文案变化才 SetLabel，空闲零开销），
+  比设计的 60s statfs 更及时，无需新代码——增量改为**设置开关接线**：
+  `sysmaintMetrics` 默认开（纯展示、无删除能力，默认关会让升级用户丢失既有托盘
+  行为）；关闭时 row2 退化为「已隐藏」提示，不查可用空间。其余五项 `sysmaint*`
+  默认关，经 `SettingBool`（i18n_go.go，未知键/nil fail-closed）读取。设置中心
+  新增「系统维护」分区（SettingsView SECTIONS）。CPU/内存/温度留待后续（macOS
+  温度需 IOKit HID 或 powermetrics 免密配置，成本高，先不做）。托盘仅展示数字，
+  不做"一键加速"类暗示（守住 DESIGN.md 第 247 行）。

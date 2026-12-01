@@ -165,7 +165,7 @@ if (!summary) {
   };
 
   return (
-    <div ref={scrollRef} className="scroll-fade flex-1 overflow-auto p-6">
+    <div ref={scrollRef} className={`scroll-fade flex-1 overflow-auto p-6 ${selected.size > 0 ? "pb-24" : ""}`}>
       <h1 className="mb-1 text-xl font-semibold">{t("概览")}</h1>
       <p className="mb-4 text-xs text-text-muted">
         {summary.disk.label} · {t("共")} {formatBytes(summary.disk.totalBytes)}

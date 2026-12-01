@@ -471,3 +471,245 @@ export async function terminatePortProcess(pid: number, port: number, confirm: b
 export async function runElevatedGuide(ruleId: string, confirm: boolean) {
   return TaskService.RunElevatedGuide(ruleId, confirm);
 }
+
+/* ── 进程管理（ProcessService，系统维护模块）───────────────────────────────── */
+
+import {
+  ProcessService,
+} from "../../bindings/github.com/HanoCode/CachePal/internal/services";
+
+/** 前端侧进程清单项类型（对齐 Go ProcessDTO）。 */
+export interface ProcessInfo {
+  pid: number;
+  ppid: number;
+  name: string;
+  command: string;
+  cpu: number;
+  rssBytes: number;
+  startTime: string;
+  user: string;
+  agentId?: string;
+  agent?: string;
+}
+
+/** 进程清单响应；denied=true 表示 sysmaintProcess 未启用。 */
+export interface ProcessList {
+  denied: boolean;
+  current: string;
+  items: ProcessInfo[];
+}
+
+/** 结束进程结果；needsConfirm=true 时带 agentId/agent 弹二次确认。 */
+export interface KillOutcome {
+  outcome: string;
+  message: string;
+  needsConfirm: boolean;
+  agentId?: string;
+  agent?: string;
+}
+
+/** 拉取进程清单（按 CPU 降序；sysmaintProcess 关闭时 denied=true）。 */
+export async function fetchProcesses(): Promise<ProcessList> {
+  const dto = (await ProcessService.List()) as unknown as ProcessList;
+  return { ...dto, items: dto.items ?? [] };
+}
+
+/**
+ * 结束进程。agent 进程首次调用返回 needsConfirm=true（不实际执行），
+ * 用户确认后带 force=true 重试。
+ */
+export async function killProcess(pid: number, force: boolean): Promise<KillOutcome> {
+  return (await ProcessService.Kill(pid, force)) as unknown as KillOutcome;
+}
+
+/* ── 开机启动项（StartupService，系统维护模块）─────────────────────────────── */
+
+import {
+  StartupService,
+} from "../../bindings/github.com/HanoCode/CachePal/internal/services";
+
+/** 前端侧启动项类型（对齐 Go StartupItemDTO）。 */
+export interface StartupItem {
+  label: string;
+  path: string;
+  program: string;
+  runAtLoad: boolean;
+  loaded: boolean;
+  disabled: boolean;
+  source: "user" | "system";
+  canToggle: boolean;
+  unknown: boolean;
+  appleSystem: boolean;
+}
+
+/** 启动项清单响应；denied=true 表示 sysmaintStartup 未启用。 */
+export interface StartupList {
+  denied: boolean;
+  items: StartupItem[];
+}
+
+/** 拉取启动项清单（sysmaintStartup 关闭时 denied=true）。 */
+export async function fetchStartupItems(): Promise<StartupList> {
+  const dto = (await StartupService.List()) as unknown as StartupList;
+  return { ...dto, items: dto.items ?? [] };
+}
+
+/** 禁用/启用一个启动项（enable=false 禁用）；仅清单内且 canToggle 的项可操作。 */
+export async function toggleStartupItem(label: string, enable: boolean): Promise<{ outcome: string; message: string }> {
+  return (await StartupService.Toggle(label, enable)) as unknown as { outcome: string; message: string };
+}
+
+/* ── 应用卸载（UninstallService，系统维护模块）─────────────────────────────── */
+
+import {
+  UninstallService,
+} from "../../bindings/github.com/HanoCode/CachePal/internal/services";
+
+/** 前端侧已安装应用类型（对齐 Go AppDTO）。 */
+export interface InstalledApp {
+  name: string;
+  path: string;
+  bundleId: string;
+  version: string;
+  sizeBytes?: number;
+  running: boolean;
+  protected: boolean;
+  leftovers: AppLeftover[];
+}
+
+/** 应用残留。 */
+export interface AppLeftover {
+  path: string;
+  location: string;
+  kind: string; // bundle | name | group
+}
+
+/** 应用清单响应；denied=true 表示 sysmaintUninstall 未启用。 */
+export interface AppList {
+  denied: boolean;
+  apps: InstalledApp[];
+}
+
+/** 卸载逐项结果。 */
+export interface UninstallItem {
+  path: string;
+  name?: string;
+  status: "deleted" | "skipped" | "failed";
+  note?: string;
+}
+
+/** 卸载结果（对齐 Go UninstallResultDTO）。 */
+export interface UninstallResult {
+  taskId: string;
+  deletedCount: number;
+  skippedCount: number;
+  failedCount: number;
+  reclaimed: number;
+  undoable: boolean;
+  items: UninstallItem[];
+}
+
+/** 拉取已安装应用清单（含预发现残留；sysmaintUninstall 关闭时 denied=true）。 */
+export async function fetchInstalledApps(): Promise<AppList> {
+  const dto = (await UninstallService.List()) as unknown as AppList;
+  return { ...dto, apps: (dto.apps ?? []).map((a) => ({ ...a, leftovers: a.leftovers ?? [] })) };
+}
+
+/** 按需统计应用/残留大小（前端点击时才取，避免清单阶段全量磁盘遍历）。 */
+export async function appSize(path: string): Promise<number> {
+  return UninstallService.Size(path) as unknown as Promise<number>;
+}
+
+/** 卸载应用：本体 + 勾选残留进回收站；运行中/受保护/清单外一律被后端拒绝。 */
+export async function uninstallApp(appPath: string, leftoverPaths: string[]): Promise<UninstallResult> {
+  const dto = (await UninstallService.Uninstall(appPath, leftoverPaths)) as unknown as UninstallResult;
+  return { ...dto, items: dto.items ?? [] };
+}
+
+/** 从回收站还原一次卸载。 */
+export async function undoUninstall(taskId: string): Promise<boolean> {
+  return UninstallService.Undo(taskId) as unknown as Promise<boolean>;
+}
+
+/* ── 系统瘦身（SlimService，系统维护模块，仅 Windows）──────────────────────── */
+
+import {
+  SlimService,
+} from "../../bindings/github.com/HanoCode/CachePal/internal/services";
+
+/** 前端侧瘦身条目（对齐 Go SlimItemDTO）。 */
+export interface SlimItem {
+  id: string; // hibernation | pagefile | winsxs
+  name: string;
+  description: string;
+  warning: string;
+  sizeBytes?: number;
+  statusText: string;
+  guide: string; // 官方命令原文，只复制不执行
+  analyzing: boolean;
+}
+
+/** 瘦身清单响应；denied=true 表示 sysmaintSlim 未启用。 */
+export interface SlimList {
+  denied: boolean;
+  items: SlimItem[];
+}
+
+/** WinSxS 分析结果（事件 sysmaint:winsxs-ready 载荷同形）。 */
+export interface SlimWinSxS {
+  ok: boolean;
+  statusText: string;
+  sizeBytes?: number;
+}
+
+/** 拉取瘦身条目（winsxs 分析中时 analyzing=true，结果经事件补推）。 */
+export async function fetchSlimItems(): Promise<SlimList> {
+  const dto = (await SlimService.List()) as unknown as SlimList;
+  return { ...dto, items: dto.items ?? [] };
+}
+
+/** 显式触发一次 WinSxS 分析（结果经事件推送）。 */
+export async function analyzeWinSxS(): Promise<SlimWinSxS> {
+  return SlimService.AnalyzeWinSxS() as unknown as Promise<SlimWinSxS>;
+}
+
+/* ── 注册表清理（RegistryService，系统维护模块，仅 Windows）────────────────── */
+
+import {
+  RegistryService,
+} from "../../bindings/github.com/HanoCode/CachePal/internal/services";
+
+/** 前端侧注册表残留条目（对齐 Go RegistryEntryDTO）。 */
+export interface RegistryEntry {
+  path: string;
+  name: string;
+  associatedPath: string;
+  issue: string;
+  relatedPaths?: string[];
+}
+
+/** 扫描响应；denied=true 表示 sysmaintRegistry 未启用。 */
+export interface RegistryScan {
+  denied: boolean;
+  entries: RegistryEntry[];
+  truncated: boolean;
+  totalCount: number;
+}
+
+/** 删除结果；backupReg 是 .reg 备份文件路径（双击可导入恢复）。 */
+export interface RegistryDelete {
+  ok: boolean;
+  backupReg?: string;
+  message?: string;
+}
+
+/** 只读扫描 HKCR\Applications 文件关联残留（铁证四条件全过才输出）。 */
+export async function scanRegistry(): Promise<RegistryScan> {
+  const dto = (await RegistryService.Scan()) as unknown as RegistryScan;
+  return { ...dto, entries: dto.entries ?? [] };
+}
+
+/** 删除勾选条目：备份先行（失败整批拒绝），.reg 备份登记台账。 */
+export async function deleteRegistryEntries(names: string[]): Promise<RegistryDelete> {
+  return RegistryService.Delete(names) as unknown as Promise<RegistryDelete>;
+}

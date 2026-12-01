@@ -65,6 +65,11 @@ func Run(assets embed.FS) {
 	taskSvc := &services.TaskService{Settings: settingsSvc}
 	skillsSvc := &services.SkillsService{Settings: settingsSvc}
 	updateSvc := &services.UpdateService{Settings: settingsSvc}
+	processSvc := &services.ProcessService{Settings: settingsSvc}
+	startupSvc := &services.StartupService{Settings: settingsSvc}
+	uninstallSvc := &services.UninstallService{Settings: settingsSvc}
+	slimSvc := &services.SlimService{Settings: settingsSvc}
+	registrySvc := &services.RegistryService{Settings: settingsSvc}
 	panelSvc := &PanelService{}
 
 	// 主窗口在下方创建；单实例回调需要引用它，故先声明。
@@ -81,6 +86,11 @@ func Run(assets embed.FS) {
 		Services: []application.Service{
 			application.NewService(taskSvc),
 			application.NewService(skillsSvc),
+			application.NewService(processSvc),
+			application.NewService(startupSvc),
+			application.NewService(uninstallSvc),
+			application.NewService(slimSvc),
+			application.NewService(registrySvc),
 			application.NewService(settingsSvc),
 			application.NewService(updateSvc),
 			application.NewService(panelSvc),
@@ -118,8 +128,11 @@ func Run(assets embed.FS) {
 	})
 
 	// 托盘弹窗：无边框 NSPanel，AttachWindow 负责按菜单栏图标居中定位、
-	// 左键切换显示、失焦隐藏；/?tray=1 让同一份前端渲染轻量面板。
-	// 高度留出内容区，圆角与页面 card 对齐；不透明背景避免 WebView 透明限制。
+	// 左键切换显示；/?tray=1 让同一份前端渲染轻量面板。
+	// HideOnFocusLost 让点击面板外时自动收起（NSPanel 的 windowDidResignKey）。
+	// 页面不再叠第二层卡片，避免出现双层边框。
+	// 窗口底色必须透明：Wails 靠 contentView.layer 裁剪 16px 圆角，若 NSWindow
+	// 背景不透明，圆角外会露出同色矩形，视觉上仍是直角。
 	panelWin := wailsApp.Window.NewWithOptions(application.WebviewWindowOptions{
 		Name:             "TrayPanel",
 		Title:            "CachePal",
@@ -127,12 +140,13 @@ func Run(assets embed.FS) {
 		Frameless:        true,
 		DisableResize:    true,
 		AlwaysOnTop:      true,
+		HideOnFocusLost:  true,
 		Width:            360,
-		Height:           560,
-		BackgroundColour: application.NewRGB(245, 245, 247),
+		Height:           530,
+		BackgroundColour: application.NewRGBA(0, 0, 0, 0),
 		URL:              "/?tray=1",
 		Mac: application.MacWindow{
-			Backdrop:         application.MacBackdropNormal,
+			Backdrop:         application.MacBackdropTransparent,
 			CornerType:       application.MacWindowCornerTypeRounded,
 			CornerRadius:     16,
 			WindowClass:      application.MacWindowClassPanel,

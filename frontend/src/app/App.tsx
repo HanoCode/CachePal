@@ -7,6 +7,11 @@ import {
   LayoutDashboard,
   LayoutGrid,
   Blocks,
+  Activity,
+  PackageOpen,
+  HardDriveDownload,
+  FileCog,
+  Power,
   History,
   Settings as SettingsIcon,
   Sun,
@@ -61,23 +66,46 @@ import { BrandMark } from "@/components/BrandMark";
 import { StartupSplash } from "@/components/StartupSplash";
 import { Toast } from "@/components/Toast";
 import { RecoveryNotice } from "@/components/RecoveryNotice";
+import { SelectionBar } from "@/components/SelectionBar";
 import { HomeView } from "@/views/HomeView";
 import { SkillsView } from "@/views/SkillsView";
+import { ProcessView } from "@/views/ProcessView";
+import { StartupView } from "@/views/StartupView";
+import { UninstallView } from "@/views/UninstallView";
+import { SlimView } from "@/views/SlimView";
+import { RegistryView } from "@/views/RegistryView";
 
 type View =
   | { name: "home" }
   | { name: "dashboard" }
   | { name: "hub" }
   | { name: "skills" }
+  | { name: "process" }
+  | { name: "startup" }
+  | { name: "uninstall" }
+  | { name: "slim" }
+  | { name: "registry" }
   | { name: "history" }
   | { name: "source"; id: string; from?: "hub" | "dashboard" };
 
-/** 侧边栏主导航（设置与官网放在底部，不在此列）。 */
-const NAV: { key: string; labelKey: string; icon: LucideIcon; view: View }[] = [
+/** 侧边栏主导航（设置与官网放在底部，不在此列）。
+ *  sysmaint 键标记系统维护模块入口：由对应设置开关决定是否渲染（§15）。 */
+const NAV: {
+  key: string;
+  labelKey: string;
+  icon: LucideIcon;
+  view: View;
+  sysmaint?: "sysmaintProcess" | "sysmaintStartup" | "sysmaintUninstall" | "sysmaintRegistry" | "sysmaintSlim";
+}[] = [
   { key: "home", labelKey: "nav.home", icon: Home, view: { name: "home" } },
   { key: "dashboard", labelKey: "nav.dashboard", icon: LayoutDashboard, view: { name: "dashboard" } },
   { key: "hub", labelKey: "nav.hub", icon: LayoutGrid, view: { name: "hub" } },
   { key: "skills", labelKey: "nav.skills", icon: Blocks, view: { name: "skills" } },
+  { key: "process", labelKey: "nav.process", icon: Activity, view: { name: "process" }, sysmaint: "sysmaintProcess" },
+  { key: "startup", labelKey: "nav.startup", icon: Power, view: { name: "startup" }, sysmaint: "sysmaintStartup" },
+  { key: "uninstall", labelKey: "nav.uninstall", icon: PackageOpen, view: { name: "uninstall" }, sysmaint: "sysmaintUninstall" },
+  { key: "slim", labelKey: "nav.slim", icon: HardDriveDownload, view: { name: "slim" }, sysmaint: "sysmaintSlim" },
+  { key: "registry", labelKey: "nav.registry", icon: FileCog, view: { name: "registry" }, sysmaint: "sysmaintRegistry" },
   { key: "history", labelKey: "nav.history", icon: History, view: { name: "history" } },
 ];
 
@@ -177,7 +205,11 @@ function Sidebar({
 
       {/* 主导航 */}
       <div className="flex flex-col gap-0.5 p-3 pt-2">
-        {NAV.map(({ key, labelKey, icon, view: target }) => {
+        {NAV.filter(({ sysmaint }) => {
+          // 系统维护入口由设置开关控制渲染（默认关 → 隐藏）。
+          if (!sysmaint) return true;
+          return useSettingsStore.getState().settings[sysmaint] === true;
+        }).map(({ key, labelKey, icon, view: target }) => {
           // “概览”在钻取到来源详情时保持高亮。
           // 钻取到来源详情时，高亮回到它来自的入口（概览或缓存汇总）。
           const fromHub = view.name === "source" && view.from === "hub";
@@ -688,16 +720,27 @@ export function App() {
             />
           )}
           {view.name === "skills" && <SkillsView />}
+          {view.name === "process" && <ProcessView />}
+          {view.name === "startup" && <StartupView />}
+          {view.name === "uninstall" && <UninstallView />}
+          {view.name === "slim" && <SlimView />}
+          {view.name === "registry" && <RegistryView />}
           {view.name === "source" && source && (
             <SourceDetail
               source={source}
               onBack={() => setView(view.from === "hub" ? { name: "hub" } : { name: "dashboard" })}
-              onOpenList={requestClean}
-              selectedCount={selectedItems.length}
-              selectedBytes={selectedBytes}
             />
           )}
           {view.name === "history" && <HistoryView />}
+
+          {/* 选中项浮动栏：概览 / 缓存汇总 / 明细页共用，有勾选才显示。 */}
+          {(view.name === "dashboard" || view.name === "hub" || view.name === "source") && (
+            <SelectionBar
+              count={selectedItems.length}
+              bytes={selectedBytes}
+              onContinue={requestClean}
+            />
+          )}
 
           {/* 清理中覆盖层：在变暗的视图上显示逐项进度。 */}
           {task.phase === "cleaning" && (

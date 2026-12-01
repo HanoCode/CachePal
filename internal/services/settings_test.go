@@ -142,3 +142,24 @@ func TestSaveSettingsCreatesConfigDir(t *testing.T) {
 		t.Errorf("settings file not created: %v", err)
 	}
 }
+
+// TestSysmaintSettingBoolWhiteBox 验证 SettingBool 在真实持久化路径下的读写一致，
+// 以及未知键 fail-closed。SettingBool 供托盘与 sysmaint 服务做开关判断。
+func TestSysmaintSettingBoolWhiteBox(t *testing.T) {
+	ss := &SettingsService{path: filepath.Join(t.TempDir(), "settings.json")}
+	st := ss.DefaultSettings()
+	st.SysmaintProcess = true
+	st.SysmaintMetrics = false
+	if msg := ss.SaveSettings(st); msg != "" {
+		t.Fatalf("SaveSettings: %s", msg)
+	}
+	if !SettingBool(ss, "sysmaintProcess") {
+		t.Error("sysmaintProcess should be true after save")
+	}
+	if SettingBool(ss, "sysmaintMetrics") {
+		t.Error("sysmaintMetrics should be false after save")
+	}
+	if SettingBool(ss, "unknownKey") || SettingBool(nil, "sysmaintProcess") {
+		t.Error("unknown key / nil service must return false")
+	}
+}

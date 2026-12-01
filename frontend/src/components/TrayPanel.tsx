@@ -70,13 +70,14 @@ export function TrayPanel() {
     ? { ...headerDisk, reclaimableBytes: reclaimable }
     : { ...EMPTY_DISK, reclaimableBytes: reclaimable };
 
+  // 图标行格子窄，标签用短词；完整名称放 aria-label，不用 title（原生 tooltip 会盖住相邻项）。
   const quickActions = [
-    { icon: RefreshCw, label: t("扫描"), onClick: () => void startScan() },
-    { icon: LayoutGrid, label: t("缓存汇总"), onClick: () => act("hub") },
-    { icon: Sparkles, label: t("一键清理选中项"), onClick: () => act("clean") },
-    { icon: History, label: t("清理历史"), onClick: () => act("history") },
-    { icon: SettingsIcon, label: t("设置"), onClick: () => act("settings") },
-    { icon: ExternalLink, label: t("官网"), onClick: () => void openExternal(OFFICIAL_SITE_URL) },
+    { icon: RefreshCw, label: t("扫描"), name: t("扫描"), onClick: () => void startScan() },
+    { icon: LayoutGrid, label: t("汇总"), name: t("缓存汇总"), onClick: () => act("hub") },
+    { icon: Sparkles, label: t("清理"), name: t("一键清理选中项"), onClick: () => act("clean") },
+    { icon: History, label: t("历史"), name: t("清理历史"), onClick: () => act("history") },
+    { icon: SettingsIcon, label: t("设置"), name: t("设置"), onClick: () => act("settings") },
+    { icon: ExternalLink, label: t("官网"), name: t("官网"), onClick: () => void openExternal(OFFICIAL_SITE_URL) },
   ];
 
   const schedules: { value: string; label: string }[] = [
@@ -91,8 +92,8 @@ export function TrayPanel() {
   };
 
   return (
-    <div className="tray-panel h-full w-full overflow-y-auto bg-[var(--bg)] p-2.5 text-text">
-      <div className="card rounded-[14px] border border-border bg-surface p-3 shadow-pop">
+    <div className="tray-panel h-full w-full overflow-y-auto bg-[var(--bg)] p-3 text-text">
+      <div>
         {/* 顶部横幅：更新状态为真实后端状态；无更新时展示实时的可回收量。 */}
         <div
           className={`flex items-center gap-2.5 rounded-xl px-3 py-2 ${
@@ -133,12 +134,12 @@ export function TrayPanel() {
             <button
               key={a.label}
               type="button"
-              title={a.label}
+              aria-label={a.name}
               onClick={a.onClick}
-              className="focus-ring interactive flex flex-col items-center gap-1 rounded-lg border border-border bg-surface-2/40 py-1.5 text-text-secondary hover:border-accent/40 hover:bg-accent-soft hover:text-accent"
+              className="focus-ring interactive flex min-w-0 flex-col items-center gap-1 rounded-lg border border-border bg-surface-2/40 py-1.5 text-text-secondary hover:border-accent/40 hover:bg-accent-soft hover:text-accent"
             >
               <a.icon size={16} />
-              <span className="truncate text-2xs">{a.label}</span>
+              <span className="w-full truncate text-center text-2xs">{a.label}</span>
             </button>
           ))}
         </div>
