@@ -52,5 +52,8 @@ func (t *TaskService) LastScan() SummaryDTO {
 	if err := json.Unmarshal(raw, &s); err != nil {
 		return SummaryDTO{}
 	}
+	t.mu.Lock()
+	t.lastSummary = s
+	t.mu.Unlock()
 	return s
 }

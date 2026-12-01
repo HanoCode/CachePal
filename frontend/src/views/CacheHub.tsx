@@ -1,8 +1,12 @@
 import { useMemo, useState } from "react";
-import { ChevronDown, ChevronRight, Filter, LayoutGrid, Settings2, Sparkles } from "lucide-react";
+import { useScrollFade } from "@/lib/useScrollFade";
+import { Filter, LayoutGrid, Settings2, Sparkles } from "lucide-react";
 import type { CacheSource, SourceCategory } from "@/services/types";
 import { useScanStore } from "@/stores/scanStore";
 import { useSelectionStore } from "@/stores/selectionStore";
+import { useSettingsStore } from "@/stores/settingsStore";
+import { TimeBucketChart } from "@/components/TimeBucketChart";
+import { TargetSpacePicker } from "@/components/TargetSpacePicker";
 import { SizeText } from "@/components/SizeText";
 import { SourceCard, sourceBytes, sourceCheckState } from "@/components/SourceCard";
 import { CATEGORY_META, categoryLabel, vendorLabel } from "@/lib/vendors";
@@ -44,12 +48,6 @@ function kindLabel(kind: ItemKind): string {
   return kindLabelMap[kind] ?? kind;
 }
 
-interface VendorGroup {
-  vendor: string;
-  label: string;
-  sources: CacheSource[];
-}
-
 /** 按 Kind 主分层，Category 次分层的汇总组。 */
 interface GroupType {
   kind: ItemKind;
@@ -58,7 +56,7 @@ interface GroupType {
   count: number;
   total: number;
   selectedCount: number;
-  vendors: VendorGroup[];
+  sources: CacheSource[];
 }
 
 /** 汇总页：按 Kind（数据内在类型，agent 无关）作为主分层，
@@ -74,14 +72,21 @@ export function CacheHub({
   onOpenSource: (id: string) => void;
   onOpenSettings: () => void;
 }) {
+  const scrollRef = useScrollFade<HTMLDivElement>();
   const { summary, startScan } = useScanStore();
   const scanning = useScanStore((s) => s.state === "scanning");
   const t = useT();
   const { selected, setRuleChecked } = useSelectionStore();
   const [filter, setFilter] = useState<CategoryFilter>(ALL_FILTER);
+  const [bucket, setBucket] = useState<number | null>(null);
+  const ignoredRuleIds = useSettingsStore((s) => s.settings.ignoredRuleIds);
+  const timeBuckets = useSettingsStore((s) => s.settings.timeBuckets);
+  const scanCategories = useSettingsStore((s) => s.settings.scanCategories);
   const [sort, setSort] = useState<SortKey>("size");
-  // 展开的 Kind 集合；默认为空，即全部折叠。
-  const [expanded, setExpanded] = useState<Set<ItemKind>>(new Set());
+  // 结果页大小筛选（MB），0 = 不限。与设置项 minItemMB/maxItemMB 同步，用户可直接在此调整。
+  const minItemMB = useSettingsStore((s) => s.settings.minItemMB);
+  const maxItemMB = useSettingsStore((s) => s.settings.maxItemMB);
+  const updateSetting = useSettingsStore((s) => s.update);
 
   const groups = useMemo<GroupType[]>(() => {
     if (!summary) return [];
@@ -104,6 +109,26 @@ export function CacheHub({
 
     for (const s of summary.sources) {
       if (filter !== ALL_FILTER && s.category !== filter) continue;
+      if (ignoredRuleIds.includes(s.id)) continue;
+      // 大小筛选在候选项级别进行：任一子项落在区间内即保留该来源。
+      if (minItemMB > 0 || maxItemMB > 0) {
+        const lo = minItemMB * 1024 * 1024;
+        const hi = maxItemMB > 0 ? maxItemMB * 1024 * 1024 : Infinity;
+        if (!s.items.some((i) => i.bytes >= lo && i.bytes <= hi)) continue;
+      }
+      if (bucket !== null) {
+        const days = s.items?.[0]?.lastUsedDaysAgo;
+        if (days === null || days === undefined || days < 0) continue;
+        const edges = timeBuckets.length > 1 ? timeBuckets : [0, 1, 3, 7, 14, 30, 90, 180, 365];
+        let idx = edges.length - 1;
+        for (let i = 0; i < edges.length - 1; i++) {
+          if (days >= edges[i] && days < edges[i + 1]) {
+            idx = i;
+            break;
+          }
+        }
+        if (edges[idx] !== bucket) continue;
+      }
       // 从 items 中获取 kind（假设每个 CacheSource 有至少一个 item）
       const itemKind = s.items?.[0]?.kind ?? "cache" as ItemKind;
       // 按 Kind 分组
@@ -129,7 +154,9 @@ export function CacheHub({
 
     // 为每个 Kind 构建分组
     const resultGroups: GroupType[] = [];
-    const sortedKinds = Object.entries(byKind).sort(([a], [b]) => (kindOrder[a as ItemKind] ?? 5) - (kindOrder[b as ItemKind] ?? 5));
+    const sortedKinds = Array.from(byKind.entries()).sort(
+      ([a], [b]) => (kindOrder[a] ?? 5) - (kindOrder[b] ?? 5),
+    );
 
     for (const [kindRaw] of sortedKinds) {
       const kindItem = kindRaw as ItemKind;
@@ -142,41 +169,23 @@ export function CacheHub({
         return catA - catB;
       });
 
-      // 在每个 Kind 内部，按 Category 分组，Category 内按 Vendor 分组
-      const categoryVendorGroups: Map<SourceCategory, VendorGroup[]> = new Map();
+      // 为一个 Category 构建一个 Group；来源在分类内统一排序，不再按 Vendor 拆组。
       for (const [category, catSources] of catEntries) {
-        const vendorMap = new Map<string, CacheSource[]>();
-        for (const s of catSources) {
-          const key = s.vendor || "";
-          const list = vendorMap.get(key) ?? [];
-          list.push(s);
-          vendorMap.set(key, list);
-        }
-        const vendorGroups: VendorGroup[] = Array.from(vendorMap, ([vendor, list]) => ({
-          vendor,
-          label: vendorLabel(vendor),
-          sources: list.sort(cmp),
-        }));
-        categoryVendorGroups.set(category, vendorGroups);
-      }
-
-      // 为每个 Category 构建一个 Group
-      for (const [category, vendorGroups] of categoryVendorGroups) {
-        const allSources = catEntries.find(([cat]) => cat === category)?.[1] ?? [];
+        const sources = [...catSources].sort(cmp);
         resultGroups.push({
           kind: kindItem,
           category,
           label: `${categoryLabel(category)} (${kindLabel(kindItem)})`,
-          count: allSources.length,
-          total: allSources.reduce((acc, s) => acc + sourceBytes(s), 0),
-          selectedCount: allSources.filter((s) => sourceCheckState(s, selected) !== "none").length,
-          vendors: vendorGroups,
+          count: sources.length,
+          total: sources.reduce((acc, s) => acc + sourceBytes(s), 0),
+          selectedCount: sources.filter((s) => sourceCheckState(s, selected) !== "none").length,
+          sources,
         });
       }
     }
 
     return resultGroups;
-  }, [summary, filter, sort, selected]);
+  }, [summary, filter, bucket, ignoredRuleIds, timeBuckets, sort, selected, minItemMB, maxItemMB]);
 
   // 扫描中整页接管：即使已有上次结果（重新扫描）也显示专属扫描态。
   // 放在所有 hooks 之后、!summary 分支之前。
@@ -219,20 +228,35 @@ export function CacheHub({
     }
   };
 
-  const toggleCategory = (g: GroupType) => {
-    setExpanded((prev) => {
-      const next = new Set(prev);
-      if (next.has(g.kind)) next.delete(g.kind);
-      else next.add(g.kind);
-      return next;
-    });
-  };
-
   return (
-    <div className="flex-1 overflow-auto p-6">
+    <div ref={scrollRef} className="scroll-fade flex-1 overflow-auto p-6">
       <div className="mb-4 flex items-center justify-between gap-4">
         <h1 className="text-xl font-semibold">缓存汇总</h1>
-        <div className="flex gap-1">
+        <div className="flex items-center gap-2">
+          <label className="flex items-center gap-1 text-2xs text-text-muted">
+            ≥
+            <input
+              type="number"
+              min={0}
+              value={minItemMB}
+              onChange={(e) => updateSetting("minItemMB", Math.max(0, Number(e.target.value) || 0))}
+              className="focus-ring h-[var(--control-h)] w-14 rounded-lg border border-border bg-surface-2 px-1.5 text-2xs text-text"
+              aria-label={t("最小大小 MB")}
+            />
+            MB
+          </label>
+          <label className="flex items-center gap-1 text-2xs text-text-muted">
+            ≤
+            <input
+              type="number"
+              min={0}
+              value={maxItemMB}
+              onChange={(e) => updateSetting("maxItemMB", Math.max(0, Number(e.target.value) || 0))}
+              className="focus-ring h-[var(--control-h)] w-14 rounded-lg border border-border bg-surface-2 px-1.5 text-2xs text-text"
+              aria-label={t("最大大小 MB")}
+            />
+            MB
+          </label>
           {SORTS.map((s) => (
             <button
               key={s.key}
@@ -247,6 +271,11 @@ export function CacheHub({
           ))}
         </div>
       </div>
+
+      <TargetSpacePicker
+        items={summary.sources.flatMap((s) => s.items)}
+        onPick={(ids) => useSelectionStore.getState().selectMany(ids)}
+      />
 
       <div className="mb-5 flex flex-wrap gap-1">
         {filterOptions.map((f) => (
@@ -263,62 +292,68 @@ export function CacheHub({
         ))}
       </div>
 
+      <TimeBucketChart
+        items={summary.sources
+          .filter((s) => !ignoredRuleIds.includes(s.id))
+          .flatMap((s) => s.items)}
+        active={bucket}
+        onChange={setBucket}
+      />
+
       {groups.length === 0 ? (
-        <EmptyState
-          variant="filtered"
-          icon={Filter}
-          title={t("该分类下没有缓存")}
-          description={t("换个分类看看，或恢复显示全部")}
-          actionLabel={t("查看全部")}
-          actionIcon={LayoutGrid}
-          onAction={() => setFilter(ALL_FILTER)}
-        />
+        filter !== ALL_FILTER && scanCategories.length > 0 && !scanCategories.includes(filter as SourceCategory) ? (
+          <EmptyState
+            variant="filtered"
+            icon={Filter}
+            title={t("该分类未参与本次扫描")}
+            description={t("在设置中勾选该分类后重新扫描")}
+            actionLabel={t("调整扫描分类")}
+            actionIcon={Settings2}
+            onAction={onOpenSettings}
+          />
+        ) : (
+          <EmptyState
+            variant="filtered"
+            icon={Filter}
+            title={t("该分类下没有缓存")}
+            description={t("换个分类看看，或恢复显示全部")}
+            actionLabel={t("查看全部")}
+            actionIcon={LayoutGrid}
+            onAction={() => setFilter(ALL_FILTER)}
+          />
+        )
       ) : (
         <div className="flex flex-col gap-3">
-          {groups.map((g) => {
-            const open = expanded.has(g.kind);
-            return (
-              <section key={g.kind.toString() + g.category} className="card p-2">
-                <button
-                  type="button"
-                  onClick={() => toggleCategory(g)}
-                  aria-expanded={open}
-                  className="focus-ring interactive flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left"
-                >
-                  {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-                  <span className="flex-1 text-md font-semibold">{g.label}</span>
-                  <span className="text-xs text-text-muted">
-                    {g.count} 个来源 · 已选 {g.selectedCount}
-                  </span>
-                  <SizeText bytes={g.total} className="w-24 text-right" />
-                </button>
-
-                {open && (
-                  <div className="flex flex-col gap-4 p-3">
-                    {g.vendors.map((v) => (
-                      <div key={v.vendor || "_none"}>
-                        <div className="mb-2 text-xs font-medium text-text-secondary">{v.label}</div>
-                        <div
-                          className="grid gap-3"
-                          style={{ gridTemplateColumns: "repeat(auto-fill, minmax(180px, 1fr))" }}
-                        >
-                          {v.sources.map((s) => (
-                            <SourceCard
-                              key={s.id}
-                              source={s}
-                              state={sourceCheckState(s, selected)}
-                              onToggle={() => toggleSource(s)}
-                              onOpen={() => onOpenSource(s.id)}
-                            />
-                          ))}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </section>
-            );
-          })}
+          {groups.map((g) => (
+            <section key={g.kind.toString() + g.category} className="card p-2">
+              <div className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left">
+                <span className="flex-1 text-md font-semibold">{g.label}</span>
+                <span className="text-xs text-text-muted">
+                  {g.count} 个来源 · 已选 {g.selectedCount}
+                </span>
+                <SizeText bytes={g.total} className="w-24 text-right" />
+              </div>
+              <div
+                className="grid gap-3 p-3"
+                style={{ gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))" }}
+              >
+                {g.sources.map((s) => {
+                  const risk = s.items?.[0]?.risk;
+                  const dim = risk === "unknown" || risk === "measure_only";
+                  return (
+                    <div key={s.id} className={dim ? "opacity-60" : undefined} title={vendorLabel(s.vendor)}>
+                      <SourceCard
+                        source={s}
+                        state={sourceCheckState(s, selected)}
+                        onToggle={() => toggleSource(s)}
+                        onOpen={() => onOpenSource(s.id)}
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          ))}
         </div>
       )}
     </div>

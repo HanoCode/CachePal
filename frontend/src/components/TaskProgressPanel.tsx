@@ -1,5 +1,6 @@
 import { t } from "@/lib/i18n";
 import { useEffect, useState } from "react";
+import { useScrollFade } from "@/lib/useScrollFade";
 import { Check, X, SkipForward, Loader2, Search, Trash2, Minimize2, Maximize2 } from "lucide-react";
 import { useScanStore, type ScanProgress } from "@/stores/scanStore";
 import { useTaskStore, type CleanItemState } from "@/stores/taskStore";
@@ -226,6 +227,7 @@ export function ScanBackgroundBar() {
 
 export function CleanProgressPanel() {
   const { items, processed, total, currentLabel, phase } = useTaskStore();
+  const scrollRef = useScrollFade<HTMLDivElement>();
   if (phase !== "cleaning") return null;
   const pct = total > 0 ? Math.round((processed / total) * 100) : 0;
   const doneCount = items.filter((i) => i.state !== "pending" && i.state !== "cleaning").length;
@@ -258,7 +260,7 @@ export function CleanProgressPanel() {
       </div>
 
       {/* Per-item live list — max height + scroll for long selections */}
-      <div className="max-h-56 space-y-1 overflow-auto pr-1">
+      <div ref={scrollRef} className="scroll-fade max-h-56 space-y-1 overflow-auto pr-1">
         {items.map((it) => (
           <div
             key={it.ruleId}

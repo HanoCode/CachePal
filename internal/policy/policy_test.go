@@ -3,6 +3,7 @@ package policy
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/HanoCode/CachePal/internal/core/rule"
@@ -26,20 +27,30 @@ func cand(id string, risk rule.Risk, paths ...string) scan.Candidate {
 }
 
 // TestNonSelectableRisksSkipped 验证不可选风险即使授予能力也被跳过。
+// measure_only 已按用户选择放开，走与敏感项相同的普通闸门。
 func TestNonSelectableRisksSkipped(t *testing.T) {
 	home := t.TempDir()
 	a := New(safety.NewPolicy(home, nil, nil, nil, false), map[Capability]bool{CapDeleteSensitive: true})
 	cands := []scan.Candidate{
 		cand("p", rule.RiskProtected, mkCache(t, home, "P")),
 		cand("u", rule.RiskUnknown, mkCache(t, home, "U")),
-		cand("m", rule.RiskMeasureOnly, mkCache(t, home, "M")),
 	}
 	ok, skipped := a.AuthorizeAll(cands, true)
 	if len(ok) != 0 {
 		t.Fatalf("不可选风险不应被放行: %+v", ok)
 	}
-	if len(skipped) != 3 {
-		t.Fatalf("应有 3 项被跳过，实际 %d", len(skipped))
+	if len(skipped) != 2 {
+		t.Fatalf("应有 2 项被跳过，实际 %d", len(skipped))
+	}
+}
+
+// TestMeasureOnlyBlocked 验证 measure_only 结构性不可清理：只测量 + 复制官方命令。
+func TestMeasureOnlyBlocked(t *testing.T) {
+	home := t.TempDir()
+	a := New(safety.NewPolicy(home, nil, nil, nil, false), nil)
+	ok, skipped := a.AuthorizeAll([]scan.Candidate{cand("m", rule.RiskMeasureOnly, mkCache(t, home, "M"))}, false)
+	if len(ok) != 0 || len(skipped) != 1 {
+		t.Fatalf("measure_only 应被拒绝: ok=%+v skipped=%+v", ok, skipped)
 	}
 }
 
@@ -105,7 +116,7 @@ func TestProtectedExtensionDenied(t *testing.T) {
 func TestProtectedPathDenied(t *testing.T) {
 	home := t.TempDir()
 	keep := mkCache(t, home, "Keep")
-	sp := safety.NewPolicy(home, []string{keep}, nil, false)
+	sp := safety.NewPolicy(home, []string{keep}, nil, nil, false)
 	a := New(sp, nil)
 	ok, _ := a.AuthorizeAll([]scan.Candidate{cand("k", rule.RiskSafe, filepath.Join(keep, "x"))}, false)
 	if len(ok) != 0 {
@@ -156,5 +167,49 @@ func TestNewCopiesGrants(t *testing.T) {
 	delete(g, CapDeleteSensitive)
 	if !a.Granted(CapDeleteSensitive) {
 		t.Error("授权集合应被复制，外部删除不应生效")
+	}
+}
+
+// TestBudgetLimitsItems 验证项数预算：超限项进入 skipped 且原因标明预算。
+func TestBudgetLimitsItems(t *testing.T) {
+	a := NewWithBudget(nil, nil, Budget{MaxItems: 2})
+	cands := []scan.Candidate{
+		cand("a", rule.RiskSafe, "/tmp/a"),
+		cand("b", rule.RiskSafe, "/tmp/b"),
+		cand("c", rule.RiskSafe, "/tmp/c"),
+	}
+	ok, skipped := a.AuthorizeAll(cands, false)
+	if len(ok) != 2 || len(skipped) != 1 {
+		t.Fatalf("放行 %d 跳过 %d，期望 2/1", len(ok), len(skipped))
+	}
+	if skipped[0].RuleID != "c" || !strings.Contains(skipped[0].Reason, "预算") {
+		t.Fatalf("跳过原因 = %+v", skipped[0])
+	}
+}
+
+// TestBudgetLimitsBytes 验证体积预算按累加值记账。
+func TestBudgetLimitsBytes(t *testing.T) {
+	a := NewWithBudget(nil, nil, Budget{MaxBytes: 10})
+	c1 := cand("a", rule.RiskSafe, "/tmp/a")
+	c1.SizeBytes = 6
+	c2 := cand("b", rule.RiskSafe, "/tmp/b")
+	c2.SizeBytes = 6
+	ok, skipped := a.AuthorizeAll([]scan.Candidate{c1, c2}, false)
+	if len(ok) != 1 || len(skipped) != 1 {
+		t.Fatalf("放行 %d 跳过 %d，期望 1/1", len(ok), len(skipped))
+	}
+}
+
+// TestBudgetLimitsSensitive 验证敏感项单独计数，且不影响 safe 项放行。
+func TestBudgetLimitsSensitive(t *testing.T) {
+	a := NewWithBudget(nil, nil, Budget{MaxSensitive: 1})
+	cands := []scan.Candidate{
+		cand("s1", rule.RiskSensitive, "/tmp/s1"),
+		cand("s2", rule.RiskSensitive, "/tmp/s2"),
+		cand("safe", rule.RiskSafe, "/tmp/safe"),
+	}
+	ok, skipped := a.AuthorizeAll(cands, true)
+	if len(ok) != 2 || len(skipped) != 1 || skipped[0].RuleID != "s2" {
+		t.Fatalf("放行 %d 跳过 %+v，期望 safe+s1 放行、s2 跳过", len(ok), skipped)
 	}
 }

@@ -35,21 +35,32 @@ const (
 	RiskUnknown Risk = "unknown"
 
 	// RiskMeasureOnly: model weights / shared blob layers (Ollama, Hugging
-	// Face, LM Studio, oMLX). The largest reclaimable pool on disk, but never
-	// deleted by path: Ollama's blobs/manifests carry a digest index shared
-	// across tags, and hard-linked layers are referenced by multiple tools —
-	// hand-deleting breaks the index or removes a model you meant to keep.
-	// Strategy B: read-only measurement + guide the user to an official
-	// command (`ollama rm` / `hf cache rm`). Structurally non-selectable, so
-	// it can never enter the policy→clean deletion pipeline.
+	// Face, LM Studio, oMLX). The largest reclaimable pool on disk. By explicit
+	// user choice these are selectable and cleanable by path (trash first, so
+	// reversible); a non-empty Guide still shows the official command as the
+	// recommended alternative. They must never carry a Command: only Guide is
+	// allowed, and it is display-only.
 	RiskMeasureOnly Risk = "measure_only"
 )
 
 // Selectable reports whether a target of this risk may be selected by the
-// user at all. Protected, Unknown and MeasureOnly are structurally
-// non-selectable — this constraint is enforced here, in the domain layer, so
-// no UI or CLI path can accidentally unlock them.
+// user at all. Protected and Unknown are structurally non-selectable — this
+// constraint is enforced here, in the domain layer, so no UI or CLI path can
+// accidentally unlock them. MeasureOnly is selectable by explicit user choice;
+// the safety gates (protected names/paths, symlinks, trash) still apply.
 func (r Risk) Selectable() bool {
+	switch r {
+	case RiskProtected, RiskUnknown, RiskMeasureOnly:
+		return false
+	default:
+		return true
+	}
+}
+
+// AllowsCommand reports whether a rule of this risk may declare an automatic
+// Command. MeasureOnly stays display/guidance-only: Guide is shown for manual
+// use, never executed by CachePal.
+func (r Risk) AllowsCommand() bool {
 	switch r {
 	case RiskProtected, RiskUnknown, RiskMeasureOnly:
 		return false
@@ -82,6 +93,8 @@ const (
 	KindModel     Kind = "model"      // model weights (protected)
 	KindConfig    Kind = "config"     // config files (protected)
 	KindCred      Kind = "credential" // credentials / keys (protected)
+	KindSnapshot  Kind = "snapshot"   // file snapshots used for undo/rollback
+	KindVersion   Kind = "version"    // old builds / updater leftovers
 	KindOther     Kind = "other"
 )
 
@@ -134,6 +147,19 @@ type Rule struct {
 	// Guide 是仅用于展示的官方命令（argv 数组），供 measure_only 项引导用户在终端执行。
 	// CachePal 永不执行它：不经过 shell，也不进入 policy→clean 删除流水线。
 	Guide []string `toml:"guide"`
+
+	// NeedsOptIn marks rules that must stay hidden until the user explicitly
+	// enables that coverage area (e.g. agent session history). The risk gates
+	// still apply; this only controls whether the rule participates in a scan.
+	NeedsOptIn bool `toml:"needs_opt_in"`
+
+	// MinAgeDays is a rule-level retention window that overrides the global
+	// keepRecentDays when set. 0 means use the global value.
+	MinAgeDays int `toml:"min_age_days"`
+
+	// CohortWith lists rule IDs that must be cleaned in the same run so
+	// dependent indexes stay consistent (e.g. Codex sessions + index).
+	CohortWith []string `toml:"cohort_with"`
 
 	// Hook is an optional name linking this rule to a clean.Hook registered
 	// in Go code (e.g. "npm"). This is the stable bridge between declarative

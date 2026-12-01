@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useScrollFade } from "@/lib/useScrollFade";
 import {
   Settings2,
   Eraser,
@@ -7,6 +8,7 @@ import {
   SlidersHorizontal,
   RotateCcw,
   Folder,
+  Bot,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { Settings, SourceCategory } from "@/services/types";
@@ -22,6 +24,7 @@ import { NumberField, Segmented, Select, Switch } from "@/components/controls";
 const SECTIONS: { key: string; label: string; icon: LucideIcon }[] = [
   { key: "general", label: "通用", icon: Settings2 },
   { key: "cleaning", label: "清理", icon: Eraser },
+  { key: "ai", label: "AI 工具", icon: Bot },
   { key: "notifications", label: "通知", icon: Bell },
   { key: "rules", label: "规则", icon: ScrollText },
   { key: "advanced", label: "高级", icon: SlidersHorizontal },
@@ -34,6 +37,9 @@ const CATEGORY_HELP_KEY: Record<SourceCategory, string> = {
   devenv: "包管理器与构建缓存（npm、Go、Rust 等）",
   browser: "Chrome / Edge / Firefox 浏览器缓存",
   system: "系统目录缓存，部分项需管理员权限",
+  social: "微信 / QQ / 钉钉 / 飞书等聊天工具的缓存",
+  office: "WPS / Office / 邮件客户端等办公应用的缓存",
+  game: "Steam / Epic 等游戏平台与游戏缓存",
   other: "自定义规则与未归类缓存",
 };
 const SCAN_CATEGORY_OPTIONS = [...ALL_SCAN_CATEGORIES].sort(
@@ -75,9 +81,11 @@ function Card({ title, children }: { title: string; children: React.ReactNode })
 }
 
 export function SettingsView() {
+  const scrollRef = useScrollFade<HTMLDivElement>();
   const { settings, loaded, load, update, reset } = useSettingsStore();
   const t = useT();
   const [section, setSection] = useState("general");
+  const [newIgnore, setNewIgnore] = useState("");
   // 规则明细：进入规则页时加载一次，只读。
   const [rules, setRules] = useState<RuleInfo[] | null>(null);
   const [rulesError, setRulesError] = useState<string | null>(null);
@@ -144,7 +152,7 @@ export function SettingsView() {
       </nav>
 
       {/* Panel（在模态弹窗内随容器宽度自适应） */}
-      <div className="flex-1 overflow-auto p-6">
+      <div ref={scrollRef} className="scroll-fade flex-1 overflow-auto p-6">
         <div className="mx-auto max-w-[560px]">
           {/* ── 通用 ────────────────────────────────────────────────────────── */}
           {section === "general" && (
@@ -229,6 +237,19 @@ export function SettingsView() {
                     max={365}
                   />
                 </Row>
+                <Row
+                  title="扫描历史记录数"
+                  description="每次扫描都记录到清理历史页底部，0 = 不记录"
+                >
+                  <NumberField
+                    label="扫描历史记录数"
+                    value={settings.scanHistoryCount}
+                    onChange={set("scanHistoryCount")}
+                    unit="条"
+                    min={0}
+                    max={50}
+                  />
+                </Row>
               </Card>
               <Card title="自动清理">
                 <Row title="启用定时清理" description="按计划自动清理可再生缓存项，不会触碰会话数据">
@@ -251,6 +272,54 @@ export function SettingsView() {
                       ]}
                     />
                   </Row>
+                )}
+              </Card>
+            </>
+          )}
+
+          {/* ── AI 工具 ─────────────────────────────────────────────────────── */}
+          {section === "ai" && (
+            <>
+              <h1 className="mb-5 text-xl font-semibold">AI 工具</h1>
+              <Card title="技能管理">
+                <Row title="启用技能管理" description="在侧栏「技能」页列出各 AI 工具技能目录中的技能，支持移除（进回收站）">
+                  <Switch
+                    checked={settings.skillsManagement}
+                    onChange={set("skillsManagement")}
+                    label="启用技能管理"
+                  />
+                </Row>
+                {settings.skillsManagement && (
+                  <>
+                    <Row
+                      title="久未使用窗口"
+                      description="技能清单按调用证据判断「久未使用」的最短天数；窗口过短容易误判"
+                    >
+                      <NumberField
+                        label="久未使用窗口"
+                        value={settings.skillIdleWindowDays}
+                        onChange={set("skillIdleWindowDays")}
+                        unit="天"
+                        min={7}
+                        max={365}
+                      />
+                    </Row>
+                    <div className="border-t border-border px-5 py-3.5">
+                      <div className="text-sm">扫描目录</div>
+                      <div className="mt-0.5 text-xs text-text-secondary">
+                        以下目录的直接子项会被识别为技能（~ 表示用户主目录）
+                      </div>
+                      <ul className="mt-2 space-y-1">
+                        {(settings.skillDirs ?? []).map((d) => (
+                          <li key={d}>
+                            <code className="rounded bg-surface-2 px-2 py-1 font-mono text-2xs text-text-secondary">
+                              {d}
+                            </code>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  </>
                 )}
               </Card>
             </>
@@ -380,6 +449,52 @@ export function SettingsView() {
                     onChange={set("scanSystemCaches")}
                     label="扫描系统级缓存"
                   />
+                </Row>
+              </Card>
+              <Card title="不再清理的项目">
+                {settings.ignoredRuleIds.length === 0 ? (
+                  <div className="px-5 py-3.5 text-xs text-text-muted">暂无忽略项</div>
+                ) : (
+                  settings.ignoredRuleIds.map((id) => (
+                    <Row key={id} title={id} description="该规则不再出现在扫描结果中">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() =>
+                          update(
+                            "ignoredRuleIds",
+                            settings.ignoredRuleIds.filter((x) => x !== id),
+                          )
+                        }
+                      >
+                        恢复
+                      </Button>
+                    </Row>
+                  ))
+                )}
+                <Row title="添加规则 ID" description="输入规则 ID 后不再扫描该项">
+                  <div className="flex gap-2">
+                    <input
+                      value={newIgnore}
+                      onChange={(e) => setNewIgnore(e.target.value)}
+                      placeholder="例如 npm-cache"
+                      className="focus-ring h-[var(--control-h)] rounded-lg border border-border bg-surface px-2 text-2xs"
+                    />
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      disabled={!newIgnore.trim()}
+                      onClick={() => {
+                        const id = newIgnore.trim();
+                        if (!settings.ignoredRuleIds.includes(id)) {
+                          update("ignoredRuleIds", [...settings.ignoredRuleIds, id]);
+                        }
+                        setNewIgnore("");
+                      }}
+                    >
+                      添加
+                    </Button>
+                  </div>
                 </Row>
               </Card>
               <p className="text-xs text-text-muted">

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/HanoCode/CachePal/internal/core/rule"
 	"github.com/HanoCode/CachePal/internal/core/safety"
@@ -38,7 +39,7 @@ func TestAgentProtectedPathsMerge(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadBuiltin: %v", err)
 	}
-	for _, want := range []string{"~/.claude/projects", "~/.codex/sessions", "~/.ollama/id_ed25519"} {
+	for _, want := range []string{"~/.claude/settings.json", "~/.codex/config.toml", "~/.codex/archived_sessions", "~/.ollama/id_ed25519"} {
 		found := false
 		for _, p := range reg.Protected {
 			if p == want {
@@ -63,7 +64,14 @@ func TestScanMeasuresAndRespectsSafety(t *testing.T) {
 	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(cacheDir, "blob.bin"), make([]byte, 2048), 0o644); err != nil {
+	blob := filepath.Join(cacheDir, "blob.bin")
+	if err := os.WriteFile(blob, make([]byte, 2048), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// 该测试验证 safe 默认勾选；把 mtime 推到 recency 窗口之外，
+	// 避免它变成 needsReview 项（24h 内修改默认不勾选）。
+	old := time.Now().Add(-72 * time.Hour)
+	if err := os.Chtimes(blob, old, old); err != nil {
 		t.Fatal(err)
 	}
 

@@ -341,7 +341,8 @@ SenseScrub 在 GUI 之前先把 CLI 跑通，价值是**不依赖 GUI 即可验�
 
 **P2 运维**
 - [ ] 自动定时清理（只清 RiskSafe、强制回收站、guard veto、默认关）
-- [ ] 技能目录管理（清单 / 重复 / 失效软链 / 调用证据 / 安全移除，不做升级安装）
+- [x] 技能目录管理（2026-12-01 首版落地：`internal/core/skills` 清单扫描 + `SkillsService`（List/Trash/Undo，复用 clean→trash→identity→undo 管线，回收站不可用整体拒绝）+ 侧栏「技能」页 + 设置中心「AI 工具」分区 + CLI `skills list/trash`。问题标记：失效软链 / 缺 SKILL.md / 同名重复 / 内容分叉。**不做**调用证据解析与升级安装分发；软链只移链接本身，清单外路径一律拒绝）
+- [ ] 技能调用证据：解析 JSONL / DB 只读统计真实调用，支撑「久未使用」筛选（skillIdleWindowDays 已有，后端判定待接）
 - [ ] 大文件 / 相似照片 / 应用卸载残留（三个独立入口，默认全关）
 
 **P3 增强**

@@ -2,9 +2,9 @@ package rule
 
 import "testing"
 
-// TestRiskSelectable locks down the domain-level selection invariant: only
-// protected/unknown/measure_only are structurally non-selectable. This is the
-// constraint that stops any UI or CLI path from unlocking a protected target.
+// TestRiskSelectable locks down the domain-level selection invariant:
+// protected/unknown/measure_only are structurally non-selectable. measure_only
+// is display-only (measure + official command copy), never a cleanup target.
 func TestRiskSelectable(t *testing.T) {
 	cases := []struct {
 		r    Risk

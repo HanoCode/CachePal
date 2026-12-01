@@ -8,7 +8,10 @@ export const CATEGORY_META: Record<SourceCategory, { label: string; order: numbe
   devenv: { label: "开发环境", order: 2 },
   browser: { label: "浏览器", order: 3 },
   system: { label: "系统", order: 4 },
-  other: { label: "其他", order: 5 },
+  social: { label: "社交通讯", order: 5 },
+  office: { label: "办公效率", order: 6 },
+  game: { label: "游戏", order: 7 },
+  other: { label: "其他", order: 8 },
 };
 
 /** 品牌显示名；未登记的 vendor 直接显示原始值。 */
@@ -27,6 +30,16 @@ export const VENDOR_LABEL: Record<string, string> = {
   jetbrains: "JetBrains IDE",
   rust: "Rust（cargo / rustup）",
   sccache: "sccache",
+  wechat: "微信",
+  qq: "QQ",
+  dingtalk: "钉钉",
+  lark: "飞书",
+  wps: "WPS",
+  apple: "Apple",
+  slack: "Slack",
+  steam: "Steam",
+  epic: "Epic",
+  battlenet: "战网",
 };
 
 /** 品牌 logo 地址表。logo 待从 worldvectorlogo 获取后按 vendor 填入。 */

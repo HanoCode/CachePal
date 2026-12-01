@@ -33,7 +33,7 @@ func TestBuiltinScanOnFakeRoot(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadBuiltin: %v", err)
 	}
-	policy := safety.NewPolicy(root, reg.Protected, nil, false)
+	policy := safety.NewPolicy(root, reg.Protected, nil, nil, false)
 	plan, err := scan.New(reg, policy, root).Scan(t.Context())
 	if err != nil {
 		t.Fatalf("Scan: %v", err)
@@ -53,7 +53,7 @@ func TestBuiltinScanOnFakeRoot(t *testing.T) {
 		t.Errorf("claude logs size = %d, want %d", claude.SizeBytes, len("log line\n"))
 	}
 
-	// Ollama 模型权重可见（measure_only、不可选）。
+	// Ollama 模型权重可见但不可选（measure_only 只测量 + 复制官方命令）。
 	ollama, ok := byID["ollama-models"]
 	if !ok {
 		t.Fatal("ollama-models 未出现在扫描结果中")

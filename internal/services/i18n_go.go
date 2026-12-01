@@ -16,6 +16,7 @@ var goStrings = map[string][2]string{
 	"notify.lowDiskBody":      {"可用 %s，低于阈值 %d GB，建议清理缓存", "%s free, below the %d GB threshold. Consider cleaning caches."},
 	"notify.autoScanTitle":    {"发现可清理缓存", "Reclaimable caches found"},
 	"notify.autoScanBody":     {"可回收 %s，打开 CachePal 确认后清理", "%s can be reclaimed. Open CachePal to confirm and clean."},
+	"notify.autoCleanBody":    {"自动清理已释放 %s（已移入回收站，可撤销）", "Automatic cleanup freed %s (moved to trash, reversible)"},
 	"err.customRule":          {"自定义规则 %s 解析失败: %v", "Custom rule %s failed to parse: %v"},
 	"err.emptyPath":           {"路径为空", "Empty path"},
 	"err.rescanRequired":      {"请先重新扫描，再清理上次结果", "Please rescan before cleaning saved results"},

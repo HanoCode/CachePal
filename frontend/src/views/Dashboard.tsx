@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { useScrollFade } from "@/lib/useScrollFade";
 import { Sparkles, RefreshCw, HardDrive, ChevronRight } from "lucide-react";
 import { BrandMark } from "@/components/BrandMark";
 import { useSelectionStore } from "@/stores/selectionStore";
@@ -13,10 +14,7 @@ import { useT } from "@/lib/i18n";
 import { useChildStore } from "@/stores/childStore";
 import { useScanStore } from "@/stores/scanStore";
 import { useSettingsStore } from "@/stores/settingsStore";
-import type { SourceCategory } from "@/services/types";
-
-/** 扫描分类全集（与设置页一致），用于空结果时一键恢复。 */
-const ALL_SCAN_CATEGORIES: SourceCategory[] = ["agent", "devtool", "devenv", "browser", "system", "other"];
+import { ALL_SCAN_CATEGORIES } from "@/services/types";
 
 /** 某项是否已被选中：整项键，或其任一子项键（子项键以“规则 ID + 分隔符”为前缀）。 */
 function isPicked(id: string, selected: Set<string>): boolean {
@@ -33,6 +31,7 @@ function isPicked(id: string, selected: Set<string>): boolean {
  * 全部数据来自后端 DTO；勾选语义仍由 core 决定，这里只展示与聚合。
  */
 export function Dashboard({ onOpenSource }: { onOpenSource: (id: string) => void }) {
+  const scrollRef = useScrollFade<HTMLDivElement>();
   const { summary, state, startScan, error, background } = useScanStore();
   const t = useT();
   const selected = useSelectionStore((s) => s.selected);
@@ -164,7 +163,7 @@ if (!summary) {
   };
 
   return (
-    <div className="flex-1 overflow-auto p-6">
+    <div ref={scrollRef} className="scroll-fade flex-1 overflow-auto p-6">
       <h1 className="mb-1 text-xl font-semibold">{t("概览")}</h1>
       <p className="mb-4 text-xs text-text-muted">
         {summary.disk.label} · {t("共")} {formatBytes(summary.disk.totalBytes)}

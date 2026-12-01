@@ -46,6 +46,12 @@ type Candidate struct {
 	// Guide 是仅用于展示的官方命令（argv 数组），供 measure_only 项引导用户在终端执行。
 	// CachePal 从不执行它。
 	Guide []string `json:"guide,omitempty"`
+	// NeedsReview 表示候选在 24h 内有修改（safety.VerdictNeedsReview）。
+	// 它不阻止清理，但会把默认勾选降为 false，避免误删进行中的工作。
+	NeedsReview bool `json:"needsReview,omitempty"`
+	// NewestDaysAgo 是候选路径中最新一次修改距今天数（-1 = 未知）。
+	// 用于前端时间桶筛选；与 NeedsReview 共用同一套 mtime 事实。
+	NewestDaysAgo int64 `json:"newestDaysAgo"`
 }
 
 // Selectable reports whether the user may toggle this candidate at all. It is

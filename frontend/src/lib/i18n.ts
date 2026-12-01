@@ -10,6 +10,7 @@ const zh: Record<string, string> = {
   "nav.home": "首页",
   "nav.dashboard": "概览",
   "nav.hub": "缓存汇总",
+  "nav.skills": "技能",
   "nav.history": "清理历史",
   "top.collapse": "收起侧边栏 (⌘\\)",
   "top.expand": "展开侧边栏 (⌘\\)",
@@ -19,12 +20,15 @@ const zh: Record<string, string> = {
   "top.toLight": "切换到浅色模式",
   "top.switchLang": "Switch to English",
   "top.langShort": "中",
+
+  // 操作指南弹窗：中文原文即键，zh 表无需条目（缺失时回退键名）
 };
 
 const en: Record<string, string> = {
   "nav.home": "Home",
   "nav.dashboard": "Overview",
   "nav.hub": "Cache Hub",
+  "nav.skills": "Skills",
   "nav.history": "Clean History",
   "top.collapse": "Collapse sidebar (⌘\\)",
   "top.expand": "Expand sidebar (⌘\\)",
@@ -34,6 +38,20 @@ const en: Record<string, string> = {
   "top.toLight": "Switch to light mode",
   "top.switchLang": "切换到中文",
   "top.langShort": "EN",
+
+  // 操作指南弹窗（中文原文为键，此处为英文译文；缺失时回退中文）
+  "操作指南": "User guide",
+  "快速上手 CachePal": "Getting started with CachePal",
+  "最短路径：开始扫描 → 缓存汇总勾选 → 确认清理 → 不满意可一键撤销。":
+    "Shortest path: start a scan → pick items in Cache Hub → confirm the clean → undo with one click if needed.",
+  "基本流程":
+    "Click “Start scan” on the home page; in seconds it finds regenerable caches. Open “Cache Hub”, tick sub-items per source, then clean and check the total size and file count in the confirmation list.",
+  "颜色的含义":
+    "Green means regenerable and is pre-checked; amber means re-download or costly rebuild, unchecked by default; red may be unrecoverable — confirm item by item. Color shows risk only, not an error.",
+  "不会被清理的内容":
+    "Configs, credentials and keys are always locked; session history is unchecked by default and sessions modified within 24 hours are protected; model weights are only measured; a running agent’s cache is refused until it quits.",
+  "撤销与安全":
+    "Every deletion goes to the system Trash first — files are never erased directly. After cleaning, an “Undo” button appears at the top to restore everything in one click.",
 
   // 设置页
   "通用": "General",
@@ -109,6 +127,12 @@ const en: Record<string, string> = {
   "包管理器与构建缓存（npm、Go、Rust 等）": "Package manager and build caches (npm, Go, Rust, etc.)",
   "Chrome / Edge / Firefox 浏览器缓存": "Chrome / Edge / Firefox browser caches",
   "系统目录缓存，部分项需管理员权限": "System directory caches; some need administrator rights",
+  "社交通讯": "Social & messaging",
+  "微信 / QQ / 钉钉 / 飞书等聊天工具的缓存": "Caches of WeChat / QQ / DingTalk / Lark and similar chat apps",
+  "办公效率": "Office & productivity",
+  "WPS / Office / 邮件客户端等办公应用的缓存": "Caches of WPS / Office / mail clients and similar productivity apps",
+  "游戏": "Games",
+  "Steam / Epic 等游戏平台与游戏缓存": "Caches of Steam / Epic and other game platforms",
   "自定义规则与未归类缓存": "Custom rules and uncategorized caches",
   "扫描系统级缓存": "Scan system-level caches",
   "包含系统应用缓存，部分项需要管理员权限": "Includes system application caches. Some items need administrator rights.",
@@ -143,6 +167,8 @@ const en: Record<string, string> = {
   "下载更新": "Download update",
   "不可恢复": "Unrecoverable",
   "仅测量": "Measure only",
+  "不可选中：{reason}": "Not selectable: {reason}",
+  "该项不可选中，查看原因": "This item cannot be selected; view why",
   "今天": "Today",
   "会话": "Sessions",
   "低于提醒线 10 GB": "Below the 10 GB alert line",
@@ -230,6 +256,8 @@ const en: Record<string, string> = {
   "规则驱动的真实文件系统扫描": "Rule-driven scan of the real file system",
   "设置": "Settings",
   "该分类下没有缓存": "No cache in this category",
+  "该分类未参与本次扫描": "This category was not included in the scan",
+  "在设置中勾选该分类后重新扫描": "Enable this category in Settings, then scan again",
   "还没有扫描结果": "No scan results yet",
   "扫描后这里会显示可清理的缓存来源": "Cleanable cache sources will appear here after a scan",
   "没有可清理的缓存": "No cleanable cache found",
@@ -277,6 +305,13 @@ const en: Record<string, string> = {
   "累计释放": "Total freed",
   "累计清理项": "Items cleaned",
   "清理次数": "Cleanups",
+  "扫描历史": "Scan history",
+  "保留最近 {n} 条": "Keep last {n}",
+  "最近": "Latest",
+  "个来源": " sources",
+  "还没有扫描记录": "No scan records yet",
+  "每次扫描都会记录耗时与发现，条数可在设置的「清理」中调整。":
+    "Each scan records its duration and findings. Adjust the count in Settings → Cleaning.",
   "{n} 项": "{n} items",
   "选择 {n} 全部项": "Select all items in {n}",
   "已选": "Selected",
@@ -312,6 +347,11 @@ const en: Record<string, string> = {
   "二维码待补充": "QR code to be added",
   "复制": "Copy",
   "已复制": "Copied",
+  "官方命令": "Official command",
+  "复制官方命令": "Copy official command",
+  "时间分布": "Age distribution",
+  "全部时间": "All ages",
+  "清除筛选": "Clear filter",
   "GitHub Issues": "GitHub Issues",
   "给作者发邮件": "Email the author",
   "待补充": "TBD",

@@ -86,8 +86,8 @@ func TestDryRunDoesNotDelete(t *testing.T) {
 }
 
 // TestNonSelectableRiskRefused 验证执行器会拒绝不可选风险的候选项
-// （protected / unknown / measure_only），即使调用方直接传入。
-// 这些候选项不得进入回收站。
+// （protected / unknown），即使调用方直接传入。
+// 这些候选项不得进入回收站。measure_only 已按用户选择放开，走同一套安全闸门。
 func TestNonSelectableRiskRefused(t *testing.T) {
 	home := t.TempDir()
 	target := filepath.Join(home, "models")
@@ -100,7 +100,7 @@ func TestNonSelectableRiskRefused(t *testing.T) {
 	}
 
 	policy := safety.NewPolicy(home, nil, nil, nil, false)
-	for _, r := range []rule.Risk{rule.RiskMeasureOnly, rule.RiskProtected, rule.RiskUnknown} {
+	for _, r := range []rule.Risk{rule.RiskProtected, rule.RiskUnknown} {
 		cand := newCandidate(t, target)
 		cand.Risk = r
 		ft := &fakeTrash{available: true}

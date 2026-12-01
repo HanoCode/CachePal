@@ -11,6 +11,9 @@ import (
 // about / swapped in tests.
 func timeNow() time.Time { return time.Now() }
 
+// timeSince is a seam for elapsed-time measurement, paired with timeNow.
+func timeSince(start time.Time) time.Duration { return time.Since(start) }
+
 // homeDir returns the user's home directory, or "" if unresolvable. "~" in the
 // rule files expands against this single source of truth.
 func homeDir() string {

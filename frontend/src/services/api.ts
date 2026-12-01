@@ -4,6 +4,7 @@ import {
   type CleanRecord,
   type ItemKind,
   type Regenerability,
+  type ScanRecord,
   type ScanSummary,
   type Settings,
   type SourceCategory,
@@ -53,6 +54,15 @@ function toScanSummary(dto: SummaryDTO): ScanSummary {
         selectable: it.selectable,
         defaultChecked: it.defaultChecked,
         risk: it.risk,
+        guide: it.guide ?? [],
+        needsReview: it.needsReview ?? false,
+        // Go binding types `source` as string; narrow to the local union.
+        explanation: it.explanation
+          ? {
+              ...it.explanation,
+              source: it.explanation.source === "ai" ? "ai" : "rule",
+            }
+          : undefined,
       })),
       worstRegenerability: worstOf(
         (s.items ?? []).map((i) => (i.regenerability as Regenerability) ?? riskToRegenerability(i.risk)),
@@ -161,6 +171,18 @@ export async function fetchHistory(): Promise<CleanRecord[]> {
   }));
 }
 
+/** 扫描历史：每次成功扫描的记录（最新在前），条数由设置 scanHistoryCount 控制。 */
+export async function fetchScanHistory(): Promise<ScanRecord[]> {
+  const list = (await TaskService.GetScanHistory()) ?? [];
+  return list.map((s) => ({
+    startedAt: s.startedAt,
+    durationMs: s.durationMs,
+    sourceCount: s.sourceCount,
+    itemCount: s.itemCount,
+    reclaimableBytes: s.reclaimableBytes,
+  }));
+}
+
 /** Clean the given rule IDs; every moved path lands in the OS trash (reversible). */
 export async function cleanItems(itemIds: string[]): Promise<{ taskId: string; reclaimed: number } | null> {
   const res = await TaskService.Clean(itemIds);
@@ -180,11 +202,12 @@ export interface ChildEntry {
 }
 
 /**
- * 列出某规则下每个路径的直接子项。后端会把结果登记为快照，
+ * 列出某规则下每个路径的直接子项。dirPath 为空时列出规则根下的一层；
+ * 传入已列出的子目录路径可逐级下钻。后端会把结果登记为快照，
  * 之后清理子项键时只接受这些已登记的路径。
  */
-export async function listChildren(ruleId: string): Promise<ChildEntry[]> {
-  const list = (await TaskService.ListChildren(ruleId)) ?? [];
+export async function listChildren(ruleId: string, dirPath = ""): Promise<ChildEntry[]> {
+  const list = (await TaskService.ListChildren(ruleId, dirPath)) ?? [];
   return list.map((c) => ({
     key: c.key,
     ruleId: c.ruleId,
@@ -229,6 +252,73 @@ export const defaultSettings: Settings = {
   scanRoots: [],
 
   autoCheckUpdates: true,
+
+  minItemMB: 0,
+  maxItemMB: 0,
+  ignoredRuleIds: [],
+  historyRetentionDays: 90,
+  scanHistoryCount: 5,
+  showUnknownItems: true,
+  timeBuckets: [0, 1, 3, 7, 14, 30, 90, 180, 365],
+  targetFreeGB: 0,
+
+  agentDeepClean: false,
+  agentRetentionDays: 30,
+  agentKeepArchived: true,
+  skillsManagement: true,
+  skillDirs: [
+    "~/.agents/skills",
+    "~/.claude/skills",
+    "~/.codex/skills",
+    "~/.config/opencode/skills",
+    "~/.workbuddy/skills",
+  ],
+  skillIdleWindowDays: 14,
+
+  sizeAccounting: "reclaimable",
+  spaceReconcile: true,
+  largeFilesEnabled: false,
+  largeFileMinMB: 100,
+  largeFilesRoots: [],
+  similarPhotosEnabled: false,
+  photoSimilarity: 0.92,
+  photoScanLimit: 5000,
+  appResidueEnabled: false,
+
+  aiExplain: false,
+  aiProvider: "ollama",
+  aiEndpoint: "http://127.0.0.1:11434",
+  aiModel: "",
+  aiTimeoutMs: 5000,
+  aiBatchSize: 20,
+
+  refCheckEnabled: true,
+  refCheckScope: "project",
+  refCheckBudgetMs: 2000,
+  productionGlobs: [],
+  backupLedgerPath: "~/.cachepal/backup-ledger.json",
+  cloudSyncProtected: true,
+  userDirsProtected: true,
+  allowUserDirsCleanup: false,
+  customProtectedNames: [],
+  customProtectedExts: [],
+  linuxTrashBackend: "auto",
+
+  perfGate: true,
+  gateMinFreeGBScan: 5,
+  gateMinFreeGBClean: 2,
+  gateMaxLoad: 4.0,
+  gateMinMemGB: 1.0,
+  gateBatchSize: 50,
+  gateCheckIntervalMs: 1000,
+
+  autoCleanTime: "03:00",
+  autoCleanRiskMax: "safe",
+  autoCleanRequireIdle: true,
+
+  policyMaxItems: 0,
+  policyMaxBytesMB: 0,
+  policyMaxSensitive: 0,
 };
 
 /** 启动时读取磁盘容量：不触发扫描，只取系统卷 total/free。 */
@@ -254,4 +344,37 @@ export async function saveSettings(settings: Settings): Promise<void> {
 /** 用系统文件管理器打开目录；返回空串表示成功，否则为错误信息。 */
 export async function openPath(path: string): Promise<string> {
   return (await SettingsService.OpenPath(path)) as unknown as string;
+}
+
+/* ── 技能管理（SkillsService）───────────────────────────────────────────────── */
+
+import {
+  SkillsService,
+} from "../../bindings/github.com/HanoCode/CachePal/internal/services";
+import type {
+  SkillsList,
+  SkillTrashResult,
+} from "./types";
+
+/** 扫描技能目录，返回清单（skillsManagement 关闭时为空清单）。 */
+export async function fetchSkills(): Promise<SkillsList> {
+  const dto = (await SkillsService.List()) as unknown as SkillsList;
+  // Go omits empty slices (omitempty), so `issues` may be absent on most skills.
+  // Normalize here: SkillRow iterates it directly and a null would white-screen.
+  return {
+    ...dto,
+    dirs: dto.dirs ?? [],
+    skills: (dto.skills ?? []).map((s) => ({ ...s, issues: s.issues ?? [] })),
+  };
+}
+
+/** 把勾选的技能移入系统回收站；只接受已识别条目的绝对路径。 */
+export async function trashSkills(paths: string[]): Promise<SkillTrashResult> {
+  const dto = (await SkillsService.Trash(paths)) as unknown as SkillTrashResult;
+  return { ...dto, items: dto.items ?? [] };
+}
+
+/** 从回收站还原一次技能移除。 */
+export async function undoSkillTrash(taskId: string): Promise<boolean> {
+  return SkillsService.Undo(taskId) as unknown as Promise<boolean>;
 }

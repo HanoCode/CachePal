@@ -152,7 +152,7 @@ export function AboutModal({
           <div
             ref={popoverRef}
             role="menu"
-            className="glass-panel absolute right-0 top-0 z-10 w-[240px] rounded-xl p-1.5 shadow-[var(--shadow-pop)]"
+            className="dialog-surface glass-panel absolute right-0 top-0 z-10 w-[240px] rounded-xl p-1.5 shadow-[var(--shadow-pop)]"
           >
             <div className="border-b border-border px-2.5 py-1.5 text-xs font-semibold">
               {t("选择反馈方式")}
@@ -197,7 +197,7 @@ export function AboutModal({
           <div
             ref={popoverRef}
             role="tooltip"
-            className="glass-panel absolute left-1/2 top-0 z-10 w-[280px] -translate-x-1/2 rounded-xl p-3 shadow-[var(--shadow-pop)]"
+            className="dialog-surface glass-panel absolute left-1/2 top-0 z-10 w-[280px] -translate-x-1/2 rounded-xl p-3 shadow-[var(--shadow-pop)]"
           >
             <div className="mb-2 text-center text-xs font-medium text-text-secondary">
               {t("扫描二维码支持项目")}

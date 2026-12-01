@@ -1,6 +1,7 @@
 package services
 
 import (
+	"github.com/HanoCode/CachePal/internal/core/explain"
 	"github.com/HanoCode/CachePal/internal/core/rule"
 	"github.com/HanoCode/CachePal/internal/core/scan"
 )
@@ -33,6 +34,15 @@ type ItemDTO struct {
 	LastUsedDaysAgo int64    `json:"lastUsedDaysAgo"` // -1 = unknown
 	Impact          string   `json:"impact"`
 	Paths           []string `json:"paths"`
+	// Guide 是 measure_only 项的官方命令（argv 数组），仅供展示/复制。
+	// 后端永不执行它，也不经 shell。
+	Guide []string `json:"guide,omitempty"`
+	// NeedsReview: 24h 内有修改，默认不勾选但可选。
+	NeedsReview bool `json:"needsReview,omitempty"`
+	// BackupHint 展示恢复来源："已备份（盘外）" / "仅回收站可恢复"。
+	BackupHint string `json:"backupHint,omitempty"`
+	// Explanation 是四要素说明（是什么/用途/风险/不删影响），仅供展示。
+	Explanation *explain.Explanation `json:"explanation,omitempty"`
 }
 
 // Regenerability is the frontend's single delete-risk axis: regenerable (auto
@@ -72,6 +82,17 @@ type CleanResultDTO struct {
 	SkippedCount int            `json:"skippedCount"`
 	FailedCount  int            `json:"failedCount"`
 	Results      []CleanItemDTO `json:"results"`
+	// SpaceReconcile 对比清理前后 df 的可用空间：预估来自候选体积，实际来自卷。
+	SpaceReconcile *SpaceReconcileDTO `json:"spaceReconcile,omitempty"`
+}
+
+// SpaceReconcileDTO reports the difference between estimated and actual
+// reclaimed space. A negative Actual means other processes wrote to the
+// volume during the run; shared blocks and OS reserves are other causes.
+type SpaceReconcileDTO struct {
+	EstimatedBytes int64  `json:"estimatedBytes"`
+	ActualBytes    int64  `json:"actualBytes"`
+	Note           string `json:"note,omitempty"`
 }
 
 // CleanItemDTO is one item's outcome within a clean run.
@@ -191,9 +212,19 @@ func toSummary(plan *scan.Plan, scannedAt string) SummaryDTO {
 			DefaultChecked:  c.Selected,
 			SizeBytes:       c.SizeBytes,
 			ItemCount:       c.ItemCount,
-			LastUsedDaysAgo: -1, // not yet tracked; recency guard lives in core/safety
+			LastUsedDaysAgo: c.NewestDaysAgo,
 			Impact:          c.Impact,
 			Paths:           c.Paths,
+			Guide:           c.Guide,
+			NeedsReview:     c.NeedsReview,
+			Explanation: func() *explain.Explanation {
+				e := explain.FromRule(explain.Meta{
+					Name: c.Name, Kind: string(c.Kind), Risk: string(c.Risk),
+					Category: c.Category, SizeMB: c.SizeBytes >> 20, ItemCount: c.ItemCount,
+					Impact: c.Impact, AgeDays: c.NewestDaysAgo,
+				})
+				return &e
+			}(),
 		})
 		if c.Risk != rule.RiskSensitive && c.Risk != rule.RiskProtected {
 			reclaimable += c.SizeBytes

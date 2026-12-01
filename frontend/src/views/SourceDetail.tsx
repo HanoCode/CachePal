@@ -1,14 +1,16 @@
 import { t } from "@/lib/i18n";
 import { useState } from "react";
+import { useScrollFade } from "@/lib/useScrollFade";
 import type { ReactNode } from "react";
-import { ArrowLeft, ChevronDown, ChevronRight, FileText, Folder } from "lucide-react";
+import { ArrowLeft, ChevronDown, ChevronRight, FileText, Folder, Lock } from "lucide-react";
 import { Button } from "@/components/Button";
-import type { CacheItem, CacheSource } from "@/services/types";
+import type { CacheItem, CacheSource, Explanation } from "@/services/types";
 import { listChildren } from "@/services/api";
 import type { ChildEntry } from "@/services/api";
 import { useSelectionStore } from "@/stores/selectionStore";
-import { useChildStore } from "@/stores/childStore";
+import { dirCacheKey, useChildStore } from "@/stores/childStore";
 import { SizeText } from "@/components/SizeText";
+import { showToast } from "@/stores/toastStore";
 import { RegenerabilityPill, TypePill } from "@/components/pills";
 import { TriStateCheckbox } from "@/components/TriStateCheckbox";
 import { Drawer } from "@/components/Drawer";
@@ -22,9 +24,16 @@ interface Target {
   child?: ChildEntry;
 }
 
+/** 不可选项点击时给出具体原因，避免按钮缺失导致用户困惑。 */
+function lockedToast(item: CacheItem) {
+  const reason = item.deleteEffect || t("这些项由引擎锁定，不提供清理；只列出大小供参考");
+  showToast(t("不可选中：{reason}", { reason }), "info");
+}
+
 /**
  * 明细页：每个规则展开后，由后端只读列出路径下的一层文件和文件夹。
- * 勾选可以到单个子项；点击名称才在右侧抽屉查看详情，点击卡片展开/收起子项列表。
+ * 文件夹可逐级点击展开直到具体文件；只有具体文件可勾选，文件夹仅导航。
+ * 点击名称打开右侧详情抽屉，点击卡片展开/收起子项列表。
  */
 export function SourceDetail({
   source,
@@ -41,74 +50,85 @@ export function SourceDetail({
   selectedCount: number;
   selectedBytes: number;
 }) {
+  const scrollRef = useScrollFade<HTMLDivElement>();
   const selected = useSelectionStore((s) => s.selected);
   const setRuleChecked = useSelectionStore((s) => s.setRuleChecked);
   const setChildChecked = useSelectionStore((s) => s.setChildChecked);
 
   const [target, setTarget] = useState<Target | null>(null);
   const [infoOpen, setInfoOpen] = useState(false);
+  // 展开/加载/错误都按「规则 ID + 目录路径」缓存键，支持逐级下钻。
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
-  // 每条规则最近一次列出的子项，键为规则 ID。
-  const kids = useChildStore((s) => s.kids);
-  const setKids = useChildStore((s) => s.setKids);
+  const dirLists = useChildStore((s) => s.dirLists);
+  const setDirKids = useChildStore((s) => s.setDirKids);
   const [loading, setLoading] = useState<Set<string>>(new Set());
   const [errors, setErrors] = useState<Record<string, string>>({});
 
   const state = sourceCheckState(source, selected);
 
-  // 卡片级勾选：未全选则全选，已全选则全部取消。
+  // 卡片级勾选：未全选则全选，已全选则全部取消。全是锁定项时给出原因。
   const toggleSource = () => {
     const checked = state !== "all";
+    let actionable = 0;
     for (const i of source.items) {
-      if (i.selectable !== false) setRuleChecked(i.id, checked);
+      if (i.selectable !== false) {
+        setRuleChecked(i.id, checked);
+        actionable++;
+      }
     }
+    if (actionable === 0 && source.items.length > 0) lockedToast(source.items[0]);
   };
 
   // 每次展开都重新列出，使列表反映磁盘当前状态，并刷新后端快照。
-  const load = async (ruleId: string) => {
-    if (loading.has(ruleId)) return;
-    setLoading((p) => new Set(p).add(ruleId));
+  const load = async (ruleId: string, dirPath: string) => {
+    const key = dirCacheKey(ruleId, dirPath);
+    if (loading.has(key)) return;
+    setLoading((p) => new Set(p).add(key));
     try {
-      const list = await listChildren(ruleId);
-      setKids(ruleId, list);
+      const list = await listChildren(ruleId, dirPath);
+      setDirKids(ruleId, dirPath, list);
       setErrors((p) => {
         const n = { ...p };
-        delete n[ruleId];
+        delete n[key];
         return n;
       });
     } catch (e) {
-      setErrors((p) => ({ ...p, [ruleId]: e instanceof Error ? e.message : t("读取失败") }));
+      setErrors((p) => ({ ...p, [key]: e instanceof Error ? e.message : t("读取失败") }));
     } finally {
       setLoading((p) => {
         const n = new Set(p);
-        n.delete(ruleId);
+        n.delete(key);
         return n;
       });
     }
   };
 
-  const toggleExpand = (item: CacheItem) => {
-    const open = expanded.has(item.id);
+  // 展开/收起某一层：dirPath 为空表示规则根，非空表示下钻到的子目录。
+  const toggleDir = (item: CacheItem, dirPath: string) => {
+    const key = dirCacheKey(item.id, dirPath);
+    const open = expanded.has(key);
     setExpanded((p) => {
       const n = new Set(p);
-      if (open) n.delete(item.id);
-      else n.add(item.id);
+      if (open) n.delete(key);
+      else n.add(key);
       return n;
     });
-    if (!open) void load(item.id);
+    if (!open) void load(item.id, dirPath);
   };
 
-  // 整条规则的勾选。不可选项（protected/unknown/measure_only）不响应。
+  // 整条规则的勾选。不可选项（protected/unknown）不响应。
   const toggleItem = (item: CacheItem) => {
     if (item.selectable === false) return;
     setRuleChecked(item.id, ruleCheckState(item.id, selected) !== "all");
   };
 
-  // 子项是否显示为选中：整条选中时其下子项也视为选中。
+  // 文件是否显示为选中：整条选中时其下文件也视为选中。
   const childOn = (item: CacheItem, c: ChildEntry) => selected.has(item.id) || selected.has(c.key);
 
-  const toggleChild = (item: CacheItem, c: ChildEntry) => {
-    const siblingKeys = (kids[item.id] ?? []).map((x) => x.key);
+  // 只勾选具体文件；siblingKeys 为同层全部文件，用于整条选中时的拆分。
+  const toggleChild = (item: CacheItem, dirPath: string, c: ChildEntry) => {
+    const list = dirLists[dirCacheKey(item.id, dirPath)] ?? [];
+    const siblingKeys = list.filter((x) => !x.isDir).map((x) => x.key);
     setChildChecked(item.id, siblingKeys, c.key, !childOn(item, c));
   };
 
@@ -134,8 +154,19 @@ export function SourceDetail({
   const primaryBytes = primary.reduce((a, i) => a + i.bytes, 0);
   const maxBytes = Math.max(1, ...source.items.map((i) => i.bytes));
 
+  const rowProps = {
+    dirLists,
+    expanded,
+    loading,
+    errors,
+    childOn,
+    onDirExpand: toggleDir,
+    onChildToggle: toggleChild,
+    onChildOpen: openChild,
+  };
+
   return (
-    <div className="flex-1 overflow-auto p-6 pb-24">
+    <div ref={scrollRef} className="scroll-fade flex-1 overflow-auto p-6 pb-24">
       <div className="mb-4 flex items-center gap-3">
         <button
           type="button"
@@ -183,16 +214,10 @@ export function SourceDetail({
               item={item}
               checked={ruleCheckState(item.id, selected)}
               maxBytes={maxBytes}
-              isOpen={expanded.has(item.id)}
-              list={kids[item.id] ?? []}
-              isLoading={loading.has(item.id)}
-              error={errors[item.id]}
-              childOn={childOn}
+              isOpen={expanded.has(dirCacheKey(item.id, ""))}
               onToggle={() => toggleItem(item)}
               onOpen={() => openItem(item)}
-              onExpand={() => toggleExpand(item)}
-              onChildToggle={toggleChild}
-              onChildOpen={openChild}
+              {...rowProps}
             />
           ))}
         </Group>
@@ -212,22 +237,16 @@ export function SourceDetail({
               item={item}
               checked={ruleCheckState(item.id, selected)}
               maxBytes={maxBytes}
-              isOpen={expanded.has(item.id)}
-              list={kids[item.id] ?? []}
-              isLoading={loading.has(item.id)}
-              error={errors[item.id]}
-              childOn={childOn}
+              isOpen={expanded.has(dirCacheKey(item.id, ""))}
               onToggle={() => toggleItem(item)}
               onOpen={() => openItem(item)}
-              onExpand={() => toggleExpand(item)}
-              onChildToggle={toggleChild}
-              onChildOpen={openChild}
+              {...rowProps}
             />
           ))}
         </Group>
       )}
 
-      {/* 锁定项（protected/unknown/measure_only）：只列大小，不给勾选。 */}
+      {/* 锁定项（protected/unknown）：只列大小，不给勾选。 */}
       {locked.length > 0 && (
         <Group
           title={t("仅测量")}
@@ -242,16 +261,10 @@ export function SourceDetail({
               item={item}
               checked="none"
               maxBytes={maxBytes}
-              isOpen={expanded.has(item.id)}
-              list={kids[item.id] ?? []}
-              isLoading={loading.has(item.id)}
-              error={errors[item.id]}
-              childOn={childOn}
+              isOpen={expanded.has(dirCacheKey(item.id, ""))}
               onToggle={() => {}}
               onOpen={() => openItem(item)}
-              onExpand={() => toggleExpand(item)}
-              onChildToggle={toggleChild}
-              onChildOpen={openChild}
+              {...rowProps}
             />
           ))}
         </Group>
@@ -341,13 +354,14 @@ function ReviewRow({
   checked,
   maxBytes,
   isOpen,
-  list,
-  isLoading,
-  error,
+  dirLists,
+  expanded,
+  loading,
+  errors,
   childOn,
   onToggle,
   onOpen,
-  onExpand,
+  onDirExpand,
   onChildToggle,
   onChildOpen,
 }: {
@@ -355,14 +369,15 @@ function ReviewRow({
   checked: "all" | "partial" | "none";
   maxBytes: number;
   isOpen: boolean;
-  list: ChildEntry[];
-  isLoading: boolean;
-  error?: string;
+  dirLists: Record<string, ChildEntry[]>;
+  expanded: Set<string>;
+  loading: Set<string>;
+  errors: Record<string, string>;
   childOn: (item: CacheItem, c: ChildEntry) => boolean;
   onToggle: () => void;
   onOpen: () => void;
-  onExpand: () => void;
-  onChildToggle: (item: CacheItem, c: ChildEntry) => void;
+  onDirExpand: (item: CacheItem, dirPath: string) => void;
+  onChildToggle: (item: CacheItem, dirPath: string, c: ChildEntry) => void;
   onChildOpen: (item: CacheItem, c: ChildEntry) => void;
 }) {
   const selectable = item.selectable !== false;
@@ -372,7 +387,7 @@ function ReviewRow({
       {/* 点击卡片展开/收起子项列表；只有标题打开详情抽屉。复选框与箭头阻止冒泡，避免误触。 */}
       <div
         className="flex cursor-pointer items-center gap-3 px-4 py-3 hover:bg-surface-2"
-        onClick={onExpand}
+        onClick={() => onDirExpand(item, "")}
       >
         {selectable ? (
           <span className="flex shrink-0" onClick={(e) => e.stopPropagation()}>
@@ -384,7 +399,19 @@ function ReviewRow({
             />
           </span>
         ) : (
-          <span className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              lockedToast(item);
+            }}
+            aria-label={t("该项不可选中，查看原因")}
+            title={t("该项不可选中，查看原因")}
+            className="focus-ring flex h-4 w-4 shrink-0 items-center justify-center rounded-[3px] border border-dashed opacity-50 hover:opacity-100"
+            style={{ borderColor: "var(--border-strong)" }}
+          >
+            <Lock size={10} className="text-text-muted" aria-hidden="true" />
+          </button>
         )}
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
@@ -423,7 +450,7 @@ function ReviewRow({
           onClick={(e) => {
             // 展开按钮只展开列表，不打开详情抽屉。
             e.stopPropagation();
-            onExpand();
+            onDirExpand(item, "");
           }}
           aria-expanded={isOpen}
           aria-label={t("展开或收起文件列表")}
@@ -438,43 +465,137 @@ function ReviewRow({
 
       {isOpen && (
         <div className="pb-3 pl-12 pr-4">
-          {isLoading && <div className="py-2 text-xs text-text-muted">{t("读取中…")}</div>}
-          {!isLoading && error && <div className="py-2 text-xs text-destructive">{error}</div>}
-          {!isLoading && !error && list.length === 0 && (
-            <div className="py-2 text-xs text-text-muted">{t("没有可列出的文件")}</div>
-          )}
-          {list.map((c) => (
-            <div
-              key={c.key}
-              className="flex h-9 items-center gap-3 rounded-lg px-2 hover:bg-surface-2"
-            >
-              {selectable ? (
+          <ChildRows
+            item={item}
+            dirPath=""
+            depth={0}
+            dirLists={dirLists}
+            expanded={expanded}
+            loading={loading}
+            errors={errors}
+            childOn={childOn}
+            onDirExpand={onDirExpand}
+            onChildToggle={onChildToggle}
+            onChildOpen={onChildOpen}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** 一层子项：文件可勾选并可打开详情；文件夹仅用于逐级下钻展开。 */
+function ChildRows({
+  item,
+  dirPath,
+  depth,
+  dirLists,
+  expanded,
+  loading,
+  errors,
+  childOn,
+  onDirExpand,
+  onChildToggle,
+  onChildOpen,
+}: {
+  item: CacheItem;
+  dirPath: string;
+  depth: number;
+  dirLists: Record<string, ChildEntry[]>;
+  expanded: Set<string>;
+  loading: Set<string>;
+  errors: Record<string, string>;
+  childOn: (item: CacheItem, c: ChildEntry) => boolean;
+  onDirExpand: (item: CacheItem, dirPath: string) => void;
+  onChildToggle: (item: CacheItem, dirPath: string, c: ChildEntry) => void;
+  onChildOpen: (item: CacheItem, c: ChildEntry) => void;
+}) {
+  const key = dirCacheKey(item.id, dirPath);
+  const list = dirLists[key] ?? [];
+  const isLoading = loading.has(key);
+  const error = errors[key];
+  const selectable = item.selectable !== false;
+
+  return (
+    <div className={depth > 0 ? "ml-3 border-l border-border pl-2" : ""}>
+      {isLoading && <div className="py-2 text-xs text-text-muted">{t("读取中…")}</div>}
+      {!isLoading && error && <div className="py-2 text-xs text-destructive">{error}</div>}
+      {!isLoading && !error && list.length === 0 && (
+        <div className="py-2 text-xs text-text-muted">{t("没有可列出的文件")}</div>
+      )}
+      {list.map((c) => {
+        const dirOpen = expanded.has(dirCacheKey(item.id, c.path));
+        return (
+          <div key={c.key}>
+            <div className="flex h-9 items-center gap-3 rounded-lg px-2 hover:bg-surface-2">
+              {!selectable ? (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    lockedToast(item);
+                  }}
+                  aria-label={t("该项不可选中，查看原因")}
+                  title={t("该项不可选中，查看原因")}
+                  className="focus-ring flex h-4 w-4 shrink-0 items-center justify-center rounded-[3px] border border-dashed opacity-50 hover:opacity-100"
+                  style={{ borderColor: "var(--border-strong)" }}
+                >
+                  <Lock size={10} className="text-text-muted" aria-hidden="true" />
+                </button>
+              ) : c.isDir ? (
+                <span className="h-4 w-4 shrink-0" aria-hidden="true" />
+              ) : (
                 <TriStateCheckbox
                   checked={childOn(item, c)}
-                  onChange={() => onChildToggle(item, c)}
+                  onChange={() => onChildToggle(item, dirPath, c)}
                   label={t("选择 {n}", { n: c.name })}
                 />
-              ) : (
-                <span className="h-4 w-4 shrink-0" aria-hidden="true" />
               )}
-              <button
-                type="button"
-                onClick={() => onChildOpen(item, c)}
-                className="focus-ring flex min-w-0 flex-1 items-center gap-2 text-left text-sm"
-              >
-                {c.isDir ? (
+              {c.isDir ? (
+                <button
+                  type="button"
+                  onClick={() => onDirExpand(item, c.path)}
+                  aria-expanded={dirOpen}
+                  className="focus-ring flex min-w-0 flex-1 items-center gap-2 text-left text-sm"
+                >
+                  <ChevronRight
+                    size={12}
+                    className={dirOpen ? "rotate-90 transition-transform" : "transition-transform"}
+                  />
                   <Folder size={14} className="shrink-0 text-text-muted" />
-                ) : (
+                  <span className="truncate">{c.name}</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => onChildOpen(item, c)}
+                  className="focus-ring flex min-w-0 flex-1 items-center gap-2 text-left text-sm"
+                >
                   <FileText size={14} className="shrink-0 text-text-muted" />
-                )}
-                <span className="truncate">{c.name}</span>
-              </button>
+                  <span className="truncate">{c.name}</span>
+                </button>
+              )}
               <span className="text-xs text-text-muted">{t("{n} 项", { n: formatCount(c.itemCount) })}</span>
               <SizeText bytes={c.sizeBytes} className="w-24 text-right" />
             </div>
-          ))}
-        </div>
-      )}
+            {c.isDir && dirOpen && (
+              <ChildRows
+                item={item}
+                dirPath={c.path}
+                depth={depth + 1}
+                dirLists={dirLists}
+                expanded={expanded}
+                loading={loading}
+                errors={errors}
+                childOn={childOn}
+                onDirExpand={onDirExpand}
+                onChildToggle={onChildToggle}
+                onChildOpen={onChildOpen}
+              />
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -489,8 +610,36 @@ function InfoRow({ label, value }: { label: string; value: ReactNode }) {
 }
 
 /** 抽屉内容：子项显示该文件/文件夹的详情；规则项显示整条规则的详情与路径。 */
+function ExplanationPanel({ explanation }: { explanation?: Explanation }) {
+  if (!explanation) return null;
+  const rows: [string, string][] = [
+    [t("是什么"), explanation.what],
+    [t("用途"), explanation.purpose],
+    [t("风险"), explanation.risk],
+    [t("不删影响"), explanation.keepImpact],
+  ];
+  return (
+    <div className="mt-2 rounded-lg border border-border bg-surface-2 p-3">
+      <div className="mb-1.5 flex items-center justify-between">
+        <span className="text-2xs font-semibold text-text">{t("逐项说明")}</span>
+        <span className="rounded bg-surface-3 px-1.5 py-0.5 text-3xs text-text-muted">
+          {explanation.source === "ai" ? t("AI 生成") : t("规则")}
+        </span>
+      </div>
+      {rows.map(([label, value]) => (
+        <div key={label} className="flex gap-2 py-0.5 text-2xs">
+          <span className="w-14 shrink-0 text-text-muted">{label}</span>
+          <span className="text-text-secondary">{value || "—"}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function TargetInfo({ target }: { target: Target }) {
   const { item, child } = target;
+  const [copied, setCopied] = useState(false);
+  const guide = item.guide ?? [];
   if (child) {
     return (
       <div className="flex flex-col">
@@ -504,6 +653,7 @@ function TargetInfo({ target }: { target: Target }) {
         <InfoRow label={t("可再生性")} value={<RegenerabilityPill value={item.regenerability} />} />
         <InfoRow label={t("风险等级")} value={item.risk ?? "—"} />
         <InfoRow label={t("删除影响")} value={item.deleteEffect || "—"} />
+        <ExplanationPanel explanation={item.explanation} />
       </div>
     );
   }
@@ -516,6 +666,32 @@ function TargetInfo({ target }: { target: Target }) {
       <InfoRow label={t("可再生性")} value={<RegenerabilityPill value={item.regenerability} />} />
       <InfoRow label={t("风险等级")} value={item.risk ?? "—"} />
       <InfoRow label={t("删除影响")} value={item.deleteEffect || "—"} />
+      <ExplanationPanel explanation={item.explanation} />
+      {guide.length > 0 && (
+        <InfoRow
+          label={t("官方命令")}
+          value={
+            <div className="flex flex-col items-end gap-1">
+              <code className="break-all font-mono text-xs">
+                {guide.map((a) => (/\s/.test(a) ? JSON.stringify(a) : a)).join(" ")}
+              </code>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  const cmd = guide.map((a) => (/\s/.test(a) ? JSON.stringify(a) : a)).join(" ");
+                  void navigator.clipboard.writeText(cmd).then(() => {
+                    setCopied(true);
+                    window.setTimeout(() => setCopied(false), 1500);
+                  });
+                }}
+              >
+                {copied ? t("已复制") : t("复制官方命令")}
+              </Button>
+            </div>
+          }
+        />
+      )}
       <InfoRow
         label={t("路径")}
         value={

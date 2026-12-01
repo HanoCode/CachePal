@@ -1,5 +1,6 @@
 import { t } from "@/lib/i18n";
 import { useEffect } from "react";
+import { useScrollFade } from "@/lib/useScrollFade";
 import { AnimatePresence, motion } from "motion/react";
 
 /**
@@ -23,6 +24,8 @@ export function Drawer({
   title: React.ReactNode;
   children: React.ReactNode;
 }) {
+  const scrollRef = useScrollFade<HTMLDivElement>();
+
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -50,7 +53,7 @@ export function Drawer({
             role="dialog"
             aria-modal="true"
             aria-label={typeof title === "string" ? title : t("清单")}
-            className="glass-panel absolute right-0 top-0 flex h-full w-[400px] flex-col"
+            className="dialog-surface glass-panel absolute right-0 top-0 flex h-full w-[400px] flex-col"
             initial={{ x: "100%" }}
             animate={{ x: 0 }}
             exit={{ x: "100%" }}
@@ -79,7 +82,7 @@ export function Drawer({
                 </svg>
               </button>
             </header>
-            <div className="flex-1 overflow-auto p-4">{children}</div>
+            <div ref={scrollRef} className="scroll-fade flex-1 overflow-auto p-4">{children}</div>
 
           </motion.aside>
         </div>

@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"os"
 	"path/filepath"
@@ -12,7 +13,9 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 
 	"github.com/HanoCode/CachePal/internal/core/clean"
+	"github.com/HanoCode/CachePal/internal/core/gate"
 	"github.com/HanoCode/CachePal/internal/core/guard"
+	"github.com/HanoCode/CachePal/internal/core/refcheck"
 	"github.com/HanoCode/CachePal/internal/core/rule"
 	"github.com/HanoCode/CachePal/internal/core/safety"
 	"github.com/HanoCode/CachePal/internal/core/scan"
@@ -37,6 +40,9 @@ type TaskService struct {
 	// guard 检测 agent 是否在运行，清理前否决归属规则。
 	guard    *guard.Guard
 	lastPlan *scan.Plan
+	// lastSummary 缓存启动恢复的上次扫描结果：进程重启后没有 lastPlan，
+	// 明细页仍需按持久化的规则路径列出子项。
+	lastSummary SummaryDTO
 	// lastAutoScan 是定时清理上次扫描的时间，只由后台循环访问。
 	lastAutoScan time.Time
 	// taskRuns maps an undo token (task id) to the results of that clean run,
@@ -60,9 +66,10 @@ func (t *TaskService) ServiceStartup(ctx context.Context, _ application.ServiceO
 	// 进程守护在后台周期检测；清理时 Veto 会现查进程表，不依赖后台缓存放行。
 	t.guard = guard.New(guard.Config{})
 	t.guard.Start(ctx)
-	t.executor = clean.NewLocalWithVetoer(newPolicy(), bin, t.guard)
+	t.executor = clean.NewLocalWithVetoer(newPolicyFor(t.settings()), bin, t.guard)
 	t.taskRuns = map[string][]clean.Result{}
 	go t.autoScanLoop(ctx)
+	go t.autoCleanLoop(ctx)
 	return nil
 }
 
@@ -84,7 +91,7 @@ func (t *TaskService) loadRegistry() (*rule.Registry, error) {
 	}
 	st := t.settings()
 	if st == nil || st.CustomRulesDir == "" {
-		return reg, nil
+		return filterOptInRules(reg, st), nil
 	}
 	dir := st.CustomRulesDir
 	if strings.HasPrefix(dir, "~") {
@@ -105,7 +112,23 @@ func (t *TaskService) loadRegistry() (*rule.Registry, error) {
 		}
 		mergeRegistry(reg, partial)
 	}
-	return reg, nil
+	return filterOptInRules(reg, st), nil
+}
+
+// filterOptInRules 把需要显式开启的覆盖项挡在扫描之外。
+// 用户裁决：会话/快照/旧版本默认关闭，只支持不开启。
+func filterOptInRules(reg *rule.Registry, st *Settings) *rule.Registry {
+	if st != nil && st.AgentDeepClean {
+		return reg
+	}
+	kept := make([]rule.Rule, 0, len(reg.Rules))
+	for _, r := range reg.Rules {
+		if !r.NeedsOptIn {
+			kept = append(kept, r)
+		}
+	}
+	reg.Rules = kept
+	return reg
 }
 
 // mergeRegistry 把 src 的规则与保护路径并入 dst（按 ID 去重，内置规则优先）。
@@ -127,13 +150,48 @@ func mergeRegistry(dst, src *rule.Registry) {
 // newPolicy builds the safety policy from the builtin registry's protected
 // list plus its own defaults. Symlinks are never followed (passive refusal).
 func newPolicy() *safety.Policy {
+	return newPolicyFor(nil)
+}
+
+// newPolicyFor builds the safety policy for one operation. Settings add:
+//   - productionGlobs: user-declared production paths (hard deny)
+//   - cloudSyncProtected: iCloud / OneDrive / Dropbox /坚果云 sync roots
+//   - userDirsProtected: Desktop / Documents / Downloads (unless explicitly
+//     enabled by allowUserDirsCleanup)
+//   - customProtectedNames/Exts: extra basename / extension deny globs
+func newPolicyFor(st *Settings) *safety.Policy {
 	reg, err := rule.LoadBuiltin()
-	if err != nil {
-		// Fall back to an empty protected list; safety still enforces its
-		// built-in protected-names/paths blocklists.
-		return safety.NewPolicy(homeDir(), nil, nil, nil, false)
+	var protected []string
+	if err == nil {
+		protected = append(protected, reg.Protected...)
 	}
-	return safety.NewPolicy(homeDir(), reg.Protected, nil, nil, false)
+	home := homeDir()
+	var deny []string
+
+	if st != nil {
+		deny = append(deny, st.ProductionGlobs...)
+		if st.CloudSyncProtected {
+			deny = append(deny,
+				"~/Library/Mobile Documents/com~apple~CloudDocs/*",
+				"~/OneDrive/*", "~/Dropbox/*", "~/Nutstore Files/*",
+			)
+		}
+		if st.UserDirsProtected && !st.AllowUserDirsCleanup {
+			deny = append(deny, "~/Desktop/*", "~/Documents/*", "~/Downloads/*")
+		}
+		for _, name := range st.CustomProtectedNames {
+			if name != "" {
+				deny = append(deny, "*/"+name, "*/"+name+"/*")
+			}
+		}
+		for _, ext := range st.CustomProtectedExts {
+			if ext != "" {
+				deny = append(deny, "*"+ext)
+			}
+		}
+	}
+
+	return safety.NewPolicy(home, protected, nil, deny, false)
 }
 
 // Task event names pushed to the frontend. Task-scoped payloads avoid
@@ -176,7 +234,21 @@ func (t *TaskService) emit(name string, payload interface{}) {
 // scanner runs rules 8-at-a-time; done/total is an atomic counter), then
 // returns the dashboard summary.
 func (t *TaskService) Scan() (SummaryDTO, error) {
-	scannedAt := timeNow().Format("2006-01-02T15:04:05")
+	scanStarted := timeNow()
+	scannedAt := scanStarted.Format("2006-01-02T15:04:05")
+
+	// 性能门禁：磁盘/CPU 余量不足时拒绝扫描，并给出结构化原因。
+	if st := t.settings(); st != nil && st.PerfGate {
+		r := gate.Check(gate.StageScan, gate.Config{
+			Enabled: st.PerfGate, MinFreeGBScan: st.GateMinFreeGBScan,
+			MaxLoad: st.GateMaxLoad, MinMemGB: st.GateMinMemGB,
+		})
+		if gate.Blocked(r) {
+			err := fmt.Errorf("扫描已暂停：%s", strings.Join(r.Reasons, "；"))
+			t.emit(EventError, err.Error())
+			return SummaryDTO{}, err
+		}
+	}
 
 	reg, err := t.loadRegistry()
 	if err != nil {
@@ -185,13 +257,17 @@ func (t *TaskService) Scan() (SummaryDTO, error) {
 	}
 	reg = t.applySystemFilter(reg)
 	reg = t.applyCategoryScope(reg)
-	policy := newPolicy()
+	policy := newPolicyFor(t.settings())
 	scanner := scan.New(reg, policy, homeDir()).WithProgress(func(done, total int, name string) {
 		t.emit(EventScanProgress, ScanProgressDTO{Current: name, Done: done, Total: total})
 	})
 	// keepRecentDays：最近 N 天内使用过的缓存不推荐清理（0 = 不过滤）。
-	if st := t.settings(); st != nil && st.KeepRecentDays > 0 {
-		scanner = scanner.WithMinAge(st.KeepRecentDays)
+	// minItemMB / maxItemMB：候选大小筛选（0 = 不限）。
+	if st := t.settings(); st != nil {
+		if st.KeepRecentDays > 0 {
+			scanner = scanner.WithMinAge(st.KeepRecentDays)
+		}
+		scanner = scanner.WithSizeRange(st.MinItemMB, st.MaxItemMB)
 	}
 	// 扫描范围（ScanRoots）：空 = 全盘；设置后只扫描指定盘符或目录。
 	if st := t.settings(); st != nil {
@@ -211,11 +287,15 @@ func (t *TaskService) Scan() (SummaryDTO, error) {
 	t.mu.Unlock()
 
 	summary := toSummary(plan, scannedAt)
+	applyBackupHints(&summary, t.settings())
+	applyAIExplanations(&summary, t.settings())
 	summary.Disk.Label = localizeDiskLabel(summary.Disk.Label, langOfSettings(t.Settings))
 	// 成功扫描后覆写持久化结果，供下次启动恢复；写入失败只记录日志，不影响本次结果。
 	if err := saveLastScan(summary); err != nil {
 		log.Println("save last scan:", err)
 	}
+	// 记录本次扫描到扫描历史（条数由设置控制，0 = 不记录）。
+	t.recordScanHistory(summary, scanStarted, timeSince(scanStarted))
 	t.notifyLowDisk(summary)
 	t.emit(EventScanDone, summary)
 	return summary, nil
@@ -238,6 +318,30 @@ func (t *TaskService) selectedCandidates(ids []string) []scan.Candidate {
 			whole[id] = true
 		}
 	}
+	// Cohort expansion: selecting one rule pulls in its declared companions
+	// (e.g. Codex session index + rollout jsonl) so they land in the same
+	// CleanupPlan and a single undo restores a consistent state.
+	if reg, err := t.loadRegistry(); err == nil {
+		queue := make([]string, 0, len(whole))
+		for id := range whole {
+			queue = append(queue, id)
+		}
+		for len(queue) > 0 {
+			id := queue[0]
+			queue = queue[1:]
+			r := reg.FindRule(id)
+			if r == nil {
+				continue
+			}
+			for _, dep := range r.CohortWith {
+				if !whole[dep] {
+					whole[dep] = true
+					queue = append(queue, dep)
+				}
+			}
+		}
+	}
+
 	var out []scan.Candidate
 	for _, c := range plan.Candidates {
 		if whole[c.RuleID] {
@@ -259,6 +363,8 @@ func (t *TaskService) Clean(ids []string) CleanResultDTO {
 	taskID := newTaskID()
 
 	result := CleanResultDTO{TaskID: taskID}
+	// df 对账基线：清理前记录卷可用空间。
+	_, freeBefore, freeOK := diskStats()
 	if len(cands) == 0 {
 		// 持久化的结果只用于查看：本会话没有扫描快照（含身份校验），
 		// 不据此删除，提示用户重新扫描，避免静默无操作。
@@ -274,10 +380,46 @@ func (t *TaskService) Clean(ids []string) CleanResultDTO {
 	// 由 confirmPolicy 是否为 never 决定——默认（always/non-regenerable）不放行，
 	// 需前端走敏感项确认流程后传 confirm=true 再调（预留 CleanConfirm）。
 	st := t.settings()
+	// 清理前门禁：保证回收站可写（磁盘余量）且机器不过载。
+	if st != nil && st.PerfGate {
+		r := gate.Check(gate.StageClean, gate.Config{
+			Enabled: st.PerfGate, MinFreeGBClean: st.GateMinFreeGBClean,
+			MaxLoad: st.GateMaxLoad, MinMemGB: st.GateMinMemGB,
+		})
+		if gate.Blocked(r) {
+			msg := "清理已暂停：" + strings.Join(r.Reasons, "；")
+			t.emit(EventError, msg)
+			result.SkippedCount = len(cands)
+			for _, c := range cands {
+				result.Results = append(result.Results, CleanItemDTO{RuleID: c.RuleID, Status: "skipped", Note: msg})
+			}
+			t.emit(EventCleanDone, result)
+			return result
+		}
+	}
 	// allowSensitive：confirmPolicy=never 表示用户已预授权敏感项，其余策略需
 	// 前端走敏感项确认流程后单独放行（默认不放行，sensitive 在此被跳过）。
 	allowSensitive := st != nil && st.ConfirmPolicy == "never"
-	auth := policy.New(nil, nil) // 路径安全由 executor 的 safety 闸门负责，这里做风险与能力门控
+	budget := policy.Budget{}
+	if st != nil {
+		budget.MaxItems = st.PolicyMaxItems
+		budget.MaxBytes = int64(st.PolicyMaxBytesMB) << 20
+		budget.MaxSensitive = st.PolicyMaxSensitive
+	}
+	// 路径安全由 executor 的 safety 闸门负责；这里用当前设置重建策略做二次拒绝，
+	// 使生产目录红线/云盘保护在设置改动后立即生效（无需重启 executor）。
+	auth := policy.NewWithBudget(newPolicyFor(st), nil, budget)
+	// 引用检查：默认开启，project 范围只查当前工作目录；Consumer 命中会拒绝清理。
+	if st != nil && st.RefCheckEnabled {
+		roots := []string{}
+		if wd, err := os.Getwd(); err == nil {
+			roots = append(roots, wd)
+		}
+		if st.RefCheckScope == "all" {
+			roots = append(roots, homeDir())
+		}
+		auth = auth.WithRefChecker(refcheck.New(roots, 200, st.RefCheckBudgetMs))
+	}
 	authCands, skipped := auth.AuthorizeAll(cands, allowSensitive)
 	cands = authCands
 	for _, sk := range skipped {
@@ -333,6 +475,21 @@ func (t *TaskService) Clean(ids []string) CleanResultDTO {
 	}
 	result.Reclaimed = allFreed
 
+	// df 对账：对比卷的实际可用空间变化与预估释放量。差异来源可能是共享块、
+	// 其他进程写入或系统保留；只展示事实，不改写预估口径。
+	if (st == nil || st.SpaceReconcile) && freeOK {
+		if _, after, ok := diskStats(); ok {
+			delta := after - freeBefore
+			note := ""
+			if delta < allFreed {
+				note = "差异可能来自共享块、其他进程写入或系统保留"
+			}
+			result.SpaceReconcile = &SpaceReconcileDTO{
+				EstimatedBytes: allFreed, ActualBytes: delta, Note: note,
+			}
+		}
+	}
+
 	// Remember this run's results so Undo can reverse exactly this clean.
 	t.mu.Lock()
 	t.taskRuns[taskID] = allResults
@@ -384,8 +541,22 @@ func (t *TaskService) Undo(taskID string) bool {
 func (t *TaskService) GetHistory() []HistoryDTO {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	out := make([]HistoryDTO, len(t.history))
-	copy(out, t.history)
+	all := make([]HistoryDTO, len(t.history))
+	copy(all, t.history)
+	// historyRetentionDays：超期历史从列表隐藏（回收站本身由 OS 管理）。
+	st := t.settings()
+	days := 90
+	if st != nil && st.HistoryRetentionDays > 0 {
+		days = st.HistoryRetentionDays
+	}
+	cutoff := time.Now().Add(-time.Duration(days) * 24 * time.Hour)
+	out := make([]HistoryDTO, 0, len(all))
+	for _, h := range all {
+		ts, err := time.Parse("2006-01-02 15:04:05", h.StartedAt)
+		if err != nil || !ts.Before(cutoff) {
+			out = append(out, h)
+		}
+	}
 	return out
 }
 

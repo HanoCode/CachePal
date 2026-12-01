@@ -34,6 +34,8 @@ func wiredTask(t *testing.T, home string, mutate func(*Settings)) (*TaskService,
 	t.Helper()
 	ss := &SettingsService{path: filepath.Join(t.TempDir(), "s.json")}
 	st := ss.DefaultSettings()
+	// 测试环境宿主 CPU/磁盘不可控；门禁行为由 gate 包单测覆盖，这里关闭。
+	st.PerfGate = false
 	if mutate != nil {
 		mutate(&st)
 	}
@@ -93,7 +95,10 @@ func TestCleanPolicyNeverAllowsSensitive(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	ts, _ := wiredTask(t, home, func(st *Settings) { st.ConfirmPolicy = "never" })
+	ts, _ := wiredTask(t, home, func(st *Settings) {
+		st.ConfirmPolicy = "never"
+		st.RefCheckEnabled = false // 本测试验证风险门控，不引入引用检查
+	})
 	ts.lastPlan = &scan.Plan{Candidates: []scan.Candidate{
 		{RuleID: "sensitive-rule", Name: "Session", Risk: rule.RiskSensitive, Kind: rule.KindSession,
 			Paths: []string{target}, SizeBytes: 100},
@@ -114,8 +119,9 @@ func TestCleanPolicyNeverAllowsSensitive(t *testing.T) {
 	}
 }
 
-// TestCleanPolicyBlocksNonSelectable 验证 protected/measure_only 候选即使在 ids 里也被跳过。
-func TestCleanPolicyBlocksNonSelectable(t *testing.T) {
+// TestCleanPolicyBlocksMeasureOnly 验证 measure_only 结构性不可清理：
+// 只测量 + 复制官方命令，永不进入删除流水线。
+func TestCleanPolicyBlocksMeasureOnly(t *testing.T) {
 	home := t.TempDir()
 	models := filepath.Join(home, ".ollama", "models")
 	if err := os.MkdirAll(models, 0o755); err != nil {
@@ -125,23 +131,20 @@ func TestCleanPolicyBlocksNonSelectable(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	ts, _ := wiredTask(t, home, func(st *Settings) { st.ConfirmPolicy = "never" })
+	ts, _ := wiredTask(t, home, func(st *Settings) {
+		st.ConfirmPolicy = "never"
+		st.RefCheckEnabled = false // 本测试验证风险门控，不引入引用检查
+	})
 	ts.lastPlan = &scan.Plan{Candidates: []scan.Candidate{
 		{RuleID: "ollama-models", Name: "Models", Risk: rule.RiskMeasureOnly, Kind: rule.KindModel,
 			Paths: []string{models}, SizeBytes: 1},
 	}}
 
 	res := ts.Clean([]string{"ollama-models"})
-	skipped := false
-	for _, item := range res.Results {
-		if item.Status == "skipped" {
-			skipped = true
-		}
-	}
-	if !skipped {
+	if len(res.Results) != 1 || res.Results[0].Status != "skipped" {
 		t.Fatalf("measure_only 应被跳过: %+v", res.Results)
 	}
 	if _, err := os.Stat(models); err != nil {
-		t.Fatal("measure_only 路径被删除，风险闸门失效")
+		t.Fatalf("measure_only 路径不应被删除: %v, results=%+v", err, res.Results)
 	}
 }

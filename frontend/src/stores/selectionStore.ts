@@ -44,9 +44,10 @@ interface SelectionStore {
   /** 设置整条规则的勾选，并清除它的子项键。 */
   setRuleChecked: (ruleId: string, checked: boolean) => void;
   /**
-   * 设置一个子项的勾选。siblingKeys 为该规则下当前列出的全部子项键。
-   * - 若整条规则已选中，取消其中一个子项时，先把其余子项展开为子项键；
-   * - 若所有子项都被选中，则自动合并为整条规则。
+   * 设置一个子项的勾选。siblingKeys 为该规则下当前已列出的全部子项键。
+   * 若整条规则已选中，取消其中一个子项时，先把其余子项展开为子项键。
+   * 不自动合并为整条规则：逐级下钻时列表可能不完整，合并会把未列出的
+   * 路径一并纳入清理。
    */
   setChildChecked: (ruleId: string, siblingKeys: string[], key: string, checked: boolean) => void;
   clear: () => void;
@@ -120,11 +121,6 @@ export const useSelectionStore = create<SelectionStore>((set) => ({
       }
       if (checked) next.add(key);
       else next.delete(key);
-      // 子项全部选中 -> 合并为整条规则，与整条互斥的约定保持一致。
-      if (siblingKeys.length > 0 && siblingKeys.every((k) => next.has(k))) {
-        dropChildKeys(next, ruleId);
-        next.add(ruleId);
-      }
       return { selected: next };
     }),
 

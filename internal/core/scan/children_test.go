@@ -43,3 +43,24 @@ func TestListChildrenReportsDirectChildrenWithSize(t *testing.T) {
 		t.Fatalf("sub 子项不正确: %+v (found=%v)", s, ok)
 	}
 }
+
+// TestListChildrenForMeasureKeepsModelWeights 验证仅测量模式列出模型权重，
+// 严格模式仍按受保护扩展名过滤。
+func TestListChildrenForMeasureKeepsModelWeights(t *testing.T) {
+	root := t.TempDir()
+	model := filepath.Join(root, "weights.mlx")
+	if err := os.WriteFile(model, make([]byte, 2048), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	policy := safety.NewPolicy(root, nil, nil, nil, false)
+	if kids, err := ListChildren(context.Background(), policy, root); err != nil || len(kids) != 0 {
+		t.Fatalf("严格模式应过滤模型权重，得到 %+v, %v", kids, err)
+	}
+	kids, err := ListChildrenForMeasure(context.Background(), policy, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(kids) != 1 || kids[0].Name != "weights.mlx" {
+		t.Fatalf("仅测量模式应列出模型权重，得到 %+v", kids)
+	}
+}

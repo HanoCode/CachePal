@@ -17,23 +17,22 @@
 # never be deleted, even by a buggy rule. Merged and deduplicated with _shared.toml's
 # global list.
 protected = [
-  # Claude Code：会话与配置受保护；logs 子目录由规则可清理，
-  # 因此不能整体保护 ~/.claude（否则 logs 在测量前即被拒收）。
+  # Claude Code：只硬保护配置与凭据。会话/快照/旧版本不再整体保护，
+  # 改由 agent_deep.toml 的 needs_opt_in + 保留窗口 + 回收站三层保护。
+  # logs 子目录由规则可清理，因此不能整体保护 ~/.claude。
   # .credentials.json 另由 safety.ProtectedNames 按 basename 强制保护。
-  "~/.claude/projects",
-  "~/.claude/sessions",
   "~/.claude/settings.json",
   "~/.claude/settings.json.bak",
   "~/.claude/keybindings.json",
   "~/.claude.json",
-  # Codex：会话、配置与状态数据库受保护；cache 子目录由规则可清理。
-  "~/.codex/sessions",
+  # Codex：配置、状态数据库与用户主动归档的会话硬保护。
+  # sessions/ 与 session_index.jsonl 由 agent_deep.toml 的 cohort 规则管理。
   "~/.codex/config.toml",
   "~/.codex/auth.json",
   "~/.codex/*.sqlite",
   "~/.codex/*.sqlite-shm",
   "~/.codex/*.sqlite-wal",
-  "~/.codex/session_index.jsonl",
+  "~/.codex/archived_sessions",
   # Ollama 的服务端私钥受保护；模型目录 ~/.ollama/models 不在保护范围内，
   # 由 measure_only 规则只读测量，且结构上不可选。
   "~/.ollama/id_ed25519",

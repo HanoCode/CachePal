@@ -1,0 +1,151 @@
+# Deep AI-agent coverage: sessions, snapshots, logs and old versions.
+#
+# USER DECISION: these rules are OFF by default. Each rule carries
+# `needs_opt_in = true` and is filtered out of every scan unless the user
+# enables "agentDeepClean". When enabled, every rule still defaults to
+# UNCHECKED (risk sensitive/regret/confirm), and the 24h recency guard plus
+# trash-first deletion keep the action reversible.
+#
+# Paths below were verified on the author's macOS install. Rules are split by
+# data kind so a user can clean logs without touching conversation history.
+# Deleting sessions only removes local copies - it never syncs to the cloud or
+# to any other device. See each rule's `impact` for the user-facing wording.
+
+# ---- Claude Code ----
+
+[[rules]]
+id = "agent-claude-sessions"
+name = "Claude Code 会话记录"
+risk = "sensitive"
+regenerable = false
+platforms = ["darwin", "linux", "windows"]
+category = "agent"
+vendor = "claude"
+kind = "session"
+min_age_days = 30
+needs_opt_in = true
+impact = "本地会话历史（jsonl）。删除仅本地生效，不清除云端或其他设备副本；不可重新生成。默认不勾选"
+paths = ["~/.claude/projects/**/*.jsonl"]
+mode = "whole"
+
+[[rules]]
+id = "agent-claude-session-env"
+name = "Claude Code 会话环境快照"
+risk = "sensitive"
+regenerable = true
+platforms = ["darwin", "linux", "windows"]
+category = "agent"
+vendor = "claude"
+kind = "session"
+min_age_days = 30
+needs_opt_in = true
+impact = "会话启动时的环境快照。删除不影响会话正文，下次会话会重建。默认不勾选"
+paths = ["~/.claude/sessions"]
+mode = "contents"
+
+[[rules]]
+id = "agent-claude-snapshots"
+name = "Claude Code shell 快照"
+risk = "regret"
+regenerable = true
+platforms = ["darwin", "linux", "windows"]
+category = "agent"
+vendor = "claude"
+kind = "snapshot"
+needs_opt_in = true
+impact = "shell 环境快照，仅用于回滚。删除后下次启动重建。默认不勾选"
+paths = ["~/.claude/shell-snapshots"]
+mode = "contents"
+
+[[rules]]
+id = "agent-claude-backups"
+name = "Claude Code 旧版本备份"
+risk = "confirm"
+regenerable = false
+platforms = ["darwin", "linux", "windows"]
+category = "agent"
+vendor = "claude"
+kind = "version"
+min_age_days = 30
+needs_opt_in = true
+impact = "更新前的旧版本备份。删除后无法回退到旧版本。默认不勾选"
+paths = ["~/.claude/backups"]
+mode = "contents"
+
+[[rules]]
+id = "agent-claude-telemetry"
+name = "Claude Code 遥测数据"
+risk = "sensitive"
+regenerable = true
+platforms = ["darwin", "linux", "windows"]
+category = "agent"
+vendor = "claude"
+kind = "log"
+needs_opt_in = true
+impact = "本地遥测/调试记录，可能含对话片段。默认不勾选"
+paths = ["~/.claude/telemetry"]
+mode = "contents"
+
+# ---- Codex ----
+# The session index must move together with session jsonl: cohort_with makes
+# both land in the same CleanupPlan so one undo restores a consistent state.
+
+[[rules]]
+id = "agent-codex-sessions"
+name = "Codex 会话记录"
+risk = "sensitive"
+regenerable = false
+platforms = ["darwin", "linux", "windows"]
+category = "agent"
+vendor = "codex"
+kind = "session"
+min_age_days = 30
+needs_opt_in = true
+cohort_with = ["agent-codex-index"]
+impact = "本地会话历史（rollout jsonl）。与会话索引同批删除、同批撤销；删除仅本地生效。默认不勾选"
+paths = ["~/.codex/sessions/**/*.jsonl"]
+mode = "whole"
+
+[[rules]]
+id = "agent-codex-index"
+name = "Codex 会话索引"
+risk = "sensitive"
+regenerable = false
+platforms = ["darwin", "linux", "windows"]
+category = "agent"
+vendor = "codex"
+kind = "session"
+min_age_days = 30
+needs_opt_in = true
+cohort_with = ["agent-codex-sessions"]
+impact = "会话索引文件。与会话记录同批删除、同批撤销；单独删除会导致索引与会话不一致。默认不勾选"
+paths = ["~/.codex/session_index.jsonl"]
+mode = "whole"
+
+[[rules]]
+id = "agent-codex-snapshots"
+name = "Codex shell 快照"
+risk = "regret"
+regenerable = true
+platforms = ["darwin", "linux", "windows"]
+category = "agent"
+vendor = "codex"
+kind = "snapshot"
+needs_opt_in = true
+impact = "shell 环境快照，仅用于回滚。删除后下次启动重建。默认不勾选"
+paths = ["~/.codex/shell_snapshots"]
+mode = "contents"
+
+[[rules]]
+id = "agent-codex-computer-use"
+name = "Codex computer-use 临时数据"
+risk = "sensitive"
+regenerable = true
+platforms = ["darwin", "linux", "windows"]
+category = "agent"
+vendor = "codex"
+kind = "snapshot"
+needs_opt_in = true
+impact = "computer-use 产生的临时截图与状态，可能含屏幕内容。默认不勾选"
+paths = ["~/.codex/computer-use"]
+mode = "contents"

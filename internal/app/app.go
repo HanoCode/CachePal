@@ -61,6 +61,7 @@ func Run(assets embed.FS) {
 	// 保留天数、自定义规则目录）由设置驱动，每次 Scan/Clean 读取最新值。
 	settingsSvc := &services.SettingsService{}
 	taskSvc := &services.TaskService{Settings: settingsSvc}
+	skillsSvc := &services.SkillsService{Settings: settingsSvc}
 	updateSvc := &services.UpdateService{Settings: settingsSvc}
 
 	// 主窗口在下方创建；单实例回调需要引用它，故先声明。
@@ -76,6 +77,7 @@ func Run(assets embed.FS) {
 		Description:    "CachePal — a desktop assistant built with Go and Wails3",
 		Services: []application.Service{
 			application.NewService(taskSvc),
+			application.NewService(skillsSvc),
 			application.NewService(settingsSvc),
 			application.NewService(updateSvc),
 		},

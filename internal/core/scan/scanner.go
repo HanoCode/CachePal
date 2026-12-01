@@ -39,6 +39,9 @@ type Scanner struct {
 	// minAgeDays 排除最近 N 天内修改过的顶层条目（0 = 不过滤）。
 	// 用于设置里的 keepRecentDays：最近使用过的缓存不推荐清理。
 	minAgeDays int
+	// minBytes / maxBytes 在候选级别按测量大小筛选（0 = 不限）。
+	minBytes int64
+	maxBytes int64
 	// scope 限定扫描范围（已规范化的绝对路径）；为空表示全盘，不做限制。
 	scope []string
 }
@@ -61,6 +64,19 @@ func (s *Scanner) WithProgress(fn func(done, total int, name string)) *Scanner {
 func (s *Scanner) WithMinAge(days int) *Scanner {
 	cp := *s
 	cp.minAgeDays = days
+	return &cp
+}
+
+// WithSizeRange returns a copy limited to candidates whose measured size is
+// within [minMB, maxMB]. 0 on either bound disables that bound.
+func (s *Scanner) WithSizeRange(minMB, maxMB int) *Scanner {
+	cp := *s
+	if minMB > 0 {
+		cp.minBytes = int64(minMB) << 20
+	}
+	if maxMB > 0 {
+		cp.maxBytes = int64(maxMB) << 20
+	}
 	return &cp
 }
 
@@ -170,9 +186,33 @@ func (s *Scanner) Scan(ctx context.Context) (*Plan, error) {
 		if c.RuleID == "" || c.SizeBytes == 0 {
 			continue
 		}
+		if s.minBytes > 0 && c.SizeBytes < s.minBytes {
+			continue
+		}
+		if s.maxBytes > 0 && c.SizeBytes > s.maxBytes {
+			continue
+		}
 		// Derive selection from risk semantics, not a string compare. Only
 		// RiskSafe is pre-selected; non-selectable risks are always false.
-		c.Selected = c.Risk.DefaultSelected()
+		// Recent edits additionally turn the default off (never a hard block).
+		c.Selected = c.Risk.DefaultSelected() && !c.NeedsReview
+		// Newest mtime drives the UI time buckets. Top-level stat only: the
+		// per-entry recency decision already happened during measurement.
+		days := int64(-1)
+		for _, p := range c.Paths {
+			fi, err := os.Stat(p)
+			if err != nil {
+				continue
+			}
+			d := int64(time.Since(fi.ModTime()).Hours() / 24)
+			if d < 0 {
+				d = 0
+			}
+			if days < 0 || d < days {
+				days = d
+			}
+		}
+		c.NewestDaysAgo = days
 		candidates = append(candidates, c)
 	}
 
@@ -231,11 +271,16 @@ func (s *Scanner) measureRule(ctx context.Context, r *rule.Rule, home string) (C
 
 	// keepRecentDays（minAgeDays）：最近 N 天内修改过的顶层条目不推荐清理，
 	// 整条路径都被过滤时该规则不出现在候选中。
-	if s.minAgeDays > 0 {
+	// 规则级 MinAgeDays 优先于全局；0 表示沿用全局。
+	minAge := s.minAgeDays
+	if r.MinAgeDays > 0 {
+		minAge = r.MinAgeDays
+	}
+	if minAge > 0 {
 		now := time.Now()
 		var fresh []string
 		for _, p := range paths {
-			if !recentEnough(p, s.minAgeDays, now) {
+			if !recentEnough(p, minAge, now) {
 				fresh = append(fresh, p)
 			}
 		}
@@ -247,6 +292,7 @@ func (s *Scanner) measureRule(ctx context.Context, r *rule.Rule, home string) (C
 
 	var total int64
 	var count int
+	var needsReview bool
 	for _, p := range paths {
 		if ctx.Err() != nil {
 			return Candidate{}, false
@@ -254,7 +300,9 @@ func (s *Scanner) measureRule(ctx context.Context, r *rule.Rule, home string) (C
 		var n int64
 		var c int
 		if r.Mode == rule.PathModeContents {
-			n, c = s.measureContentsSafe(ctx, p)
+			var review bool
+			n, c, review = s.measureContentsSafe(ctx, p)
+			needsReview = needsReview || review
 		} else {
 			n, c = measurePath(p)
 		}
@@ -286,6 +334,7 @@ func (s *Scanner) measureRule(ctx context.Context, r *rule.Rule, home string) (C
 		HookName:    r.Hook,
 		Guide:       r.Guide,
 		Identity:    ids,
+		NeedsReview: needsReview,
 	}, true
 }
 
@@ -377,7 +426,7 @@ func measurePath(path string) (size int64, count int) {
 		}
 		fi, infoErr := d.Info()
 		if infoErr == nil {
-			if key, ok := hardLinkKey(fi); ok {
+			if key, ok := hardLinkKey(p, fi); ok {
 				if seen[key] {
 					return nil // 同一 inode 已计入
 				}
@@ -401,25 +450,25 @@ func measurePath(path string) (size int64, count int) {
 // rule cannot even *count* a protected credential or model weight toward
 // reclaimable space, and it produces the exclusion list the executor will
 // honour at delete time.
-func (s *Scanner) measureContentsSafe(ctx context.Context, dir string) (size int64, count int) {
+func (s *Scanner) measureContentsSafe(ctx context.Context, dir string) (size int64, count int, needsReview bool) {
 	info, err := os.Lstat(dir)
 	if err != nil {
-		return 0, 0
+		return 0, 0, false
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
-		return 0, 1
+		return 0, 1, false
 	}
 	if !info.IsDir() {
-		return info.Size(), 1
+		return info.Size(), 1, time.Since(info.ModTime()) < safety.Recency
 	}
 
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return 0, 0
+		return 0, 0, false
 	}
 	for _, e := range entries {
 		if ctx.Err() != nil {
-			return size, count
+			return size, count, needsReview
 		}
 		p := filepath.Join(dir, e.Name())
 		// Don't follow symlinks (measure the link itself, 0 bytes typically).
@@ -436,6 +485,9 @@ func (s *Scanner) measureContentsSafe(ctx context.Context, dir string) (size int
 		if verdict == safety.VerdictDenied {
 			continue
 		}
+		if verdict == safety.VerdictNeedsReview {
+			needsReview = true
+		}
 		count++
 		if !e.IsDir() {
 			size += fi.Size()
@@ -446,7 +498,7 @@ func (s *Scanner) measureContentsSafe(ctx context.Context, dir string) (size int
 			count += c
 		}
 	}
-	return size, count
+	return size, count, needsReview
 }
 
 // expandHome replaces a leading "~" with home.
@@ -466,11 +518,48 @@ func expandGlob(pattern string) ([]string, error) {
 	if !hasGlobMeta(pattern) {
 		return []string{pattern}, nil
 	}
+	if strings.Contains(pattern, "**") {
+		return expandRecursiveGlob(pattern)
+	}
 	matches, err := filepath.Glob(pattern)
 	if err != nil {
 		return nil, err
 	}
 	return matches, nil
+}
+
+// expandRecursiveGlob supports a single `**` segment followed by a filename
+// pattern, e.g. `~/.codex/sessions/**/*.jsonl`. filepath.Glob has no `**`, so
+// walk from the base and match the final component at every depth. Unreadable
+// subtrees are skipped rather than aborting the whole scan.
+func expandRecursiveGlob(pattern string) ([]string, error) {
+	idx := strings.Index(pattern, "**")
+	base := strings.TrimSuffix(pattern[:idx], string(filepath.Separator))
+	rest := strings.TrimPrefix(pattern[idx+2:], string(filepath.Separator))
+	if rest == "" {
+		return filepath.Glob(base)
+	}
+	namePat := rest
+	if i := strings.LastIndex(rest, string(filepath.Separator)); i >= 0 {
+		namePat = rest[i+1:]
+	}
+	baseMatches, err := filepath.Glob(base)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, b := range baseMatches {
+		_ = filepath.WalkDir(b, func(p string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return nil
+			}
+			if ok, _ := filepath.Match(namePat, d.Name()); ok {
+				out = append(out, p)
+			}
+			return nil
+		})
+	}
+	return out, nil
 }
 
 // hasGlobMeta reports whether a pattern contains glob metacharacters.

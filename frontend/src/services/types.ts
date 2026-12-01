@@ -29,6 +29,15 @@ export interface DiskInfo {
 }
 
 /** A leaf cache item at a concrete path — the checkbox unit. */
+/** 四要素说明：是什么 / 用途 / 风险 / 不删影响。仅供展示，不参与任何清理决策。 */
+export interface Explanation {
+  what: string;
+  purpose: string;
+  risk: string;
+  keepImpact: string;
+  source: "rule" | "ai";
+}
+
 export interface CacheItem {
   id: string;
   /** Absolute path, shown in tooltip / detail panel. */
@@ -49,14 +58,39 @@ export interface CacheItem {
   selectable?: boolean;
   /** Core's derived default checkbox state (Risk.DefaultSelected). */
   defaultChecked?: boolean;
+  /** measure_only 项的官方命令（argv 数组）；只允许复制，永不执行。 */
+  guide?: string[];
+  /** 四要素说明（展示用，不影响风险/勾选）。 */
+  explanation?: Explanation;
+  /** 24h 内有修改：默认不勾选，但仍可选。 */
+  needsReview?: boolean;
 }
 
 /** 汇总页分组的归属大类，由规则的 category 字段决定（见 internal/core/rule/rules）。 */
-export type SourceCategory = "agent" | "devenv" | "devtool" | "browser" | "system" | "other";
+export type SourceCategory =
+  | "agent"
+  | "devenv"
+  | "devtool"
+  | "browser"
+  | "system"
+  | "social"
+  | "office"
+  | "game"
+  | "other";
 
 /** 扫描分类全集与默认勾选集合；与后端 SettingsService 保持一致。 */
-export const ALL_SCAN_CATEGORIES: SourceCategory[] = ["agent", "devtool", "devenv", "browser", "system", "other"];
-export const DEFAULT_SCAN_CATEGORIES: SourceCategory[] = ["agent", "devtool", "devenv", "browser", "other"];
+export const ALL_SCAN_CATEGORIES: SourceCategory[] = [
+  "agent",
+  "devtool",
+  "devenv",
+  "browser",
+  "system",
+  "social",
+  "office",
+  "game",
+  "other",
+];
+export const DEFAULT_SCAN_CATEGORIES: SourceCategory[] = ["agent", "devtool"];
 
 /** A source row aggregates its child items. */
 export interface CacheSource {
@@ -85,6 +119,61 @@ export interface AgentStats {
   worstRegenerability: Regenerability;
 }
 
+/* ── 技能管理（SkillsService）：清单 + 问题标记 + 安全移除 ─────────────────── */
+
+/** 技能问题标记，语义与后端 core/skills 对齐。 */
+export type SkillIssue =
+  | "broken_link" // 软链目标不存在
+  | "no_meta" // 缺 SKILL.md
+  | "duplicate" // 同名内容一致的实体副本
+  | "diverged"; // 同名副本内容分叉
+
+/** 一个技能条目（实体目录或软链）。 */
+export interface SkillInfo {
+  dir: string;
+  name: string;
+  dirName: string;
+  description?: string;
+  path: string;
+  link: boolean;
+  linkTarget?: string;
+  linkValid: boolean;
+  sizeBytes: number;
+  fileCount: number;
+  hash?: string;
+  issues: SkillIssue[];
+  modified?: string;
+  installedAt?: string;
+}
+
+/** 技能清单扫描结果。 */
+export interface SkillsList {
+  dirs: string[];
+  skills: SkillInfo[];
+  totalBytes: number;
+  scannedAt: string;
+}
+
+/** 逐项移除结果。 */
+export interface SkillTrashItem {
+  path: string;
+  name: string;
+  status: "deleted" | "skipped" | "failed";
+  note?: string;
+}
+
+/** 一次移除运行的结果。 */
+export interface SkillTrashResult {
+  taskID: string;
+  deletedCount: number;
+  skippedCount: number;
+  failedCount: number;
+  reclaimed: number;
+  undoable: boolean;
+  items: SkillTrashItem[];
+}
+
+
 /** One completed cleaning task, for the History view (§5.2). */
 export interface CleanRecord {
   id: string;
@@ -102,6 +191,19 @@ export interface CleanRecord {
   results: { label: string; status: "deleted" | "skipped" | "failed"; note?: string }[];
   /** Whether this run can still be undone (files still in the OS trash). */
   undoable?: boolean;
+}
+
+/** 扫描历史页的一条扫描记录：每次成功扫描都记录一条。 */
+export interface ScanRecord {
+  startedAt: string;
+  /** 本次扫描耗时（毫秒）。 */
+  durationMs: number;
+  /** 扫描到的来源（规则）数。 */
+  sourceCount: number;
+  /** 扫描到的可清理项总数。 */
+  itemCount: number;
+  /** 本次扫描报告的可回收空间。 */
+  reclaimableBytes: number;
 }
 
 /** Aggregated numbers shown on the dashboard. */
@@ -135,7 +237,7 @@ export interface Settings {
   defaultMethod: DeleteMethod;
   /** Auto-clean on a schedule. */
   autoClean: boolean;
-  autoCleanSchedule: "daily" | "weekly" | "monthly";
+  autoCleanSchedule: "daily" | "weekly" | "monthly" | "every3days";
   /** Skip items used within the last N days. */
   keepRecentDays: number;
 
@@ -164,4 +266,76 @@ export interface Settings {
   // Updates
   /** 每天自动检查一次更新。 */
   autoCheckUpdates: boolean;
+
+  // ── 2026-12-01 集成裁决新增字段 ──────────────────────────────────────────────
+  // Cleaning
+  minItemMB: number;
+  maxItemMB: number;
+  ignoredRuleIds: string[];
+  historyRetentionDays: number;
+  /** 扫描历史保留条数：每次扫描都记录；0 = 不记录。 */
+  scanHistoryCount: number;
+  showUnknownItems: boolean;
+  timeBuckets: number[];
+  /** 按目标空间勾选；0 = 不启用。 */
+  targetFreeGB: number;
+
+  // AI tools（默认关，只支持不开启）
+  agentDeepClean: boolean;
+  agentRetentionDays: number;
+  agentKeepArchived: boolean;
+  skillsManagement: boolean;
+  skillDirs: string[];
+  skillIdleWindowDays: number;
+
+  // Space accounting
+  sizeAccounting: "reclaimable" | "logical";
+  spaceReconcile: boolean;
+  largeFilesEnabled: boolean;
+  largeFileMinMB: number;
+  largeFilesRoots: string[];
+  similarPhotosEnabled: boolean;
+  photoSimilarity: number;
+  photoScanLimit: number;
+  appResidueEnabled: boolean;
+
+  // AI analysis（默认关；启用后 provider 默认 ollama，不是 rule）
+  aiExplain: boolean;
+  aiProvider: "ollama" | "rule" | "openai-compatible";
+  aiEndpoint: string;
+  aiModel: string;
+  aiTimeoutMs: number;
+  aiBatchSize: number;
+
+  // Safety
+  refCheckEnabled: boolean;
+  refCheckScope: "project" | "all";
+  refCheckBudgetMs: number;
+  productionGlobs: string[];
+  backupLedgerPath: string;
+  cloudSyncProtected: boolean;
+  userDirsProtected: boolean;
+  allowUserDirsCleanup: boolean;
+  customProtectedNames: string[];
+  customProtectedExts: string[];
+  linuxTrashBackend: "auto" | "gio" | "trash-put";
+
+  // Performance
+  perfGate: boolean;
+  gateMinFreeGBScan: number;
+  gateMinFreeGBClean: number;
+  gateMaxLoad: number;
+  gateMinMemGB: number;
+  gateBatchSize: number;
+  gateCheckIntervalMs: number;
+
+  // Auto clean（默认关，且只允许 RiskSafe）
+  autoCleanTime: string;
+  autoCleanRiskMax: "safe";
+  autoCleanRequireIdle: boolean;
+
+  // Policy budget（0 = 不限）
+  policyMaxItems: number;
+  policyMaxBytesMB: number;
+  policyMaxSensitive: number;
 }

@@ -29,6 +29,10 @@ func TestLoadSettingsDefaultsOnMissing(t *testing.T) {
 	if got.Theme != "light" || got.CloseAction != "tray" || got.DefaultMethod != "trash" {
 		t.Errorf("defaults missing expected values: %+v", got)
 	}
+	// Only AI Agent and dev tools are selected by default.
+	if want := []string{"agent", "devtool"}; !reflect.DeepEqual(got.ScanCategories, want) {
+		t.Errorf("default scan categories = %v, want %v", got.ScanCategories, want)
+	}
 }
 
 // TestSaveThenLoadRoundTrip confirms SaveSettings persists and LoadSettings

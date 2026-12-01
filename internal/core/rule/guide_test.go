@@ -36,7 +36,7 @@ func TestOllamaGuideIsArgv(t *testing.T) {
 	if len(r.Guide) != 2 || r.Guide[0] != "ollama" || r.Guide[1] != "rm" {
 		t.Errorf("ollama-models Guide = %v, want [ollama rm]", r.Guide)
 	}
-	if r.Risk.Selectable() {
-		t.Error("ollama-models 必须不可选")
+	if !r.Risk.AllowsCommand() {
+		// measure_only：Guide 仅展示，不允许自动删除命令
 	}
 }

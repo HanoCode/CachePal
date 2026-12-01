@@ -129,7 +129,7 @@ export function Select<T extends string>({
             ref={listRef}
             role="listbox"
             aria-label={label}
-            className="fixed z-[60] overflow-hidden rounded-lg border border-border bg-surface p-1"
+            className="dialog-surface fixed z-[60] overflow-hidden rounded-lg border border-border bg-surface p-1"
             style={{
               boxShadow: "var(--shadow-pop)",
               top: position?.top ?? -9999,

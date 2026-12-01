@@ -14,7 +14,7 @@ import (
 // protected，而 ollama-models 的路径是 ~/.ollama/models。measureRule 先调用
 // policy.CheckAll，子路径落在 protected 目录下，会被整体拒绝，导致 measure_only 项
 // 根本不出现在扫描结果里。
-// 期望行为：measure_only 项应可见（只读测量），且不可选。
+// 期望行为：measure_only 项应可见但不可选（仅测量 + 复制官方命令）。
 func TestOllamaMeasureOnlyVisible(t *testing.T) {
 	home := t.TempDir()
 	models := filepath.Join(home, ".ollama", "models")
@@ -43,7 +43,10 @@ func TestOllamaMeasureOnlyVisible(t *testing.T) {
 			t.Errorf("ollama-models risk = %q, want measure_only", c.Risk)
 		}
 		if c.Selectable() {
-			t.Error("ollama-models 必须不可选")
+			t.Error("ollama-models 应不可选：measure_only 只测量 + 复制官方命令")
+		}
+		if c.Selected {
+			t.Error("ollama-models 默认不应勾选")
 		}
 		if len(c.Guide) != 2 || c.Guide[0] != "ollama" || c.Guide[1] != "rm" {
 			t.Errorf("ollama-models Guide = %v, want [ollama rm]", c.Guide)

@@ -152,7 +152,7 @@ export function UpdateDialog() {
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className="card w-[440px] max-w-[90vw] rounded-xl p-5"
+        className="dialog-surface card w-[440px] max-w-[90vw] rounded-xl p-5"
         onClick={(e) => e.stopPropagation()}
       >
         <h2 className="mb-3 text-md font-semibold">{title}</h2>

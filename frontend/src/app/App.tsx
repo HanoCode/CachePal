@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useMouseHalo } from "@/lib/mouseHaloEffect";
+import { useScrollFade } from "@/lib/useScrollFade";
 import {
   Home,
   LayoutDashboard,
   LayoutGrid,
+  Blocks,
   History,
   Settings as SettingsIcon,
   Sun,
@@ -21,6 +23,7 @@ import {
   Languages,
   Users,
   Info,
+  CircleHelp,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useScanStore } from "@/stores/scanStore";
@@ -45,6 +48,7 @@ import { Drawer } from "@/components/Drawer";
 import { SettingsModal } from "@/components/SettingsModal";
 import { AboutModal } from "@/components/AboutModal";
 import { CommunityModal } from "@/components/CommunityModal";
+import { GuideModal } from "@/components/GuideModal";
 import { CleanProgressPanel } from "@/components/TaskProgressPanel";
 import { Button } from "@/components/Button";
 import { RegenerabilityPill, TypePill } from "@/components/pills";
@@ -55,11 +59,13 @@ import { BrandMark } from "@/components/BrandMark";
 import { StartupSplash } from "@/components/StartupSplash";
 import { Toast } from "@/components/Toast";
 import { HomeView } from "@/views/HomeView";
+import { SkillsView } from "@/views/SkillsView";
 
 type View =
   | { name: "home" }
   | { name: "dashboard" }
   | { name: "hub" }
+  | { name: "skills" }
   | { name: "history" }
   | { name: "source"; id: string; from?: "hub" | "dashboard" };
 
@@ -68,6 +74,7 @@ const NAV: { key: string; labelKey: string; icon: LucideIcon; view: View }[] = [
   { key: "home", labelKey: "nav.home", icon: Home, view: { name: "home" } },
   { key: "dashboard", labelKey: "nav.dashboard", icon: LayoutDashboard, view: { name: "dashboard" } },
   { key: "hub", labelKey: "nav.hub", icon: LayoutGrid, view: { name: "hub" } },
+  { key: "skills", labelKey: "nav.skills", icon: Blocks, view: { name: "skills" } },
   { key: "history", labelKey: "nav.history", icon: History, view: { name: "history" } },
 ];
 
@@ -224,7 +231,7 @@ function DiskSummary() {
   if (!disk) {
     return (
       <div
-        className="ml-2 flex h-[var(--control-h)] w-[240px] shrink-0 items-center rounded-lg px-3 text-2xs text-text-muted"
+        className="flex h-[var(--control-h)] w-[240px] shrink-0 items-center rounded-lg px-3 text-2xs text-text-muted"
         style={{
           background: "linear-gradient(100deg, var(--accent-soft), transparent)",
           border: "1px solid var(--accent-soft)",
@@ -237,7 +244,7 @@ function DiskSummary() {
   const d = diskBreakdown(disk, sources);
   return (
     <div
-      className="ml-2 flex h-9 w-[240px] shrink-0 flex-col justify-center gap-0.5 rounded-lg px-3"
+      className="flex h-9 w-[240px] shrink-0 flex-col justify-center gap-0.5 rounded-lg px-3"
       style={{
         background: "linear-gradient(100deg, var(--accent-soft) 0%, transparent 100%)",
         border: "1px solid var(--accent-soft)",
@@ -266,6 +273,7 @@ function TopBar({
   onToggleLang,
   onCheckUpdate,
   onOpenWebsite,
+  onOpenGuide,
   updateAvailable,
 }: {
   sidebarOpen: boolean;
@@ -276,12 +284,13 @@ function TopBar({
   onToggleLang: () => void;
   onCheckUpdate: () => void;
   onOpenWebsite: () => void;
+  onOpenGuide: () => void;
   updateAvailable: boolean;
 }) {
   const t = useT();
   return (
     <div
-      className="material flex h-[var(--titlebar-h)] shrink-0 items-center gap-1 border-b border-border pt-2 pr-3"
+      className="material relative flex h-[var(--titlebar-h)] shrink-0 items-center gap-1 border-b border-border pt-2 pr-3"
       style={{ ["--wails-draggable" as string]: "drag" }}
     >
       {!sidebarOpen && (
@@ -292,8 +301,10 @@ function TopBar({
           </ChromeButton>
         </>
       )}
-      {/* 磁盘余量：顶栏左侧，紧跟展开按钮（侧栏展开时位于最左）。 */}
-      <DiskSummary />
+      {/* 磁盘余量：顶栏水平垂直居中（绝对定位，不受 pt-2 影响）。 */}
+      <div className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2">
+        <DiskSummary />
+      </div>
       {/* 占位，把右侧按钮推到最右 */}
       <div className="flex-1" />
       <button
@@ -346,6 +357,10 @@ function TopBar({
         <Languages size={16} />
         <span className="text-2xs font-medium">{t("top.langShort")}</span>
       </ChromeButton>
+      {/* 操作指南：参考图版式，内容按 CachePal 实际流程编写。 */}
+      <ChromeButton label={t("操作指南")} onClick={onOpenGuide}>
+        <CircleHelp size={16} />
+      </ChromeButton>
     </div>
   );
 }
@@ -358,10 +373,12 @@ export function App() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [undoToast, setUndoToast] = useState(false);
   const [detailOpen, setDetailOpen] = useState(false);
+  const undoListRef = useScrollFade<HTMLDivElement>();
   // 设置改为居中模态弹窗（背景虚化），不再是主区路由页。
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
   const [communityOpen, setCommunityOpen] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
   // 语言切换目前只改变按钮状态，界面文案尚未国际化。
   const lang = useSettingsStore((s) => s.settings.language) === "en" ? "en" : "zh";
   const { theme, toggle } = useTheme();
@@ -535,6 +552,7 @@ export function App() {
           onToggleLang={() => useSettingsStore.getState().update("language", lang === "zh" ? "en" : "zh-CN")}
           onCheckUpdate={openUpdate}
           onOpenWebsite={() => openExternal(OFFICIAL_SITE_URL)}
+          onOpenGuide={() => setGuideOpen(true)}
           updateAvailable={updateAvailable}
         />
 
@@ -566,6 +584,7 @@ export function App() {
               onOpenSettings={() => setSettingsOpen(true)}
             />
           )}
+          {view.name === "skills" && <SkillsView />}
           {view.name === "source" && source && (
             <SourceDetail
               source={source}
@@ -653,7 +672,7 @@ export function App() {
 
             {/* 展开的逐项结果。 */}
             {detailOpen && (
-              <div className="mt-2 max-h-48 space-y-1 overflow-auto border-t border-border pt-2">
+              <div ref={undoListRef} className="scroll-fade mt-2 max-h-48 space-y-1 overflow-auto border-t border-border pt-2">
                 {task.items.map((it) => (
                   <div key={it.ruleId} className="flex items-center gap-2.5 text-sm">
                     {it.state === "deleted" && <Check size={13} className="text-regenerable" />}
@@ -713,6 +732,7 @@ export function App() {
 
       <AboutModal open={aboutOpen} onClose={() => setAboutOpen(false)} />
       <CommunityModal open={communityOpen} onClose={() => setCommunityOpen(false)} />
+      <GuideModal open={guideOpen} onClose={() => setGuideOpen(false)} />
 
       <Drawer open={drawerOpen} onClose={() => setDrawerOpen(false)} title={t("清理清单")}>
         <div className="mb-4 text-sm">

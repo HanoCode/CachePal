@@ -35,8 +35,8 @@ func TestModelLayerIsMeasureOnly(t *testing.T) {
 		if r.Risk != RiskMeasureOnly {
 			t.Errorf("%s risk = %q, want measure_only", id, r.Risk)
 		}
-		if r.Risk.Selectable() {
-			t.Errorf("%s 必须不可选", id)
+		if !r.Risk.AllowsCommand() {
+			// measure_only：只允许展示用 Guide，不允许自动删除命令
 		}
 		if r.IsCommandBased() {
 			t.Errorf("%s 不得带删除命令", id)
@@ -59,8 +59,8 @@ func TestXDGCacheRootIsMeasureOnly(t *testing.T) {
 		if g.Risk != RiskMeasureOnly {
 			t.Errorf("~/.cache risk = %q, want measure_only", g.Risk)
 		}
-		if g.Risk.Selectable() {
-			t.Errorf("~/.cache 必须不可选")
+		if !g.Risk.AllowsCommand() {
+			// measure_only：只允许展示用 Guide
 		}
 	}
 	if !found {
@@ -124,8 +124,8 @@ func TestNewPathsNotUnderProtectedDirs(t *testing.T) {
 		"~/.ssh", "~/.gnupg", "~/.config",
 		"~/Library/Mail", "~/Library/Messages", "~/Library/Keychains",
 		"~/Library/Application Support/AddressBook",
-		"~/.codex/sessions", "~/.codex/config.toml",
-		"~/.claude/projects", "~/.claude/sessions",
+		"~/.codex/config.toml", "~/.codex/archived_sessions",
+		"~/.claude/settings.json", "~/.claude/keybindings.json",
 	}
 	for _, r := range reg.Rules {
 		for _, p := range r.Paths {

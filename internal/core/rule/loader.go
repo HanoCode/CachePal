@@ -199,10 +199,11 @@ func (r *Registry) Validate() []ValidationError {
 			}
 		}
 
-		// Structurally non-selectable rules must not be command-based.
-		// Protected/unknown/measure_only are display-or-guidance-only: they are
-		// never offered as cleanup, so a command there is a rule-authoring error.
-		if !ru.Risk.Selectable() && hasCommand {
+		// Protected/unknown/measure_only are display-or-guidance-only for
+		// automatic commands: a command there is a rule-authoring error.
+		// measure_only is selectable by user choice, but still never runs a
+		// command — only its Guide is shown for manual use.
+		if !ru.Risk.AllowsCommand() && hasCommand {
 			errs = append(errs, ValidationError{RuleID: ru.ID, Field: "command", Msg: fmt.Sprintf("%q-risk rules cannot run commands (they are never selected for cleanup)", ru.Risk)})
 		}
 	}

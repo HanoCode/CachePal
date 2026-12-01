@@ -18,6 +18,8 @@ func autoScanInterval(schedule string) time.Duration {
 		return 24 * time.Hour
 	case "monthly":
 		return 30 * 24 * time.Hour
+	case "every3days":
+		return 3 * 24 * time.Hour
 	default:
 		return 7 * 24 * time.Hour
 	}

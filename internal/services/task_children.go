@@ -2,9 +2,12 @@ package services
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/HanoCode/CachePal/internal/core/identity"
+	"github.com/HanoCode/CachePal/internal/core/rule"
 	"github.com/HanoCode/CachePal/internal/core/scan"
 )
 
@@ -48,9 +51,42 @@ func findCandidate(plan *scan.Plan, ruleID string) *scan.Candidate {
 	return nil
 }
 
-// ListChildren 只读地列出某个规则下每个路径的直接子项。结果同时登记到服务端快照，
-// 之后清理子项键时只接受这里登记过的路径。
-func (t *TaskService) ListChildren(ruleID string) []ChildDTO {
+// listCandidate 返回用于列出子项的最小候选：优先本次扫描的计划；进程重启后
+// 计划为空，回退到启动恢复时缓存的上次扫描结果（含规则路径与风险）。
+func (t *TaskService) listCandidate(ruleID string) *scan.Candidate {
+	if c := findCandidate(t.lastPlan, ruleID); c != nil {
+		return c
+	}
+	for _, src := range t.lastSummary.Sources {
+		for _, item := range src.Items {
+			if item.ID != ruleID {
+				continue
+			}
+			return &scan.Candidate{
+				RuleID: ruleID,
+				Risk:   rule.Risk(item.Risk),
+				Paths:  item.Paths,
+			}
+		}
+	}
+	return nil
+}
+
+// pathWithin reports whether p is root itself or a descendant of root.
+// Both paths are expected to be absolute and cleaned by the caller.
+func pathWithin(root, p string) bool {
+	rel, err := filepath.Rel(root, p)
+	if err != nil {
+		return false
+	}
+	return rel == "." || (!strings.HasPrefix(rel, ".."+string(os.PathSeparator)) && rel != ".." && !filepath.IsAbs(rel))
+}
+
+// ListChildren 只读地列出某个规则下每个路径的直接子项。dirPath 为空时列出每条
+// 候选路径下的一层；非空时只列出该目录下的一层，供明细页逐级下钻。
+// 只有候选根路径或先前登记过的目录子项能被下钻，前端无法凭空指定任意路径。
+// 结果同时登记到服务端快照，之后清理子项键时只接受这里登记过的路径。
+func (t *TaskService) ListChildren(ruleID, dirPath string) []ChildDTO {
 	ctx := t.ctx
 	if ctx == nil {
 		ctx = context.Background()
@@ -58,17 +94,64 @@ func (t *TaskService) ListChildren(ruleID string) []ChildDTO {
 	out := []ChildDTO{}
 
 	t.mu.Lock()
-	cand := findCandidate(t.lastPlan, ruleID)
-	t.mu.Unlock()
+	cand := t.listCandidate(ruleID)
 	if cand == nil {
+		t.mu.Unlock()
 		return out
 	}
+	roots := cand.Paths
+	if dirPath != "" {
+		if !filepath.IsAbs(dirPath) {
+			t.mu.Unlock()
+			return out
+		}
+		clean := filepath.Clean(dirPath)
+		inScope := false
+		for _, root := range cand.Paths {
+			if pathWithin(filepath.Clean(root), clean) {
+				inScope = true
+				break
+			}
+		}
+		// 必须是候选根本身，或先前登记过的目录子项（逐级下钻，不跳跃）。
+		allowed := false
+		if inScope {
+			for _, root := range cand.Paths {
+				if clean == filepath.Clean(root) {
+					allowed = true
+					break
+				}
+			}
+			if !allowed {
+				for _, ref := range t.childRefs {
+					if ref.ruleID == ruleID && ref.child.IsDir && filepath.Clean(ref.child.Path) == clean {
+						allowed = true
+						break
+					}
+				}
+			}
+		}
+		if !allowed {
+			t.mu.Unlock()
+			return out
+		}
+		roots = []string{clean}
+	}
+	t.mu.Unlock()
 
 	policy := newPolicy()
 	seen := map[string]bool{}
 	refs := map[string]childRef{}
-	for _, root := range cand.Paths {
-		kids, err := scan.ListChildren(ctx, policy, root)
+	for _, root := range roots {
+		var kids []scan.Child
+		var err error
+		if cand.Selectable() {
+			kids, err = scan.ListChildren(ctx, policy, root)
+		} else {
+			// 不可清理项仅为展示：跳过模型权重等受保护扩展名过滤，
+			// 路径级保护仍在 scan.ListChildrenForMeasure 内执行。
+			kids, err = scan.ListChildrenForMeasure(ctx, policy, root)
+		}
 		if err != nil {
 			continue
 		}
@@ -119,6 +202,7 @@ func childCandidate(parent scan.Candidate, k scan.Child) scan.Candidate {
 		Identity:    []identity.FileIdentity{k.Identity},
 		Category:    parent.Category,
 		Vendor:      parent.Vendor,
+		Guide:       parent.Guide,
 	}
 }
 

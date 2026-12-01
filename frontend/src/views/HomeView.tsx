@@ -1,4 +1,5 @@
 import { useMemo, type ReactNode } from "react";
+import { useScrollFade } from "@/lib/useScrollFade";
 import {
   Sparkles,
   LayoutDashboard,
@@ -33,6 +34,7 @@ export function HomeView({
   onOpenCommunity: () => void;
   onOpenAbout: () => void;
 }) {
+  const scrollRef = useScrollFade<HTMLDivElement>();
   const t = useT();
   const scanState = useScanStore((s) => s.state);
   const scanning = scanState === "scanning";
@@ -81,7 +83,7 @@ export function HomeView({
   );
 
   return (
-    <div className="flex-1 overflow-auto p-6">
+    <div ref={scrollRef} className="scroll-fade flex-1 overflow-auto p-6">
       {/* 品牌 banner：暖橙渐变（随主题切换），左侧文案 + 右侧三个入口。 */}
       <section
         className="home-rise relative overflow-hidden rounded-[var(--radius-lg)] p-6 text-white shadow-card"

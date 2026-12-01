@@ -25,6 +25,10 @@
     --accent-hover: #cf620a;
     --accent-soft: rgba(232, 114, 12, 0.1);
 
+    /* Dialog header wash — very light brand warmth, no second hue.
+       Derived from semantic tokens so dark theme adapts automatically. */
+    --dialog-warm: color-mix(in srgb, var(--accent) 5%, var(--surface));
+
     /* ── Regenerability (risk) — name matches semantics, per DESIGN.md §2.1. */
     --regenerable: #1a7f37;
     --regenerable-soft: rgba(26, 127, 55, 0.12);

@@ -1,5 +1,7 @@
 import { t } from "@/lib/i18n";
 import { useEffect, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { useScrollFade } from "@/lib/useScrollFade";
 import { AnimatePresence, motion } from "motion/react";
 import { X } from "lucide-react";
 
@@ -20,6 +22,8 @@ export function Modal({
   width?: number;
   children: ReactNode;
 }) {
+  const scrollRef = useScrollFade<HTMLDivElement>();
+
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -29,7 +33,9 @@ export function Modal({
     return () => window.removeEventListener("keydown", onKey);
   }, [open, onClose]);
 
-  return (
+  // Portal 到 body：父级 .scroll-fade 的 mask-image 会限制 fixed 定位，
+  // 不脱离该层时遮罩与弹窗会被裁在内容区。
+  return createPortal(
     <AnimatePresence>
       {open && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-6">
@@ -47,7 +53,8 @@ export function Modal({
             role="dialog"
             aria-modal="true"
             aria-label={label}
-            className="relative max-h-[90vh] w-full overflow-y-auto rounded-xl border border-border bg-surface p-6"
+            ref={scrollRef}
+            className="dialog-surface scroll-fade relative max-h-[90vh] w-full overflow-y-auto rounded-xl border border-border bg-surface p-6"
             style={{ maxWidth: width, boxShadow: "var(--shadow-pop)" }}
             initial={{ opacity: 0, scale: 0.96, y: 12 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
@@ -66,6 +73,7 @@ export function Modal({
           </motion.div>
         </div>
       )}
-    </AnimatePresence>
+    </AnimatePresence>,
+    document.body,
   );
 }

@@ -123,5 +123,42 @@ func Builtins() []Agent {
 			Binaries:    []string{"cursor"},
 			DesktopApps: []string{"/Applications/Cursor.app", "$LOCALAPPDATA/Programs/cursor"},
 		},
+		// Social / download tools. Veto reuses the same process detector so a
+		// running app never has its cache moved out from under it.
+		{
+			ID:          "wechat",
+			Name:        "微信",
+			Processes:   []string{"WeChat", "WeChatAppEx", "wechat"},
+			DesktopApps: []string{"/Applications/WeChat.app"},
+			RuleIDs:     []string{"wechat-cache"},
+		},
+		{
+			ID:          "qq",
+			Name:        "QQ",
+			Processes:   []string{"QQ", "QQHelper"},
+			DesktopApps: []string{"/Applications/QQ.app"},
+			RuleIDs:     []string{"qq-cache"},
+		},
+		{
+			ID:          "dingtalk",
+			Name:        "钉钉",
+			Processes:   []string{"DingTalk", "DingTalkMac"},
+			DesktopApps: []string{"/Applications/DingTalk.app"},
+			RuleIDs:     []string{"dingtalk-cache"},
+		},
+		{
+			ID:          "lark",
+			Name:        "飞书",
+			Processes:   []string{"Lark", "Feishu"},
+			DesktopApps: []string{"/Applications/Lark.app"},
+			RuleIDs:     []string{"lark-cache"},
+		},
+		{
+			ID:          "telegram",
+			Name:        "Telegram",
+			Processes:   []string{"Telegram"},
+			DesktopApps: []string{"/Applications/Telegram.app"},
+			RuleIDs:     []string{"telegram-cache"},
+		},
 	}
 }

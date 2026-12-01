@@ -57,13 +57,85 @@ type Settings struct {
 	AutoStart        bool     `json:"autoStart"`
 	// ScanRoots 扫描范围：盘符或目录列表；为空表示全盘。
 	ScanRoots []string `json:"scanRoots"`
+
+	// 以下字段来自 2026-12-01 集成裁决（temp/cache-cleanup-integration-design.md）。
+	// Cleaning
+	MinItemMB            int      `json:"minItemMB"`
+	MaxItemMB            int      `json:"maxItemMB"`
+	IgnoredRuleIDs       []string `json:"ignoredRuleIds"`
+	HistoryRetentionDays int      `json:"historyRetentionDays"`
+	// ScanHistoryCount 扫描历史保留条数：每次扫描都记录，0 = 不记录。
+	ScanHistoryCount int   `json:"scanHistoryCount"`
+	ShowUnknownItems bool  `json:"showUnknownItems"`
+	TimeBuckets      []int `json:"timeBuckets"`
+	TargetFreeGB     int   `json:"targetFreeGB"`
+
+	// AI tools
+	AgentDeepClean      bool     `json:"agentDeepClean"`
+	AgentRetentionDays  int      `json:"agentRetentionDays"`
+	AgentKeepArchived   bool     `json:"agentKeepArchived"`
+	SkillsManagement    bool     `json:"skillsManagement"`
+	SkillDirs           []string `json:"skillDirs"`
+	SkillIdleWindowDays int      `json:"skillIdleWindowDays"`
+
+	// Space accounting
+	SizeAccounting       string   `json:"sizeAccounting"`
+	SpaceReconcile       bool     `json:"spaceReconcile"`
+	LargeFilesEnabled    bool     `json:"largeFilesEnabled"`
+	LargeFileMinMB       int      `json:"largeFileMinMB"`
+	LargeFilesRoots      []string `json:"largeFilesRoots"`
+	SimilarPhotosEnabled bool     `json:"similarPhotosEnabled"`
+	PhotoSimilarity      float64  `json:"photoSimilarity"`
+	PhotoScanLimit       int      `json:"photoScanLimit"`
+	AppResidueEnabled    bool     `json:"appResidueEnabled"`
+
+	// AI analysis
+	AIExplain   bool   `json:"aiExplain"`
+	AIProvider  string `json:"aiProvider"`
+	AIEndpoint  string `json:"aiEndpoint"`
+	AIModel     string `json:"aiModel"`
+	AITimeoutMs int    `json:"aiTimeoutMs"`
+	AIBatchSize int    `json:"aiBatchSize"`
+
+	// Safety
+	RefCheckEnabled      bool     `json:"refCheckEnabled"`
+	RefCheckScope        string   `json:"refCheckScope"`
+	RefCheckBudgetMs     int      `json:"refCheckBudgetMs"`
+	ProductionGlobs      []string `json:"productionGlobs"`
+	BackupLedgerPath     string   `json:"backupLedgerPath"`
+	CloudSyncProtected   bool     `json:"cloudSyncProtected"`
+	UserDirsProtected    bool     `json:"userDirsProtected"`
+	AllowUserDirsCleanup bool     `json:"allowUserDirsCleanup"`
+	CustomProtectedNames []string `json:"customProtectedNames"`
+	CustomProtectedExts  []string `json:"customProtectedExts"`
+	LinuxTrashBackend    string   `json:"linuxTrashBackend"`
+
+	// Performance
+	PerfGate            bool    `json:"perfGate"`
+	GateMinFreeGBScan   int     `json:"gateMinFreeGBScan"`
+	GateMinFreeGBClean  int     `json:"gateMinFreeGBClean"`
+	GateMaxLoad         float64 `json:"gateMaxLoad"`
+	GateMinMemGB        float64 `json:"gateMinMemGB"`
+	GateBatchSize       int     `json:"gateBatchSize"`
+	GateCheckIntervalMs int     `json:"gateCheckIntervalMs"`
+
+	// Auto clean
+	AutoCleanTime        string `json:"autoCleanTime"`
+	AutoCleanRiskMax     string `json:"autoCleanRiskMax"`
+	AutoCleanRequireIdle bool   `json:"autoCleanRequireIdle"`
+
+	// Policy budget
+	PolicyMaxItems     int `json:"policyMaxItems"`
+	PolicyMaxBytesMB   int `json:"policyMaxBytesMB"`
+	PolicyMaxSensitive int `json:"policyMaxSensitive"`
+
 	// SettingsVersion 用于一次性迁移旧版设置，不暴露给前端。
 	SettingsVersion int `json:"settingsVersion"`
 }
 
-// defaultScanCategories 是默认勾选的扫描分类：覆盖核心可再生缓存与自定义
-// 规则所在的 other；不含需要管理员权限的 system 分类。
-var defaultScanCategories = []string{"agent", "devtool", "devenv", "browser", "other"}
+// defaultScanCategories 是默认勾选的扫描分类：仅 AI Agent 与开发工具。
+// 其余分类（开发环境、浏览器、系统、其他）默认关闭，用户可在设置中勾选。
+var defaultScanCategories = []string{"agent", "devtool"}
 
 // legacyScanCategories 是旧版全选默认值；加载旧配置时迁移为上面的默认集合。
 var legacyScanCategories = []string{"agent", "devtool", "devenv", "browser", "system", "other"}
@@ -106,7 +178,69 @@ func (s *SettingsService) DefaultSettings() Settings {
 		ScanCategories:     append([]string{}, defaultScanCategories...),
 		ScanRoots:          []string{},
 		AutoCheckUpdates:   true,
-		SettingsVersion:    2,
+
+		MinItemMB:            0,
+		MaxItemMB:            0,
+		IgnoredRuleIDs:       []string{},
+		HistoryRetentionDays: 90,
+		ScanHistoryCount:     5,
+		ShowUnknownItems:     true,
+		TimeBuckets:          []int{0, 1, 3, 7, 14, 30, 90, 180, 365},
+		TargetFreeGB:         0,
+
+		AgentDeepClean:      false,
+		AgentRetentionDays:  30,
+		AgentKeepArchived:   true,
+		SkillsManagement:    true,
+		SkillDirs:           []string{"~/.agents/skills", "~/.claude/skills", "~/.codex/skills", "~/.config/opencode/skills", "~/.workbuddy/skills"},
+		SkillIdleWindowDays: 14,
+
+		SizeAccounting:       "reclaimable",
+		SpaceReconcile:       true,
+		LargeFilesEnabled:    false,
+		LargeFileMinMB:       100,
+		LargeFilesRoots:      []string{},
+		SimilarPhotosEnabled: false,
+		PhotoSimilarity:      0.92,
+		PhotoScanLimit:       5000,
+		AppResidueEnabled:    false,
+
+		AIExplain:   false,
+		AIProvider:  "ollama",
+		AIEndpoint:  "http://127.0.0.1:11434",
+		AIModel:     "",
+		AITimeoutMs: 5000,
+		AIBatchSize: 20,
+
+		RefCheckEnabled:      true,
+		RefCheckScope:        "project",
+		RefCheckBudgetMs:     2000,
+		ProductionGlobs:      []string{},
+		BackupLedgerPath:     "~/.cachepal/backup-ledger.json",
+		CloudSyncProtected:   true,
+		UserDirsProtected:    true,
+		AllowUserDirsCleanup: false,
+		CustomProtectedNames: []string{},
+		CustomProtectedExts:  []string{},
+		LinuxTrashBackend:    "auto",
+
+		PerfGate:            true,
+		GateMinFreeGBScan:   5,
+		GateMinFreeGBClean:  2,
+		GateMaxLoad:         4.0,
+		GateMinMemGB:        1.0,
+		GateBatchSize:       50,
+		GateCheckIntervalMs: 1000,
+
+		AutoCleanTime:        "03:00",
+		AutoCleanRiskMax:     "safe",
+		AutoCleanRequireIdle: true,
+
+		PolicyMaxItems:     0,
+		PolicyMaxBytesMB:   0,
+		PolicyMaxSensitive: 0,
+
+		SettingsVersion: 2,
 	}
 }
 
