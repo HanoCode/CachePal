@@ -108,12 +108,15 @@ type Settings struct {
 	SysmaintSlim      bool `json:"sysmaintSlim"`
 
 	// AI analysis
-	AIExplain   bool   `json:"aiExplain"`
-	AIProvider  string `json:"aiProvider"`
-	AIEndpoint  string `json:"aiEndpoint"`
-	AIModel     string `json:"aiModel"`
-	AITimeoutMs int    `json:"aiTimeoutMs"`
-	AIBatchSize int    `json:"aiBatchSize"`
+	AIExplain      bool    `json:"aiExplain"`
+	AIProvider     string  `json:"aiProvider"` // ollama | openai-compatible
+	AIEndpoint     string  `json:"aiEndpoint"`
+	AIModel        string  `json:"aiModel"`
+	AIAPIKey       string  `json:"aiApiKey"`      // 用户提供的 API Key，仅发送到配置的 endpoint
+	AITemperature  float64 `json:"aiTemperature"` // 0-2，默认 0.2（解释类任务低温更稳定）
+	AIMaxTokens    int     `json:"aiMaxTokens"`   // 单次响应上限，默认 512
+	AITimeoutMs    int     `json:"aiTimeoutMs"`
+	AIBatchSize    int     `json:"aiBatchSize"`
 
 	// Safety
 	RefCheckEnabled      bool     `json:"refCheckEnabled"`
@@ -238,12 +241,15 @@ func (s *SettingsService) DefaultSettings() Settings {
 		SysmaintRegistry:  false,
 		SysmaintSlim:      false,
 
-		AIExplain:   false,
-		AIProvider:  "ollama",
-		AIEndpoint:  "http://127.0.0.1:11434",
-		AIModel:     "",
-		AITimeoutMs: 5000,
-		AIBatchSize: 20,
+		AIExplain:     false,
+		AIProvider:    "ollama",
+		AIEndpoint:    "http://127.0.0.1:11434",
+		AIModel:       "",
+		AIAPIKey:      "",
+		AITemperature: 0.2,
+		AIMaxTokens:   512,
+		AITimeoutMs:   8000,
+		AIBatchSize:   20,
 
 		RefCheckEnabled:      true,
 		RefCheckScope:        "project",

@@ -329,6 +329,7 @@ func (s *Scanner) measureRule(ctx context.Context, r *rule.Rule, home string) (C
 		ItemCount:         count,
 		Regenerable:       r.Regenerable,
 		Impact:            r.Impact,
+		ImpactWarning:     r.ImpactWarning,
 		RebuildCost:       r.RebuildCost,
 		RebuildCostNote:   r.RebuildCostNote,
 		RequiresNetwork:   r.RequiresNetwork,

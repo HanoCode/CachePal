@@ -84,6 +84,15 @@ func (s *UninstallService) ServiceStartup(ctx context.Context, _ application.Ser
 }
 
 // List 返回已安装应用清单（含预发现残留与保护标记）。
+// IgnoreOrphan 将应用的 bundle ID 添加到“始终忽略”列表。
+// 被忽略的应用在后续残留扫描中自动跳过。对应 PureMac ignoredOrphansKey 模式。
+func (s *UninstallService) IgnoreOrphan(bundleID string) bool {
+	if s.Settings == nil || !SettingBool(s.Settings, "sysmaintUninstall") {
+		return false
+	}
+	return uninstall.MarkIgnoredOrphan(bundleID)
+}
+
 func (s *UninstallService) List() AppListDTO {
 	if s.Settings == nil || !SettingBool(s.Settings, "sysmaintUninstall") {
 		return AppListDTO{Denied: true}

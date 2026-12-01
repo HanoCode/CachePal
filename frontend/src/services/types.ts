@@ -36,6 +36,10 @@ export interface Explanation {
   risk: string;
   keepImpact: string;
   source: "rule" | "ai";
+  /** AI 解释状态：ok/rule_fallback/not_configured/timeout/quota/connection/invalid_response/empty_response/cancelled/unknown */
+  aiStatus?: string;
+  /** AI 解释错误信息（简短、安全可展示） */
+  aiError?: string;
 }
 
 export interface CacheItem {
@@ -52,6 +56,8 @@ export interface CacheItem {
   regenerability: Regenerability;
   /** Human explanation of what deleting does — the trust builder (§5.2). */
   deleteEffect: string;
+  /** Stronger warning shown before clean confirmation when present. */
+  impactWarning?: string;
   /** The raw core 7-level risk label, shown in the detail panel. */
   risk?: string;
   /** Whether the user may toggle this item at all (core enforces). */
@@ -62,6 +68,10 @@ export interface CacheItem {
   guide?: string[];
   /** 四要素说明（展示用，不影响风险/勾选）。 */
   explanation?: Explanation;
+  /** AI 解释状态：ok/rule_fallback/not_configured/timeout/quota/connection/invalid_response/empty_response/cancelled/unknown */
+  aiStatus?: string;
+  /** AI 解释错误信息（简短、安全可展示） */
+  aiError?: string;
   /** 24h 内有修改：默认不勾选，但仍可选。 */
   needsReview?: boolean;
   /** 结构化影响元数据（design-baseline §2.2）；全部可选，缺省回退 deleteEffect。 */
@@ -328,9 +338,12 @@ export interface Settings {
 
   // AI analysis（默认关；启用后 provider 默认 ollama，不是 rule）
   aiExplain: boolean;
-  aiProvider: "ollama" | "rule" | "openai-compatible";
+  aiProvider: "ollama" | "openai-compatible";
   aiEndpoint: string;
   aiModel: string;
+  aiAPIKey: string; // 用户提供的 API Key，仅发送到配置的 endpoint
+  aiTemperature: number; // 0-2，默认 0.2
+  aiMaxTokens: number; // 单次响应上限，默认 512
   aiTimeoutMs: number;
   aiBatchSize: number;
 

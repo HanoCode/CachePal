@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"time"
 
@@ -42,6 +43,12 @@ func Main(args []string) int {
 		return cmdScan(args[1:])
 	case "clean":
 		return cmdClean(args[1:])
+	case "plan":
+		return cmdPlan(args[1:])
+	case "history":
+		return cmdHistory(args[1:])
+	case "undo":
+		return cmdUndo(args[1:])
 	case "skills":
 		return cmdSkills(args[1:])
 	case "schema":
@@ -62,7 +69,10 @@ func usage() int {
 
 Usage:
   cachepal scan [--scope 盘符或目录,...]  只读扫描，输出候选 JSON（范围缺省读取设置）
+  cachepal plan [--scope 盘符或目录,...]  输出执行计划 JSON（只读，供 clean 前决策）
   cachepal clean --ids a,b --yes  清理指定规则（--yes 才真正执行）
+  cachepal history                输出历次扫描摘要与待恢复清理任务（JSON）
+  cachepal undo <task-id> [--yes]  撤销一次崩溃中断的清理（缺省 dry-run）
   cachepal skills list [--dirs a,b]  列出各 AI 工具技能目录中的技能（只读）
   cachepal skills trash --paths p1,p2 --yes  把技能移入系统回收站（--yes 才真正执行）
   cachepal schema                 输出命令面 schema
@@ -232,7 +242,10 @@ func cmdSchema() int {
 		"version": Version,
 		"commands": []map[string]any{
 			{"name": "scan", "args": []string{"--scope <盘符或目录，逗号分隔>", "--size-gt <MB>", "--size-lt <MB>"}, "desc": "只读扫描，输出候选 JSON；范围缺省读取设置；size 参数按大小筛选"},
+			{"name": "plan", "args": []string{"--scope <盘符或目录，逗号分隔>", "--home <目录>"}, "desc": "输出执行计划 JSON（带 selected/selectable 与路径明细）；只读，永不删除；供 clean --ids 前决策"},
 			{"name": "clean", "args": []string{"--ids <a,b>", "--yes", "--confirm-measure", "--scope <盘符或目录，逗号分隔>"}, "desc": "清理指定规则；缺省 dry-run；measure_only 需 --confirm-measure 二次确认；范围缺省读取设置"},
+			{"name": "history", "args": []string{}, "desc": "输出跨进程持久化的运行事实：历次扫描摘要 + 待恢复清理任务（崩溃恢复台账）"},
+			{"name": "undo", "args": []string{"<task-id>", "--yes"}, "desc": "撤销一次清理（从崩溃恢复台账还原回收站条目）；缺省 dry-run；删除路径唯一，复用 Executor.Undo"},
 			{"name": "skills list", "args": []string{"--dirs <目录，逗号分隔>", "--home <目录>"}, "desc": "列出各 AI 工具技能目录中的技能；--dirs 缺省读取设置"},
 			{"name": "skills trash", "args": []string{"--paths <路径，逗号分隔>", "--yes"}, "desc": "把技能移入系统回收站；缺省 dry-run；只接受技能清单中的条目"},
 			{"name": "schema", "args": []string{}, "desc": "输出本 schema"},
@@ -466,4 +479,340 @@ func splitCSV(s string) []string {
 		out = append(out, cur)
 	}
 	return out
+}
+
+// ---------- plan / history / undo ----------
+
+// planOutput 是 plan 命令的 JSON 输出：与 scan 相同的候选信息，但定位为
+// 「执行前预览」——供脚本在 clean --yes 前确认将要发生什么。
+type planOutput struct {
+	Scope     []string         `json:"scope"`
+	ScannedAt string           `json:"scannedAt"`
+	Plan      []planItemOutput `json:"plan"`
+	// TotalBytes 是默认勾选候选的体积合计（与 scan 的口径一致）。
+	TotalBytes int64 `json:"totalBytes"`
+	// TotalAllBytes 是全部候选（含未默认勾选）的体积合计，供脚本评估上限。
+	TotalAllBytes int64 `json:"totalAllBytes"`
+	// TotalSelected 是默认勾选的候选数。
+	TotalSelected int `json:"totalSelected"`
+}
+
+// planItemOutput 是计划中的一条：只保留决策所需的最小字段
+// （规则、风险、默认勾选、大小、路径），不含解释文案。
+type planItemOutput struct {
+	RuleID     string   `json:"ruleId"`
+	Name       string   `json:"name"`
+	Risk       string   `json:"risk"`
+	Kind       string   `json:"kind"`
+	Selected   bool     `json:"selected"`
+	Selectable bool     `json:"selectable"`
+	SizeBytes  int64    `json:"sizeBytes"`
+	ItemCount  int      `json:"itemCount"`
+	Paths      []string `json:"paths"`
+}
+
+// cmdPlan 输出执行计划（只读，永不删除）。与 scan 的区别：plan 是给
+// 「自动化管线」用的决策视图 —— 带 selected/selectable 与路径明细，
+// 供脚本或 AI 决定下一步 clean --ids 传什么；scan 面向人类排查。
+func cmdPlan(args []string) int {
+	fs := flag.NewFlagSet("plan", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	home := fs.String("home", "", "以该目录作为用户主目录（测试/CI 用）")
+	scopeFlag := fs.String("scope", "", "扫描范围，盘符或目录，逗号分隔；缺省读取设置，设置也为空则全盘")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if fs.NArg() > 0 {
+		fmt.Fprintf(os.Stderr, "cachepal plan: 未知参数 %q\n", fs.Arg(0))
+		return 2
+	}
+
+	e, err := newEngine()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "cachepal: %v\n", err)
+		return 4
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	roots := resolveScope(*scopeFlag)
+	plan, err := scan.New(e.reg, e.policy, pickHome(*home)).WithScope(roots).Scan(ctx)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "cachepal: 扫描失败: %v\n", err)
+		return 4
+	}
+
+	items := make([]planItemOutput, 0, len(plan.Candidates))
+	for _, c := range plan.Candidates {
+		items = append(items, planItemOutput{
+			RuleID:     c.RuleID,
+			Name:       c.Name,
+			Risk:       string(c.Risk),
+			Kind:       string(c.Kind),
+			Selected:   c.Selected,
+			Selectable: c.Selectable(),
+			SizeBytes:  c.SizeBytes,
+			ItemCount:  c.ItemCount,
+			Paths:      c.Paths,
+		})
+	}
+	var totalAll int64
+	for _, c := range plan.Candidates {
+		totalAll += c.SizeBytes
+	}
+	return emit(planOutput{
+		Scope:         roots,
+		ScannedAt:     time.Now().UTC().Format(time.RFC3339),
+		Plan:          items,
+		TotalBytes:    plan.TotalBytes,
+		TotalAllBytes: totalAll,
+		TotalSelected: plan.TotalSelected,
+	})
+}
+
+// historyOutput 是 history 命令的 JSON 输出。清理运行历史只存在于 GUI 进程
+// 内存中（跨进程不可读），这里输出两份跨进程持久化的事实：
+//  1. scan-history.json —— 历次扫描摘要（GUI 与 CLI 共享）
+//  2. journals/*.json 中仍在运行中的台账 —— 崩溃后待恢复的清理任务
+type historyOutput struct {
+	Scans   []historyScanOutput  `json:"scans"`
+	Pending []historyPendingItem `json:"pending"`
+}
+
+// historyScanOutput 是一次已完成扫描的摘要。
+type historyScanOutput struct {
+	StartedAt        string `json:"startedAt"`
+	DurationMs       int64  `json:"durationMs"`
+	SourceCount      int    `json:"sourceCount"`
+	ItemCount        int    `json:"itemCount"`
+	ReclaimableBytes int64  `json:"reclaimableBytes"`
+}
+
+// historyPendingItem 是一次待恢复清理的预览（崩溃恢复台账）。
+type historyPendingItem struct {
+	TaskID         string `json:"taskId"`
+	StartedAt      string `json:"startedAt"`
+	Method         string `json:"method"`
+	MovedCount     int    `json:"movedCount"`
+	UncertainCount int    `json:"uncertainCount"`
+	TotalCount     int    `json:"totalCount"`
+}
+
+// journalDir 返回崩溃恢复台账目录。必须与 services.cleanJournalDir 完全一致
+// （homeDir 基准的 ~/.cachepal/journals，不走 UserConfigDir）——GUI 写、CLI 读，
+// 两个目录会让崩溃恢复在 CLI 侧永远看不到 GUI 留下的台账。
+func journalDir() string {
+	home, _ := os.UserHomeDir()
+	if home == "" {
+		return ""
+	}
+	return filepath.Join(home, ".cachepal", "journals")
+}
+
+// scanHistoryFile 是持久化扫描历史文件名（与 services 层同名常量保持一致）。
+const scanHistoryFile = "scan-history.json"
+
+// scanHistoryPath 解析扫描历史文件路径，与 services 层 scanHistoryPath 同序：
+// 先 UserConfigDir，再 ~/.cachepal。GUI 与 CLI 必须读同一份文件。
+func scanHistoryPath() string {
+	if cfgDir, err := os.UserConfigDir(); err == nil && cfgDir != "" {
+		return filepath.Join(cfgDir, "CachePal", scanHistoryFile)
+	}
+	home, _ := os.UserHomeDir()
+	if home == "" {
+		return ""
+	}
+	return filepath.Join(home, ".cachepal", scanHistoryFile)
+}
+
+// loadScanHistoryFile 读取持久化扫描历史。文件不存在或损坏时返回空（只读事实）。
+func loadScanHistoryFile() []historyScanOutput {
+	// 无文件或损坏时返回空数组（而非 null）：JSON 消费方按数组遍历，null 会崩。
+	out := make([]historyScanOutput, 0)
+	raw, err := os.ReadFile(scanHistoryPath())
+	if err != nil {
+		return out
+	}
+	// 直接复用 services 层的 DTO 结构（字段与 GUI 完全一致）。
+	var list []struct {
+		StartedAt        string `json:"startedAt"`
+		DurationMs       int64  `json:"durationMs"`
+		SourceCount      int    `json:"sourceCount"`
+		ItemCount        int    `json:"itemCount"`
+		ReclaimableBytes int64  `json:"reclaimableBytes"`
+	}
+	if err := json.Unmarshal(raw, &list); err != nil {
+		return out
+	}
+	for _, e := range list {
+		out = append(out, historyScanOutput{
+			StartedAt:        e.StartedAt,
+			DurationMs:       e.DurationMs,
+			SourceCount:      e.SourceCount,
+			ItemCount:        e.ItemCount,
+			ReclaimableBytes: e.ReclaimableBytes,
+		})
+	}
+	return out
+}
+
+// listPendingJournals 扫描台账目录中仍在运行中的台账（按开始时间升序）。
+// 与 services.listPendingJournals 同语义，但独立实现——CLI 不依赖 Wails 服务层。
+func listPendingJournals() []*clean.Journal {
+	dir := journalDir()
+	if dir == "" {
+		return nil
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var pending []*clean.Journal
+	for _, e := range entries {
+		if e.IsDir() || filepath.Ext(e.Name()) != ".json" {
+			continue
+		}
+		j, err := clean.LoadJournal(filepath.Join(dir, e.Name()))
+		if err != nil || j == nil || j.Status != clean.JournalRunning {
+			continue
+		}
+		pending = append(pending, j)
+	}
+	sort.Slice(pending, func(i, k int) bool {
+		return pending[i].StartedAt < pending[k].StartedAt
+	})
+	return pending
+}
+
+func cmdHistory(args []string) int {
+	fs := flag.NewFlagSet("history", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if fs.NArg() > 0 {
+		fmt.Fprintf(os.Stderr, "cachepal history: 未知参数 %q\n", fs.Arg(0))
+		return 2
+	}
+
+	out := historyOutput{
+		Scans:   loadScanHistoryFile(),
+		Pending: []historyPendingItem{},
+	}
+	for _, j := range listPendingJournals() {
+		out.Pending = append(out.Pending, historyPendingItem{
+			TaskID:         j.TaskID,
+			StartedAt:      j.StartedAt,
+			Method:         j.Method,
+			MovedCount:     len(j.MovedEntries()),
+			UncertainCount: j.UncertainEntries(),
+			TotalCount:     len(j.Entries),
+		})
+	}
+	return emit(out)
+}
+
+// undoOutput 是 undo 命令的 JSON 输出。
+type undoOutput struct {
+	TaskID  string `json:"taskId"`
+	Success bool   `json:"success"`
+	// Restored / Missing / Failed 来自 Executor.Undo 的报告。
+	Restored int `json:"restored"`
+	Missing  int `json:"missing"`
+	Failed   int `json:"failed"`
+	// UncertainCount 是「执行意图已登记但没有移动结果」的项数，需要用户自行核对回收站。
+	UncertainCount int    `json:"uncertainCount,omitempty"`
+	Note           string `json:"note,omitempty"`
+}
+
+// cmdUndo 撤销一次清理。task-id 来自 plan/history 的 pending 列表（崩溃恢复台账），
+// 或 GUI 历史中展示的任务 ID。恢复只走 Executor.Undo（删除路径唯一原则）：
+// 把台账中已移入回收站的条目还原到原位置；永久删除项记为 Missing，不做补救。
+//
+// 与 GUI 的 RecoverPending 相同语义，但只处理指定 taskID，不批量。
+func cmdUndo(args []string) int {
+	// task-id 可能出现在 flags 之前（cachepal undo <id> --yes）；标准库 flag
+	// 在首个位置参数处停止解析，因此先手提 --home/--yes，其余交给 fs 校验。
+	var homeFlag string
+	var yesFlag bool
+	var positional []string
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--home":
+			if i+1 >= len(args) {
+				fmt.Fprintln(os.Stderr, "cachepal undo: --home 需要目录参数")
+				return 2
+			}
+			homeFlag = args[i+1]
+			i++
+		case "--yes":
+			yesFlag = true
+		default:
+			positional = append(positional, args[i])
+		}
+	}
+	fs := flag.NewFlagSet("undo", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	home := fs.String("home", "", "以该目录作为用户主目录（测试/CI 用）")
+	yes := fs.Bool("yes", false, "真正执行撤销；缺省为 dry-run（只预览将恢复什么）")
+	if err := fs.Parse(nil); err != nil {
+		return 2
+	}
+	*home = homeFlag
+	*yes = yesFlag
+	if len(positional) != 1 {
+		fmt.Fprintln(os.Stderr, "cachepal undo: 需要 <task-id> 参数")
+		return 2
+	}
+	taskID := positional[0]
+
+	// 读取台账（按 --home 覆盖定位；目录约定与 services.cleanJournalDir 一致）。
+	dir := journalDir()
+	if *home != "" {
+		dir = filepath.Join(*home, ".cachepal", "journals")
+	}
+	j, err := clean.LoadJournal(filepath.Join(dir, taskID+".json"))
+	if err != nil || j == nil {
+		fmt.Fprintf(os.Stderr, "cachepal undo: 任务 %q 不存在或台账损坏\n", taskID)
+		return 1
+	}
+
+	moved := j.MovedEntries()
+	uncertain := j.UncertainEntries()
+	out := undoOutput{
+		TaskID:         taskID,
+		UncertainCount: uncertain,
+	}
+	if len(moved) == 0 {
+		out.Note = "台账中没有已移入回收站的条目，无需恢复"
+		// 空台账直接清理掉，避免永远留在 pending 列表。
+		if *yes {
+			_ = clean.DiscardJournal(filepath.Join(dir, taskID+".json"))
+		}
+		return emit(out)
+	}
+
+	if !*yes {
+		out.Note = fmt.Sprintf("dry-run：将恢复 %d 个条目（加 --yes 执行）", len(moved))
+		return emit(out)
+	}
+
+	e, err := newEngine()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "cachepal: %v\n", err)
+		return 4
+	}
+	rep := e.executor.Undo([]clean.Result{{Moved: moved}})
+	out.Restored = len(rep.Restored)
+	out.Missing = len(rep.Missing)
+	out.Failed = len(rep.Failed)
+	out.Success = out.Failed == 0
+
+	// 与 GUI 同语义：恢复后清除台账。失败项保留台账供再次尝试。
+	if out.Success {
+		_ = clean.DiscardJournal(filepath.Join(dir, taskID+".json"))
+	} else {
+		out.Note = "部分条目恢复失败，台账保留以供重试"
+	}
+	return emit(out)
 }

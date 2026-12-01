@@ -571,6 +571,7 @@ export function App() {
       kind: CacheItem["kind"];
       regenerability: CacheItem["regenerability"];
       risk?: string;
+      impactWarning?: string;
       rebuildCost?: string;
       rebuildCostNote?: string;
       requiresNetwork?: boolean;
@@ -593,6 +594,7 @@ export function App() {
           kind: parent.kind,
           regenerability: parent.regenerability,
           risk: parent.risk,
+          impactWarning: parent.impactWarning,
           rebuildCost: parent.rebuildCost,
           rebuildCostNote: parent.rebuildCostNote,
           requiresNetwork: parent.requiresNetwork,
@@ -611,6 +613,7 @@ export function App() {
           kind: item.kind,
           regenerability: item.regenerability,
           risk: item.risk,
+          impactWarning: item.impactWarning,
           rebuildCost: item.rebuildCost,
           rebuildCostNote: item.rebuildCostNote,
           requiresNetwork: item.requiresNetwork,
@@ -942,7 +945,7 @@ export function App() {
               <TypePill value={item.kind} />
               <RegenerabilityPill value={item.regenerability} />
             </div>
-            {(item.rebuildCost || item.requiresNetwork || item.shared || item.affectsLoginState || item.postCleanHint) && (
+            {(item.rebuildCost || item.requiresNetwork || item.shared || item.affectsLoginState || item.postCleanHint || item.impactWarning) && (
               <div className="mt-2 space-y-0.5 rounded-md bg-muted/50 px-2 py-1.5 text-xs text-muted-foreground">
                 {item.rebuildCost && (
                   <div>
@@ -957,6 +960,7 @@ export function App() {
                 {item.shared && <div>{t("与其他工具共享，实际释放空间可能小于显示值")}</div>}
                 {item.affectsLoginState && <div>{t("可能影响登录态")}</div>}
                 {item.postCleanHint && <div>{t("重建提示：{hint}", { hint: item.postCleanHint })}</div>}
+                {item.impactWarning && <div>{t("清理后果：{warning}", { warning: item.impactWarning })}</div>}
               </div>
             )}
           </div>

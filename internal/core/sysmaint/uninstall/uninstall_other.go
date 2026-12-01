@@ -22,3 +22,6 @@ func StatSize(path string) int64 { return 0 }
 
 // SiblingInstallExists 恒假。
 func SiblingInstallExists(bundleID, excluding string) bool { return false }
+
+// MarkIgnoredOrphan 在非 macOS 平台为 no-op。
+func MarkIgnoredOrphan(bundleID string) bool { return false }

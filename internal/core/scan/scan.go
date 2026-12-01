@@ -30,6 +30,9 @@ type Candidate struct {
 	Regenerable bool `json:"regenerable"`
 	// Impact is the human-readable explanation shown in the UI.
 	Impact string `json:"impact"`
+	// ImpactWarning 当用户选中该条目时将显示的警告/后果描述。
+	// 当 ImpactWarning 非空时，UI 将在清理确认前显示该警告块。
+	ImpactWarning string `json:"impactWarning,omitempty"`
 	// Structured impact metadata from the rule (design-baseline §2.2).
 	// All optional; the UI falls back to Impact when unset.
 	RebuildCost       string `json:"rebuildCost,omitempty"`

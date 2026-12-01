@@ -27,32 +27,62 @@ type Explanation struct {
 	Source     string `json:"source"` // "rule" | "ai"
 }
 
-// Meta is the only information sent to an AI provider. Never include file
-// content, snippets, or paths of unrelated files.
-type Meta struct {
-	Name      string
-	Kind      string
-	Risk      string
-	Category  string
-	SizeMB    int64
-	ItemCount int
-	Impact    string
-	AgeDays   int64
+// Status describes the outcome of an AI explanation attempt.
+type Status string
+
+const (
+	StatusOK              Status = "ok"
+	StatusRuleFallback    Status = "rule_fallback"
+	StatusNotConfigured   Status = "not_configured"
+	StatusTimeout         Status = "timeout"
+	StatusQuota           Status = "quota"
+	StatusConnection      Status = "connection"
+	StatusInvalidResponse Status = "invalid_response"
+	StatusEmptyResponse   Status = "empty_response"
+	StatusCancelled       Status = "cancelled"
+	StatusUnknown         Status = "unknown"
+)
+
+// Result is the outcome of an AI explanation attempt, including status for UI.
+type Result struct {
+	Explanation Explanation
+	Status      Status
+	Err         string // short, non-sensitive; safe for display
+}
+
+// AiExplainContext is the only information sent to an AI provider.
+// It is metadata-only: fields come from core scan/rule results and MUST NOT
+// include file contents, code snippets, raw paths, or any executable payload.
+// Frontend must not supplement this context with filesystem facts.
+//
+// Alias Meta is kept for backward compatibility within the explain package.
+type AiExplainContext struct {
+	Name      string `json:"name"`
+	Kind      string `json:"kind"`
+	Risk      string `json:"risk"`
+	Category  string `json:"category"`
+	SizeMB    int64  `json:"sizeMB"`
+	ItemCount int    `json:"itemCount"`
+	Impact    string `json:"impact"`
+	AgeDays   int64  `json:"ageDays"`
 
 	// Structured impact metadata (design-baseline §2.2). All are metadata —
 	// never file contents — so they are safe to include in AI prompts.
-	RebuildCost       string
-	RebuildCostNote   string
-	RequiresNetwork   bool
-	Shared            bool
-	AffectsLoginState bool
-	PostCleanHint     string
+	RebuildCost       string `json:"rebuildCost,omitempty"`
+	RebuildCostNote   string `json:"rebuildCostNote,omitempty"`
+	RequiresNetwork   bool   `json:"requiresNetwork,omitempty"`
+	Shared            bool   `json:"shared,omitempty"`
+	AffectsLoginState bool   `json:"affectsLoginState,omitempty"`
+	PostCleanHint     string `json:"postCleanHint,omitempty"`
 }
+
+// Meta is an alias for AiExplainContext. Prefer AiExplainContext in new code.
+type Meta = AiExplainContext
 
 // FromRule builds the rule-based fallback. It reuses the rule's Impact text
 // as the "keep impact" so every builtin rule gets a four-part explanation
 // without editing 90 TOML files.
-func FromRule(m Meta) Explanation {
+func FromRule(m AiExplainContext) Explanation {
 	what := fmt.Sprintf("%s（%s）", m.Name, kindLabel(m.Kind))
 	purpose := "应用运行时生成的缓存或本地数据。"
 	switch m.Kind {
@@ -130,14 +160,17 @@ func kindLabel(kind string) string {
 	}
 }
 
-// Client calls a local model to enrich explanations. It is read-only and
-// sends metadata only. On any error it returns ok=false so callers can use
+// Client calls a local or remote model to enrich explanations. It is read-only
+// and sends metadata only. On any error it returns ok=false so callers can use
 // the rule-based text.
 type Client struct {
-	Provider string // ollama | openai-compatible
-	Endpoint string
-	Model    string
-	Timeout  time.Duration
+	Provider    string // ollama | openai-compatible
+	Endpoint    string
+	Model       string
+	APIKey      string // 可选；仅发送到用户配置的 endpoint
+	Temperature float64
+	MaxTokens   int
+	Timeout     time.Duration
 }
 
 // Explain asks the local model for four short plain-text fields. Output is
@@ -146,25 +179,46 @@ func (c *Client) Explain(ctx context.Context, m Meta) (Explanation, bool) {
 	if c == nil || c.Model == "" {
 		return Explanation{}, false
 	}
-	if c.Timeout <= 0 {
-		c.Timeout = 5 * time.Second
+	timeout := c.Timeout
+	if timeout <= 0 {
+		timeout = 8 * time.Second
 	}
-	ctx, cancel := context.WithTimeout(ctx, c.Timeout)
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	prompt := FourPart.Prompt(m)
+	maxTokens := c.MaxTokens
+	if maxTokens <= 0 {
+		maxTokens = 512
+	}
+	temperature := c.Temperature
+	if temperature < 0 {
+		temperature = 0.2
+	}
 
 	var payload []byte
 	var err error
 	switch c.Provider {
 	case "openai-compatible":
 		body := map[string]any{
-			"model": c.Model, "stream": false,
-			"messages": []map[string]string{{"role": "user", "content": prompt}},
+			"model":       c.Model,
+			"stream":      false,
+			"temperature": temperature,
+			"max_tokens":  maxTokens,
+			"messages": []map[string]string{
+				{"role": "system", "content": "你是 CachePal 的缓存解释助手。只解释事实、风险和保留影响，不给清理建议，不输出可执行命令。"},
+				{"role": "user", "content": prompt},
+			},
 		}
 		payload, err = json.Marshal(body)
 	default: // ollama
-		body := map[string]any{"model": c.Model, "prompt": prompt, "stream": false, "format": "json"}
+		body := map[string]any{
+			"model":   c.Model,
+			"prompt":  prompt,
+			"stream":  false,
+			"format":  "json",
+			"options": map[string]any{"temperature": temperature, "num_predict": maxTokens},
+		}
 		payload, err = json.Marshal(body)
 	}
 	if err != nil {
@@ -181,6 +235,9 @@ func (c *Client) Explain(ctx context.Context, m Meta) (Explanation, bool) {
 		return Explanation{}, false
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if strings.TrimSpace(c.APIKey) != "" {
+		req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(c.APIKey))
+	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return Explanation{}, false

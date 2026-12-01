@@ -33,6 +33,7 @@ type ItemDTO struct {
 	ItemCount       int      `json:"itemCount"`
 	LastUsedDaysAgo int64    `json:"lastUsedDaysAgo"` // -1 = unknown
 	Impact          string   `json:"impact"`
+	ImpactWarning   string   `json:"impactWarning,omitempty"`
 	Paths           []string `json:"paths"`
 	// Structured impact metadata (design-baseline §2.2). Optional.
 	RebuildCost       string `json:"rebuildCost,omitempty"`
@@ -51,6 +52,12 @@ type ItemDTO struct {
 	BackupHint string `json:"backupHint,omitempty"`
 	// Explanation 是四要素说明（是什么/用途/风险/不删影响），仅供展示。
 	Explanation *explain.Explanation `json:"explanation,omitempty"`
+	// AIStatus 是 AI 解释状态：ok/rule_fallback/not_configured/timeout/
+	// quota/connection/invalid_response/empty_response/cancelled/unknown。
+	// 前端据此区分失败态；空值表示未尝试 AI。
+	AIStatus string `json:"aiStatus,omitempty"`
+	// AIError 是可展示的简短错误原因（不含敏感信息）。
+	AIError string `json:"aiError,omitempty"`
 }
 
 // Regenerability is the frontend's single delete-risk axis: regenerable (auto
@@ -222,6 +229,7 @@ func toSummary(plan *scan.Plan, scannedAt string) SummaryDTO {
 			ItemCount:         c.ItemCount,
 			LastUsedDaysAgo:   c.NewestDaysAgo,
 			Impact:            c.Impact,
+			ImpactWarning:     c.ImpactWarning,
 			Paths:             c.Paths,
 			RebuildCost:       c.RebuildCost,
 			RebuildCostNote:   c.RebuildCostNote,

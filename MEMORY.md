@@ -1,0 +1,1 @@
+- [Design implementation plan](memory/design-implementation-plan.md) — Tracks P0-P3 implementation status against cache-cleanup-integration-design.md

@@ -156,16 +156,20 @@ SenseScrub 最聪明的设计，CachePal 应直接采纳：
 ## 八、AI-first CLI（可在 GUI 之前先落地）
 
 > 状态：已实现（`internal/cli` + `cmd/cachepal`）。stdout 只输出 JSON、诊断走
-> stderr、默认只读（clean 需 `--yes`）、每次调用独立；支持 `--home` 供测试/CI。
-> 与参考实现的差异：暂无 `agents`、`plan`、`history`、`undo` 子命令。
+> stderr、默认只读（clean/undo 需 `--yes`）、每次调用独立；支持 `--home` 供测试/CI。
+> 2026-12-01 补齐 `plan`/`history`/`undo`：plan 为 clean 前决策视图（带
+> selected/selectable 与路径明细，双口径 totalBytes/totalAllBytes）；history 输出
+> 跨进程持久化事实（scan-history.json + journals 台账）；undo 从崩溃恢复台账
+> 按 taskID 精确还原，复用 Executor.Undo（删除路径唯一），GUI/CLI 读同一份台账目录。
+> 与参考实现的差异：暂无 `agents` 子命令。
 
 SenseScrub 在 GUI 之前先把 CLI 跑通，价值是**不依赖 GUI 即可验证 core 全链路**：
 
 - [ ] `agents` — 列出已安装 agent 及检测到的安装位置（待办）
 - [x] `scan` — 只读扫描，输出带风险标签的 JSON
 - [x] `schema` — 导出规则/候选 schema
-- [x] `clean` / `undo` — 执行与撤销
-- [ ] `plan` / `history` + 时间/大小筛选参数（见第十四节 P0/P1）
+- [x] `clean` / `undo` — 执行与撤销（undo 2026-12-01 落地：台账级恢复 + dry-run）
+- [x] `plan` / `history` — 执行计划与跨进程运行事实（2026-12-01 落地）
 
 **参考实现**
 - `internal/cli/main.go`、`clean_cmd.go`、`undo_cmd.go`、`schema.go`

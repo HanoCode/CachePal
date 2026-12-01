@@ -33,6 +33,11 @@ type Leftover struct {
 // ErrUnsupported 无平台实现时返回。
 var ErrUnsupported = fmt.Errorf("uninstall: not supported on this platform")
 
+// ignoredOrphansKey 是用户标记为“始终忽略”的 bundle ID 集合。
+// 通过 UserDefaults 持久化，跨扫描/会话保持。用于标记误判的残留，
+// 使其下次扫描自动跳过。对应 PureMac ignoredOrphansKey 模式。
+var ignoredOrphansKey = "cachepal_uninstall_ignored"
+
 // protectedPrefixes 是完全保护的 bundle ID 前缀/全名（对齐 dsh ProtectionList
 // fullyProtected 的精神：显式列出，不用 com.apple.* 一刀切——部分 Apple 应用
 // 可正常卸载判定交给系统，这里只挡系统核心与敏感数据类）。

@@ -144,6 +144,17 @@ type Rule struct {
 	AffectsLoginState bool   `toml:"affects_login_state"`
 	PostCleanHint     string `toml:"post_clean_hint"`
 
+	// ImpactWarning 当用户选中该条目时将显示的警告/后果描述。
+	// 当 ImpactWarning 非空时，UI 将在清理确认前显示该警告块，
+	// 即使 Rule 中的 Impact 也会随候选项一起传递。此字段旨在替代
+	// FluentCleaner 的 Warning 字段，提供更安全的清理前提示。
+	ImpactWarning string `toml:"impact_warning"`
+
+	// ImpactConfirmRequired 当用户确认后是否需要二次确认。
+	// 当该字段为 true 时，UI 将在删除前再次弹出确认对话框，
+	// 增加一层安全防护，避免误操作。
+	ImpactConfirmRequired bool `toml:"impact_confirm_required"`
+
 	// NoPathDelete forbids path-based deletion even after the measure_only
 	// second confirmation. For system-critical locations (WinSxS, privileged
 	// package stores) that must only be handled through Guide. policy and

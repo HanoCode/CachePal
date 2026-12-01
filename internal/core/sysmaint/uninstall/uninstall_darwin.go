@@ -113,6 +113,77 @@ func Protected(bundleID string) bool {
 	return false
 }
 
+// orphanPersistentStore 是忽略残留的本地持久化存储路径。
+// 用于跨扫描/会话保持用户“始终忽略”标记。
+var orphanPersistentStore = func() string {
+	home, _ := os.UserHomeDir()
+	if home == "" {
+		return ""
+	}
+	return filepath.Join(home, ".cachepal", "ignored_orphans.txt")
+}()
+
+// ignoredOrphans 读取持久化的被忽略 bundle ID 集合。
+func ignoredOrphans() map[string]bool {
+	result := make(map[string]bool)
+	data, err := os.ReadFile(orphanPersistentStore)
+	if err != nil {
+		return result
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line != "" {
+			result[strings.ToLower(line)] = true
+		}
+	}
+	return result
+}
+
+// isIgnoredOrphan 判断 bundle ID 是否在用户“始终忽略”列表中。
+func isIgnoredOrphan(bundleID string) bool {
+	lower := strings.ToLower(strings.TrimSpace(bundleID))
+	if lower == "" {
+		return false
+	}
+	return ignoredOrphans()[lower]
+}
+
+// MarkIgnoredOrphan 将 bundle ID 添加到用户“始终忽略”列表并持久化。
+// 导出函数，供 services 层调用。对应 PureMac ignoredOrphansKey 模式。
+func MarkIgnoredOrphan(bundleID string) bool {
+	markIgnoredOrphan(bundleID)
+	return true
+}
+
+// markIgnoredOrphan 将 bundle ID 添加到用户“始终忽略”列表并持久化。
+// 对应 PureMac ignoredOrphansKey 模式，让用户可标记误判的残留。
+func markIgnoredOrphan(bundleID string) {
+	lower := strings.ToLower(strings.TrimSpace(bundleID))
+	if lower == "" {
+		return
+	}
+	ignored := ignoredOrphans()
+	if !ignored[lower] {
+		ignored[lower] = true
+		var lines []string
+		for k := range ignored {
+			lines = append(lines, k)
+		}
+		os.MkdirAll(filepath.Dir(orphanPersistentStore), 0755)
+		os.WriteFile(orphanPersistentStore, []byte(strings.Join(lines, "\n")+"\n"), 0644)
+	}
+}
+
+// contains 检查字符串切片是否包含目标字符串（忽略大小写）。
+func contains(arr []string, target string) bool {
+	for _, a := range arr {
+		if strings.ToLower(strings.TrimSpace(a)) == target {
+			return true
+		}
+	}
+	return false
+}
+
 // NameVariants 生成保守名称变体：原名 + 去空格，仅当名称 ≥5 字符且非通用词。
 func NameVariants(name string) []string {
 	trimmed := strings.TrimSpace(name)
@@ -140,6 +211,11 @@ func FindLeftovers(app App) []Leftover {
 	variants := NameVariants(app.Name)
 	hasSibling := SiblingInstallExists(bundleID, app.Path)
 
+	// 如果 bundle ID 在用户忽略列表中，直接返回空
+	if isIgnoredOrphan(bundleID) {
+		return nil
+	}
+
 	var found []Leftover
 	seen := make(map[string]bool)
 	add := func(path, location, kind string) {
@@ -162,8 +238,6 @@ func FindLeftovers(app App) []Leftover {
 	}
 	for _, c := range candidates {
 		if hasSibling && c.Kind == "bundle" {
-			// 兄弟守卫只豁免共享数据；Preferences 的 bundle 专属 plist 同样豁免
-			//（两个安装位共用一份偏好设置）。简单起见：hasSibling 时全部固定位置跳过。
 			continue
 		}
 		path := filepath.Join(home, filepath.FromSlash(c.Loc), c.Child)
@@ -179,7 +253,8 @@ func FindLeftovers(app App) []Leftover {
 			for _, e := range entries {
 				name := e.Name()
 				if strings.HasSuffix(name, bundleID) || strings.Contains(name, bundleID) {
-					add(filepath.Join(groupDir, name), "Library/Group Containers", "group")
+					groupPath := filepath.Join(groupDir, name)
+					add(groupPath, "Library/Group Containers", "group")
 				}
 			}
 		}

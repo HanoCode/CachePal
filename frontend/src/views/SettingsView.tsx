@@ -12,6 +12,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Wrench,
+  Lock,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { Settings, SourceCategory } from "@/services/types";
@@ -22,11 +23,13 @@ import { useSettingsStore } from "@/stores/settingsStore";
 import { fetchRules, type RuleInfo } from "@/services/api";
 import { useUpdateStore } from "@/stores/updateStore";
 import { Button } from "@/components/Button";
-import { NumberField, Segmented, Select, Switch } from "@/components/controls";
+import { NumberField, Segmented, Select, Switch, TextField } from "@/components/controls";
 
 const SECTIONS: { key: string; label: string; icon: LucideIcon }[] = [
   { key: "general", label: "通用", icon: Settings2 },
   { key: "cleaning", label: "清理", icon: Eraser },
+  { key: "security", label: "安全", icon: Lock },
+  { key: "performance", label: "性能", icon: SlidersHorizontal },
   { key: "ai", label: "AI 工具", icon: Bot },
   { key: "notifications", label: "通知", icon: Bell },
   { key: "rules", label: "规则", icon: ScrollText },
@@ -74,10 +77,11 @@ function Row({
 
 /** Card with a section title above a bordered control group (SkillHub style:
     white card, hairline border, soft shadow, rounded-xl group). */
-function Card({ title, children }: { title: string; children: React.ReactNode }) {
+function Card({ title, description, children }: { title: string; description?: string; children: React.ReactNode }) {
   return (
     <section className="mb-6">
       <h2 className="mb-2 px-1 text-sm font-medium text-text-secondary">{title}</h2>
+      {description && <p className="mb-2 px-1 text-xs text-text-muted">{description}</p>}
       <div className="card divide-y divide-border overflow-hidden rounded-xl">
         {children}
       </div>
@@ -221,6 +225,62 @@ export function SettingsView() {
           )}
 
           {/* ── 清理 ────────────────────────────────────────────────────────── */}
+          {section === "security" && (
+            <>
+              <h1 className="mb-5 text-xl font-semibold">安全</h1>
+
+              <Card title="系统级红线保护">
+                <Row title="云盘同步根保护" description="iCloud / OneDrive / Dropbox / 坚果云 的同步目录，默认受保护">
+                  <Switch
+                    checked={settings.cloudSyncProtected}
+                    onChange={set("cloudSyncProtected")}
+                    label="启用云盘同步根保护"
+                  />
+                </Row>
+
+                <Row title="用户目录保护" description="Desktop / Documents / Downloads，除非开启「允许用户目录清理」">
+                  <Switch
+                    checked={settings.userDirsProtected}
+                    onChange={set("userDirsProtected")}
+                    label="启用用户目录保护"
+                  />
+                </Row>
+
+                <Row title="允许用户目录清理" description="在开启用户目录保护的同时，允许清理已保护的用户目录">
+                  <Switch
+                    checked={settings.allowUserDirsCleanup}
+                    onChange={set("allowUserDirsCleanup")}
+                    label="允许用户目录清理"
+                  />
+                </Row>
+
+                <Row title="自定义保护名称" description="额外的 basename 或扩展名 deny glob（每行一个）">
+                  <textarea
+                    value={settings.customProtectedNames.join("\n")}
+                    onChange={(e) => {
+                      const names = e.target.value.split("\n").filter((s: string) => s.trim() !== "");
+                      update("customProtectedNames", names);
+                    }}
+                    className="w-full h-24 rounded-lg border border-border bg-surface px-3 text-sm text-text focus:outline-none focus:border-border-strong resize-y"
+                    placeholder="每行一个，如：*.cache, *.tmp"
+                  />
+                </Row>
+
+                <Row title="自定义保护扩展名" description="额外的文件扩展名 deny glob（每行一个，不含点）">
+                  <textarea
+                    value={settings.customProtectedExts.join("\n")}
+                    onChange={(e) => {
+                      const exts = e.target.value.split("\n").filter((s: string) => s.trim() !== "");
+                      update("customProtectedExts", exts);
+                    }}
+                    className="w-full h-24 rounded-lg border border-border bg-surface px-3 text-sm text-text focus:outline-none focus:border-border-strong resize-y"
+                    placeholder="每行一个，如：cache, tmp"
+                  />
+                </Row>
+              </Card>
+            </>
+          )}
+
           {section === "cleaning" && (
             <>
               <h1 className="mb-5 text-xl font-semibold">清理</h1>
@@ -299,10 +359,182 @@ export function SettingsView() {
             </>
           )}
 
+          {/* ── 性能 ────────────────────────────────────────────────────────── */}
+          {section === "performance" && (
+            <>
+              <h1 className="mb-5 text-xl font-semibold">性能</h1>
+
+              <Card title="性能门禁" description="当系统资源不足时拒绝扫描，保护系统稳定性">
+                <Row title="启用性能门禁" description="当剩余磁盘空间、CPU 负载或内存不足时拒绝扫描">
+                  <Switch
+                    checked={settings.perfGate}
+                    onChange={set("perfGate")}
+                    label="启用性能门禁"
+                  />
+                </Row>
+                {settings.perfGate && (
+                  <>
+                    <Row title="扫描最低剩余(GB)" description="扫描前剩余磁盘小于此值则拒扫，默认 5 GB">
+                      <NumberField
+                        label="扫描最低剩余(GB)"
+                        value={settings.gateMinFreeGBScan}
+                        onChange={set("gateMinFreeGBScan")}
+                        min={1}
+                        max={100}
+                        unit="GB"
+                      />
+                    </Row>
+                    <Row title="清理最低剩余(GB)" description="清理前剩余磁盘小于此值则拒清，默认 2 GB">
+                      <NumberField
+                        label="清理最低剩余(GB)"
+                        value={settings.gateMinFreeGBClean}
+                        onChange={set("gateMinFreeGBClean")}
+                        min={1}
+                        max={100}
+                        unit="GB"
+                      />
+                    </Row>
+                    <Row title="CPU 负载阈值" description="系统负载高于此值则拒扫，默认 4.0">
+                      <NumberField
+                        label="CPU 负载阈值"
+                        value={settings.gateMaxLoad}
+                        onChange={set("gateMaxLoad")}
+                        min={0.1}
+                        max={32}
+                        step={0.1}
+                      />
+                    </Row>
+                    <Row title="最低可用内存(GB)" description="可用内存低于此值则拒扫，默认 1.0 GB">
+                      <NumberField
+                        label="最低可用内存(GB)"
+                        value={settings.gateMinMemGB}
+                        onChange={set("gateMinMemGB")}
+                        min={0.1}
+                        max={64}
+                        step={0.1}
+                        unit="GB"
+                      />
+                    </Row>
+                    <Row title="检查批次大小" description="扫描时分批检查的文件数，默认 50">
+                      <NumberField
+                        label="检查批次大小"
+                        value={settings.gateBatchSize}
+                        onChange={set("gateBatchSize")}
+                        min={10}
+                        max={500}
+                        unit="项"
+                      />
+                    </Row>
+                    <Row title="检查间隔(ms)" description="性能检查间隔，默认 1000ms">
+                      <NumberField
+                        label="检查间隔(ms)"
+                        value={settings.gateCheckIntervalMs}
+                        onChange={set("gateCheckIntervalMs")}
+                        min={100}
+                        max={60000}
+                        unit="ms"
+                      />
+                    </Row>
+                  </>
+                )}
+              </Card>
+            </>
+          )}
+
           {/* ── AI 工具 ─────────────────────────────────────────────────────── */}
           {section === "ai" && (
             <>
               <h1 className="mb-5 text-xl font-semibold">AI 工具</h1>
+
+              {/* AI 解释配置卡片 */}
+              <Card title="AI 解释">
+                <Row title="启用 AI 解释" description="使用 LLM 生成四要素解释（what/purpose/risk/keepImpact），仅供展示不作决策">
+                  <Switch
+                    checked={settings.aiExplain}
+                    onChange={set("aiExplain")}
+                    label="启用 AI 解释"
+                  />
+                </Row>
+
+                {settings.aiExplain && (
+                  <>
+                    <Row title="提供商" description="选择 AI 服务提供商">
+                      <Select
+                        label="提供商"
+                        value={settings.aiProvider}
+                        onChange={set("aiProvider")}
+                        options={[
+                          { value: "ollama", label: "Ollama (本地)" },
+                          { value: "openai-compatible", label: "OpenAI 兼容端点" },
+                        ]}
+                      />
+                    </Row>
+
+                    <Row title="模型名称" description="例如：qwen2.5:7b, gpt-4o-mini">
+                      <TextField
+                        label="模型名称"
+                        value={settings.aiModel}
+                        onChange={set("aiModel")}
+                      />
+                    </Row>
+
+                    <Row title="API Key" description="仅在使用 OpenAI 兼容端点时需要">
+                      <TextField
+                        type="password"
+                        label="API Key"
+                        value={settings.aiAPIKey}
+                        onChange={set("aiAPIKey")}
+                      />
+                    </Row>
+
+                    <Row title="温度" description="0-2，解释类任务低温更稳定（默认 0.2）">
+                      <NumberField
+                        label="温度"
+                        value={settings.aiTemperature}
+                        onChange={set("aiTemperature")}
+                        min={0}
+                        max={2}
+                        step={0.1}
+                        unit="—"
+                      />
+                    </Row>
+
+                    <Row title="最大Tokens" description="单次响应上限，默认 512">
+                      <NumberField
+                        label="最大Tokens"
+                        value={settings.aiMaxTokens}
+                        onChange={set("aiMaxTokens")}
+                        min={1}
+                        max={4096}
+                        unit="token"
+                      />
+                    </Row>
+
+                    <Row title="超时时间" description="毫秒为单位，默认 8000">
+                      <NumberField
+                        label="超时时间"
+                        value={settings.aiTimeoutMs}
+                        onChange={set("aiTimeoutMs")}
+                        min={1000}
+                        max={60000}
+                        unit="ms"
+                      />
+                    </Row>
+
+                    <Row title="批次大小" description="每次 AI 调用处理的项目数，默认 20">
+                      <NumberField
+                        label="批次大小"
+                        value={settings.aiBatchSize}
+                        onChange={set("aiBatchSize")}
+                        min={1}
+                        max={100}
+                        unit="项"
+                      />
+                    </Row>
+                  </>
+                )}
+              </Card>
+
               <Card title="会话归档删除">
                 <Row
                   title="启用会话归档"
@@ -349,6 +581,53 @@ export function SettingsView() {
                   </>
                 )}
               </Card>
+              <Card title="相似媒体">
+                <Row title="启用相似媒体检测" description="检测并分组相似的图片和视频文件，默认关">
+                  <Switch
+                    checked={settings.similarPhotosEnabled}
+                    onChange={set("similarPhotosEnabled")}
+                    label="启用相似媒体检测"
+                  />
+                </Row>
+                {settings.similarPhotosEnabled && (
+                  <>
+                    <Row title="相似度阈值" description="0-1 之间，数值越高匹配越严格；默认 0.92">
+                      <NumberField
+                        label="相似度阈值"
+                        value={settings.photoSimilarity}
+                        onChange={set("photoSimilarity")}
+                        min={0.1}
+                        max={1}
+                        step={0.01}
+                      />
+                    </Row>
+                    <Row title="扫描上限" description="最多扫描文件数，默认 5000">
+                      <NumberField
+                        label="扫描上限"
+                        value={settings.photoScanLimit}
+                        onChange={set("photoScanLimit")}
+                        min={100}
+                        max={50000}
+                        unit="个"
+                      />
+                    </Row>
+                  </>
+                )}
+              </Card>
+
+              <Card title="应用残留扫描">
+                <Row
+                  title="启用应用残留扫描"
+                  description="检测卸载后遗留的支持文件、缓存和偏好设置，默认关"
+                >
+                  <Switch
+                    checked={settings.appResidueEnabled}
+                    onChange={set("appResidueEnabled")}
+                    label="启用应用残留扫描"
+                  />
+                </Row>
+              </Card>
+
               <Card title="技能管理">
                 <Row title="启用技能管理" description="在侧栏「技能」页列出各 AI 工具技能目录中的技能，支持移除（进回收站）">
                   <Switch
@@ -448,6 +727,7 @@ export function SettingsView() {
                       <span className="text-md">{r.name}</span>
                       <code className="font-mono text-2xs text-text-muted">{r.id}</code>
                     </div>
+                    {r.impactWarning && <div className="mt-0.5 text-xs text-amber-600 dark:text-amber-400 font-medium">⚠ {r.impactWarning}</div>}
                     {r.impact && <div className="mt-0.5 text-xs text-text-secondary">{r.impact}</div>}
                     <div className="mt-1 text-2xs text-text-muted">分类：{r.category}</div>
                     {r.paths.length > 0 && (
@@ -570,7 +850,6 @@ export function SettingsView() {
               </Card>
             </>
           )}
-
           {section === "advanced" && (
             <>
               <h1 className="mb-5 text-xl font-semibold">高级</h1>

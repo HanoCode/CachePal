@@ -597,12 +597,21 @@ function ExplanationPanel({ explanation }: { explanation?: Explanation }) {
     [t("风险"), explanation.risk],
     [t("不删影响"), explanation.keepImpact],
   ];
+  // Show AI source tag and status info
+  const sourceTag = explanation.source === "ai" ? <span>{t("AI 生成")}</span> : <span>{t("规则")}</span>;
+  // Render AI status/error if present (from extended Explanation type with aiStatus/aiError)
+  const aiExtra = explanation.aiStatus || explanation.aiError
+    ? <div key="ai-extra" className="mt-2 p-2 bg-surface-3 rounded text-2xs text-text-muted">
+        {explanation.aiStatus && <div>{t("AI 状态")}: {explanation.aiStatus}</div>}
+        {explanation.aiError && <div>{t("AI 错误")}: {explanation.aiError}</div>}
+      </div>
+    : null;
   return (
     <div className="mt-2 rounded-lg border border-border bg-surface-2 p-3">
       <div className="mb-1.5 flex items-center justify-between">
         <span className="text-2xs font-semibold text-text">{t("逐项说明")}</span>
         <span className="rounded bg-surface-3 px-1.5 py-0.5 text-3xs text-text-muted">
-          {explanation.source === "ai" ? t("AI 生成") : t("规则")}
+          {sourceTag}
         </span>
       </div>
       {rows.map(([label, value]) => (
@@ -611,6 +620,7 @@ function ExplanationPanel({ explanation }: { explanation?: Explanation }) {
           <span className="text-text-secondary">{value || "—"}</span>
         </div>
       ))}
+      {aiExtra}
     </div>
   );
 }
@@ -649,8 +659,13 @@ function TargetInfo({ target }: { target: Target }) {
         <InfoRow label={t("数据类型")} value={<TypePill value={item.kind} />} />
         <InfoRow label={t("可再生性")} value={<RegenerabilityPill value={item.regenerability} />} />
         <InfoRow label={t("风险等级")} value={item.risk ?? "—"} />
+        {item.impactWarning && (
+          <InfoRow label={t("清理后果")} value={
+            <span className="text-xs text-amber-600 dark:text-amber-400 font-medium">{item.impactWarning}</span>
+          } />
+        )}
         <InfoRow label={t("删除影响")} value={item.deleteEffect || "—"} />
-        <ExplanationPanel explanation={item.explanation} />
+        <ExplanationPanel explanation={item.explanation ? { ...item.explanation, aiStatus: item.aiStatus, aiError: item.aiError } : undefined} />
       </div>
     );
   }
@@ -663,6 +678,11 @@ function TargetInfo({ target }: { target: Target }) {
       <InfoRow label={t("数据类型")} value={<TypePill value={item.kind} />} />
       <InfoRow label={t("可再生性")} value={<RegenerabilityPill value={item.regenerability} />} />
       <InfoRow label={t("风险等级")} value={item.risk ?? "—"} />
+      {item.impactWarning && (
+        <InfoRow label={t("清理后果")} value={
+          <span className="text-xs text-amber-600 dark:text-amber-400 font-medium">{item.impactWarning}</span>
+        } />
+      )}
       <InfoRow label={t("删除影响")} value={item.deleteEffect || "—"} />
       <ExplanationPanel explanation={item.explanation} />
       {guide.length > 0 && (

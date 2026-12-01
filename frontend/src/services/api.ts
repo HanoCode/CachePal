@@ -51,6 +51,7 @@ function toScanSummary(dto: SummaryDTO): ScanSummary {
         kind: (it.kind as ItemKind) ?? "cache",
         regenerability: (it.regenerability as Regenerability) ?? riskToRegenerability(it.risk),
         deleteEffect: it.impact,
+        impactWarning: it.impactWarning || undefined,
         selectable: it.selectable,
         defaultChecked: it.defaultChecked,
         risk: it.risk,
@@ -140,6 +141,7 @@ export interface RuleInfo {
   name: string;
   category: string;
   impact: string;
+  impactWarning?: string;
   paths: string[];
 }
 
@@ -151,6 +153,7 @@ export async function fetchRules(): Promise<RuleInfo[]> {
     name: r.name,
     category: r.category,
     impact: r.impact,
+    impactWarning: r.impactWarning || undefined,
     paths: r.paths ?? [],
   }));
 }
@@ -313,7 +316,10 @@ export const defaultSettings: Settings = {
   aiProvider: "ollama",
   aiEndpoint: "http://127.0.0.1:11434",
   aiModel: "",
-  aiTimeoutMs: 5000,
+  aiAPIKey: "", // 用户提供的 API Key，仅发送到配置的 endpoint
+  aiTemperature: 0.2, // 0-2，解释类任务低温更稳定
+  aiMaxTokens: 512, // 单次响应上限，默认 512
+  aiTimeoutMs: 8000,
   aiBatchSize: 20,
 
   refCheckEnabled: true,
@@ -629,6 +635,11 @@ export async function uninstallApp(appPath: string, leftoverPaths: string[]): Pr
 /** 从回收站还原一次卸载。 */
 export async function undoUninstall(taskId: string): Promise<boolean> {
   return UninstallService.Undo(taskId) as unknown as Promise<boolean>;
+}
+
+/** 将应用标记为“始终忽略”，后续残留扫描自动跳过。 */
+export async function ignoreOrphan(bundleId: string): Promise<boolean> {
+  return UninstallService.IgnoreOrphan(bundleId) as unknown as Promise<boolean>;
 }
 
 /* ── 系统瘦身（SlimService，系统维护模块，仅 Windows）──────────────────────── */

@@ -7,6 +7,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/HanoCode/CachePal/internal/core/clean"
+	"github.com/HanoCode/CachePal/internal/core/scan"
+	"github.com/HanoCode/CachePal/internal/core/trash"
 )
 
 // runMain 在受控 stdin/stdout 下运行 Main，返回退出码与 stdout 内容。
@@ -114,5 +119,158 @@ func TestUnknownCommand(t *testing.T) {
 	code, _ := runMain(t, "bogus")
 	if code != 3 {
 		t.Errorf("unknown command exit = %d, want 3", code)
+	}
+}
+
+// fakeHomeForJournal 构造带台账目录的假 home（UserConfigDir 跟随 HOME）。
+func fakeHomeForJournal(t *testing.T) string {
+	t.Helper()
+	t.Setenv("HOME", t.TempDir())
+	home, _ := os.UserHomeDir()
+	return home
+}
+
+// TestPlanOutputsJSON 验证 plan 输出合法 JSON 且永不删除：
+// dry-run 语义下候选只带 selected/selectable 元数据。
+func TestPlanOutputsJSON(t *testing.T) {
+	home := fakeHomeWithCache(t)
+	code, out := runMain(t, "plan", "--home", home)
+	if code != 0 {
+		t.Fatalf("plan exit = %d, stdout: %s", code, out)
+	}
+	var doc planOutput
+	if err := json.Unmarshal([]byte(out), &doc); err != nil {
+		t.Fatalf("plan stdout 不是合法 JSON: %v\n%s", err, out)
+	}
+	if len(doc.Plan) == 0 {
+		t.Fatalf("plan 无候选: %s", out)
+	}
+	for _, p := range doc.Plan {
+		if p.RuleID == "" || p.Risk == "" {
+			t.Errorf("plan 项缺 ruleId/risk: %+v", p)
+		}
+	}
+	// generic:Caches 是 confirm 风险（默认不勾选），默认勾选合计应为 0，
+	// 全量合计应为正——两个口径都必须如实下发。
+	if doc.TotalBytes != 0 {
+		t.Errorf("plan totalBytes（默认勾选）应为 0: %d", doc.TotalBytes)
+	}
+	if doc.TotalAllBytes <= 0 {
+		t.Errorf("plan totalAllBytes 应为正: %d", doc.TotalAllBytes)
+	}
+}
+
+// TestPlanDoesNotDelete 验证 plan 后假 home 的缓存文件仍然存在。
+func TestPlanDoesNotDelete(t *testing.T) {
+	home := fakeHomeWithCache(t)
+	blob := filepath.Join(home, "Library", "Caches", "CliTestApp", "blob.bin")
+	code, _ := runMain(t, "plan", "--home", home)
+	if code != 0 {
+		t.Fatalf("plan exit = %d", code)
+	}
+	if _, err := os.Lstat(blob); err != nil {
+		t.Fatalf("plan 删除了缓存文件: %v", err)
+	}
+}
+
+// TestHistoryOutputsJSON 验证 history 输出合法 JSON，且空数据时返回空数组。
+func TestHistoryOutputsJSON(t *testing.T) {
+	fakeHomeForJournal(t)
+	code, out := runMain(t, "history")
+	if code != 0 {
+		t.Fatalf("history exit = %d, stdout: %s", code, out)
+	}
+	var doc historyOutput
+	if err := json.Unmarshal([]byte(out), &doc); err != nil {
+		t.Fatalf("history stdout 不是合法 JSON: %v\n%s", err, out)
+	}
+	if doc.Scans == nil || doc.Pending == nil {
+		t.Errorf("history 空数据应为空数组而非 null: %+v", doc)
+	}
+}
+
+// TestHistoryListsPendingJournal 验证台账中的未完成清理出现在 history.pending。
+func TestHistoryListsPendingJournal(t *testing.T) {
+	home := fakeHomeForJournal(t)
+	seedCLIJournal(t, home, "hist-task1")
+	code, out := runMain(t, "history")
+	if code != 0 {
+		t.Fatalf("history exit = %d", code)
+	}
+	var doc historyOutput
+	if err := json.Unmarshal([]byte(out), &doc); err != nil {
+		t.Fatalf("history stdout 不是合法 JSON: %v", err)
+	}
+	found := false
+	for _, p := range doc.Pending {
+		if p.TaskID == "hist-task1" {
+			found = true
+			if p.MovedCount != 1 {
+				t.Errorf("pending MovedCount = %d, want 1", p.MovedCount)
+			}
+		}
+	}
+	if !found {
+		t.Errorf("history.pending 未包含 hist-task1: %s", out)
+	}
+}
+
+// TestUndoDryRunDoesNotRestore 验证缺 --yes 时 undo 只预览不执行。
+func TestUndoDryRunDoesNotRestore(t *testing.T) {
+	home := fakeHomeForJournal(t)
+	seedCLIJournal(t, home, "undo-dry")
+	code, out := runMain(t, "undo", "undo-dry", "--home", home)
+	if code != 0 {
+		t.Fatalf("undo dry-run exit = %d, stdout: %s", code, out)
+	}
+	var doc undoOutput
+	if err := json.Unmarshal([]byte(out), &doc); err != nil {
+		t.Fatalf("undo stdout 不是合法 JSON: %v", err)
+	}
+	if doc.Success {
+		t.Error("dry-run 不应标记 success")
+	}
+	if doc.Note == "" {
+		t.Error("dry-run 应带说明文案")
+	}
+	// 台账保留（未加 --yes）。
+	j, _ := clean.LoadJournal(cliJournalPath(home, "undo-dry"))
+	if j == nil {
+		t.Error("dry-run 后台账不应被清除")
+	}
+}
+
+// TestUndoUnknownTaskFails 验证撤销不存在的任务返回非零码。
+func TestUndoUnknownTaskFails(t *testing.T) {
+	home := fakeHomeForJournal(t)
+	code, _ := runMain(t, "undo", "no-such-task", "--home", home)
+	if code == 0 {
+		t.Error("撤销不存在的任务应失败")
+	}
+}
+
+// TestUndoRequiresTaskID 验证缺 task-id 时报错。
+func TestUndoRequiresTaskID(t *testing.T) {
+	fakeHomeForJournal(t)
+	code, _ := runMain(t, "undo")
+	if code == 0 {
+		t.Error("undo 缺 task-id 应失败")
+	}
+}
+
+// cliJournalPath 与 CLI journalDir 的 home 覆盖逻辑保持一致（仅测试用）。
+func cliJournalPath(home, taskID string) string {
+	return filepath.Join(home, ".cachepal", "journals", taskID+".json")
+}
+
+// seedCLIJournal 在假 home 的台账目录写入一条未完成台账。
+func seedCLIJournal(t *testing.T, home, taskID string) {
+	t.Helper()
+	j := clean.NewJournal(taskID, time.Now(), []scan.Candidate{
+		{RuleID: "r1", Name: "规则一", Paths: []string{"/tmp/a"}},
+	}, clean.MethodTrash)
+	j.RecordResult("r1", "规则一", []trash.Entry{{OriginalPath: "/tmp/a", TrashedName: home + "/.Trash/a.trashed"}})
+	if err := clean.SaveJournal(cliJournalPath(home, taskID), j); err != nil {
+		t.Fatal(err)
 	}
 }

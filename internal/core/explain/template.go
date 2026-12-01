@@ -29,8 +29,8 @@ func (Template) Fields() []Field {
 }
 
 // Prompt 生成 metadata-only 提示词。结构化影响元数据只以文字描述加入，
-// 不包含文件内容、代码片段或无关路径。
-func (Template) Prompt(m Meta) string {
+// 不包含文件内容、代码片段或无关路径。输出受 FourPart.Validate() 闸门约束。
+func (Template) Prompt(m AiExplainContext) string {
 	var b strings.Builder
 	b.WriteString("只输出 JSON，字段 what/purpose/risk/keepImpact，每项不超过 60 字。\n")
 	b.WriteString("严格按四要素解释：what=是什么，purpose=干什么用，risk=风险，keepImpact=保留影响。\n")
@@ -39,6 +39,9 @@ func (Template) Prompt(m Meta) string {
 	b.WriteString("不要执行命令，不要访问文件，只根据以下元数据说明：\n")
 	fmt.Fprintf(&b, "名称=%s 类型=%s 风险=%s 分类=%s 大小=%dMB 文件数=%d 规则说明=%s\n",
 		m.Name, m.Kind, m.Risk, m.Category, m.SizeMB, m.ItemCount, m.Impact)
+	if m.AgeDays >= 0 {
+		fmt.Fprintf(&b, "距上次使用=%d天\n", m.AgeDays)
+	}
 	if m.RebuildCost != "" {
 		fmt.Fprintf(&b, "重建代价=%s\n", m.RebuildCost)
 	}
@@ -57,7 +60,45 @@ func (Template) Prompt(m Meta) string {
 	if m.PostCleanHint != "" {
 		fmt.Fprintf(&b, "清理后提示=%s\n", m.PostCleanHint)
 	}
+	// 状态感知指导：风险/类型决定解释重心，避免模型泛泛而谈。
+	b.WriteString(stateGuidance(m))
+	b.WriteString("\n若信息不足，必须明确说明不确定性，不得编造用途、所有权、备份或恢复保证。")
 	return b.String()
+}
+
+// stateGuidance returns state-specific prompt guidance. The risk/kind comes
+// from core scan results; the model must not override or reinterpret them.
+func stateGuidance(m AiExplainContext) string {
+	var g strings.Builder
+	switch m.Risk {
+	case "protected", "unknown":
+		g.WriteString("\n当前状态：该项不可选中清理。必须在 risk/keepImpact 中明确说明不可清理原因，不得暗示可删除或提供绕过方式。")
+	case "sensitive":
+		g.WriteString("\n当前状态：敏感数据，默认不勾选。说明删除后的具体影响（如会话丢失、需重新登录/下载）；不要给清理结论。")
+	case "regret":
+		g.WriteString("\n当前状态：可重建但可能带来不便。说明重建成本与代价，不要给清理结论。")
+	case "confirm", "destructive":
+		g.WriteString("\n当前状态：删除后果较重或不可逆。必须明确不可恢复/高代价后果，不要淡化风险。")
+	case "safe":
+		g.WriteString("\n当前状态：可自动再生缓存。说明再生方式与可能的短暂影响，不要夸大风险。")
+	case "measure_only":
+		g.WriteString("\n当前状态：仅计量/需二次确认。说明其用途与清理的实际影响，不要把它当普通缓存。")
+	}
+	switch m.Kind {
+	case "model":
+		g.WriteString(" 若为模型权重，说明重新下载的体积/时间成本。")
+	case "session":
+		g.WriteString(" 若为会话/历史数据，说明丢失的是上下文而非程序本体。")
+	case "log":
+		g.WriteString(" 若为日志，说明通常用于诊断，删除后无法回溯。")
+	}
+	if m.Shared {
+		g.WriteString(" 共享数据：实际释放空间可能小于显示值。")
+	}
+	if m.AffectsLoginState {
+		g.WriteString(" 可能影响登录态：删除后可能需要重新登录。")
+	}
+	return g.String()
 }
 
 // executionAdvicePhrases 是 AI 解释中不得出现的执行建议措辞。

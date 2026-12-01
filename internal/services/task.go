@@ -189,14 +189,22 @@ func newPolicyFor(st *Settings) *safety.Policy {
 			deny = append(deny, "~/Desktop/*", "~/Documents/*", "~/Downloads/*")
 		}
 		for _, name := range st.CustomProtectedNames {
+			name = strings.TrimSpace(name)
 			if name != "" {
-				deny = append(deny, "*/"+name, "*/"+name+"/*")
+				// Basename-only pattern: matches at any depth.
+				deny = append(deny, name)
 			}
 		}
 		for _, ext := range st.CustomProtectedExts {
-			if ext != "" {
-				deny = append(deny, "*"+ext)
+			ext = strings.TrimSpace(ext)
+			if ext == "" {
+				continue
 			}
+			if !strings.HasPrefix(ext, ".") {
+				ext = "." + ext
+			}
+			// Match any file with this extension at any depth.
+			deny = append(deny, "*"+ext)
 		}
 	}
 

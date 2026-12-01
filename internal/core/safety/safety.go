@@ -159,7 +159,9 @@ func NewPolicy(home string, protected, protectedPaths, denyGlobs []string, allow
 func (p *Policy) Check(target string) error {
 	clean := filepath.Clean(target)
 
-	// Exact protected match.
+	// Match against the basename only, because deny patterns from
+	// customProtectedNames / customProtectedExts are basename/extension patterns.
+	basename := filepath.Base(clean)
 	if p.protectedSet[clean] {
 		return fmt.Errorf("refusing to touch protected path %q", clean)
 	}
@@ -178,9 +180,13 @@ func (p *Policy) Check(target string) error {
 		}
 	}
 
-	// Deny globs (system-critical locations).
+	// Deny globs. Patterns without a path separator (e.g. "*.db",
+	// "auth.json") are matched against the basename so they apply at
+	// any depth. Patterns with a separator are matched against the
+	// full cleaned path. A trailing "/*" or "/**" is also treated as
+	// a subtree match so "~/Dropbox/*" covers nested files.
 	for _, g := range p.DenyGlobs {
-		if ok, err := filepath.Match(g, clean); err == nil && ok {
+		if matchesDenyGlob(g, clean, basename) {
 			return fmt.Errorf("refusing to touch %q: matches deny pattern %q", clean, g)
 		}
 	}
@@ -261,6 +267,34 @@ func (p *Policy) SymlinkJailBroken(root, candidate string) (bool, error) {
 		}
 	}
 	return p.isSymlink(cleanCand), nil
+}
+
+// matchesDenyGlob reports whether a clean absolute path matches a deny glob.
+// Basename-only patterns (no separator) match against the basename at any depth.
+// Patterns with separators match against the full path; a trailing "/*" also
+// matches any descendant so directory globs cover nested files.
+func matchesDenyGlob(pattern, clean, basename string) bool {
+	if pattern == "" {
+		return false
+	}
+	// Basename-only pattern: match at any depth.
+	if !strings.ContainsRune(pattern, filepath.Separator) {
+		ok, err := filepath.Match(pattern, basename)
+		return err == nil && ok
+	}
+	// Full-path match.
+	if ok, err := filepath.Match(pattern, clean); err == nil && ok {
+		return true
+	}
+	// Subtree match for "dir/*" patterns: filepath.Match's "*" does not cross
+	// separators, so we also treat the prefix as a protected subtree root.
+	if strings.HasSuffix(pattern, string(filepath.Separator)+"*") {
+		prefix := strings.TrimSuffix(pattern, string(filepath.Separator)+"*")
+		if isUnder(clean, prefix) || clean == prefix {
+			return true
+		}
+	}
+	return false
 }
 
 // isSymlink reports whether path is a symbolic link.

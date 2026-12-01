@@ -171,6 +171,7 @@ export function NumberField({
   label,
   min = 0,
   max = 9999,
+  step = 1,
 }: {
   value: number;
   onChange: (v: number) => void;
@@ -178,6 +179,7 @@ export function NumberField({
   label: string;
   min?: number;
   max?: number;
+  step?: number;
 }) {
   return (
     <div className="flex h-[var(--control-h)] items-center rounded-lg border border-border bg-surface shadow-sm transition-[border-color,box-shadow] duration-150 focus-within:border-border-strong focus-within:shadow-[0_0_0_3px_var(--accent-soft)]">
@@ -187,6 +189,7 @@ export function NumberField({
         value={value}
         min={min}
         max={max}
+        step={step}
         onChange={(e) => {
           const n = Number(e.target.value);
           if (!Number.isNaN(n)) onChange(Math.min(max, Math.max(min, n)));
@@ -195,6 +198,32 @@ export function NumberField({
       />
       {unit && <span className="pr-2.5 text-2xs text-text-muted">{unit}</span>}
     </div>
+  );
+}
+
+/** Text input for strings. */
+export function TextField({
+  value,
+  onChange,
+  label,
+  type = "text",
+  placeholder,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  label: string;
+  type?: "text" | "password";
+  placeholder?: string;
+}) {
+  return (
+    <input
+      type={type}
+      aria-label={label}
+      value={value}
+      placeholder={placeholder}
+      onChange={(e) => onChange(e.target.value)}
+      className="focus-ring interactive h-[var(--control-h)] w-48 rounded-lg border border-border bg-surface px-3 text-sm text-text shadow-sm transition-[border-color,box-shadow] duration-150 placeholder:text-text-muted focus:border-border-strong focus:shadow-[0_0_0_3px_var(--accent-soft)]"
+    />
   );
 }
 
