@@ -43,6 +43,10 @@ func applyAIExplanations(s *SummaryDTO, st *Settings) {
 				Name: item.Name, Kind: item.Kind, Risk: item.Risk,
 				SizeMB: item.SizeBytes >> 20, ItemCount: item.ItemCount,
 				Impact: item.Impact, AgeDays: item.LastUsedDaysAgo,
+				// §2.2 结构化影响元数据同样是 metadata-only，可安全进入 AI prompt。
+				RebuildCost: item.RebuildCost, RebuildCostNote: item.RebuildCostNote,
+				RequiresNetwork: item.RequiresNetwork, Shared: item.Shared,
+				AffectsLoginState: item.AffectsLoginState, PostCleanHint: item.PostCleanHint,
 			}
 			if e, ok := c.Explain(ctx, m); ok {
 				item.Explanation = &e

@@ -152,10 +152,7 @@ func (c *Client) Explain(ctx context.Context, m Meta) (Explanation, bool) {
 	ctx, cancel := context.WithTimeout(ctx, c.Timeout)
 	defer cancel()
 
-	prompt := fmt.Sprintf(`只输出 JSON，字段 what/purpose/risk/keepImpact，每项不超过 60 字。
-不要执行命令，不要访问文件，只根据以下元数据说明：
-名称=%s 类型=%s 风险=%s 分类=%s 大小=%dMB 文件数=%d 规则说明=%s`,
-		m.Name, m.Kind, m.Risk, m.Category, m.SizeMB, m.ItemCount, m.Impact)
+	prompt := FourPart.Prompt(m)
 
 	var payload []byte
 	var err error
@@ -226,7 +223,8 @@ func (c *Client) Explain(ctx context.Context, m Meta) (Explanation, bool) {
 	parsed.Purpose = capText(parsed.Purpose)
 	parsed.Risk = capText(parsed.Risk)
 	parsed.KeepImpact = capText(parsed.KeepImpact)
-	if parsed.What == "" || parsed.Purpose == "" {
+	// 「AI 只解释」硬闸门：输出含执行建议即整条丢弃，回退规则文案。
+	if !FourPart.Validate(parsed) {
 		return Explanation{}, false
 	}
 	parsed.Source = "ai"

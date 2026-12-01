@@ -214,9 +214,15 @@ MCP 与运行时卫生：孤儿 MCP 进程、headless 浏览器残留**不做**�
 
 `internal/core/explain`：四要素解释（是什么/用途/风险/保留影响）。
 规则版免费常驻；AI 版可选接本地 Ollama / OpenAI-compatible 端点，
-**只发送元数据**（名称、kind、risk、大小、impact、年龄），永不发送文件内容，
+**只发送元数据**（名称、kind、risk、大小、impact、年龄，以及 §2.2 的 rebuild_cost /
+requires_network / shared / affects_login_state / post_clean_hint），永不发送文件内容，
 任何失败静默回退规则版文案，不改变风险、选择或路径。
 `affects_login_state` / `shared` 字段落地后，解释文案按 §2.2 口径生成后果描述。
+
+✅ P2-4 兼容版：`explain.FourPart` 是四要素唯一口径，统一字段顺序、AI prompt 与输出闸门；
+prompt 明确禁止执行建议措辞，AI 输出命中「建议清理 / 建议删除 / 可以删除 / 无需保留」等
+13 类措辞即整条丢弃并回退规则版文案。仅做解释模板化，**不输出「建议清理」、不改
+§1.2「AI 只解释不决策」裁决**。
 
 ### 4.2 硬边界（修订 v1.1 §4.2/4.3）
 
@@ -444,7 +450,7 @@ LaunchAgent 引入防篡改复杂度与常驻成本，收益不成比例。
 | P2-1 | 僵尸进程/端口回收 | ✅ 已落地：`procmon` 只读诊断 + 白名单端口受控终止（二次确认 + 重新校验 + agent 拒绝）；僵尸只报告父进程 |
 | P2-2 | 特权 Helper / sudo 系统级清理 | 攻击面与定位权衡；`/Library/Caches` 先只测量 + guide |
 | P2-3 | 持久化待完成队列（崩溃恢复） | ✅ 已落地：按 taskID 原子台账 + checkpoint；`PendingCleans`/`RecoverPending` 复用 Undo；前端启动恢复横幅 |
-| P2-4 | AI 结构化建议协议（v1.1 §4.3） | 与「AI 只解释」裁决冲突，仅可作为解释文案模板参考 |
+| P2-4 | AI 结构化建议协议（v1.1 §4.3） | ✅ 兼容版已落地：四要素模板统一 prompt/字段口径 + AI 输出禁建议闸门 + 结构化元数据入 prompt；不输出「建议清理」，不改 AI 不决策裁决 |
 
 ### 明确不做（沿用既有裁决 + 本文新增）
 
