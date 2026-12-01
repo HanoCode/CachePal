@@ -3,8 +3,8 @@ package rule
 import "testing"
 
 // TestRiskSelectable locks down the domain-level selection invariant:
-// protected/unknown/measure_only are structurally non-selectable. measure_only
-// is display-only (measure + official command copy), never a cleanup target.
+// protected/unknown are structurally non-selectable. measure_only is now
+// selectable by user choice, with a second confirmation enforced in clean.
 func TestRiskSelectable(t *testing.T) {
 	cases := []struct {
 		r    Risk
@@ -12,7 +12,7 @@ func TestRiskSelectable(t *testing.T) {
 	}{
 		{RiskProtected, false},
 		{RiskUnknown, false},
-		{RiskMeasureOnly, false},
+		{RiskMeasureOnly, true},
 		{RiskSensitive, true},
 		{RiskRegret, true},
 		{RiskConfirm, true},
@@ -39,10 +39,22 @@ func TestRiskDefaultSelected(t *testing.T) {
 	}
 }
 
-// TestNonSelectableRiskCannotRunCommands confirms the validator rejects a
-// command on a structurally non-selectable rule — they are display/guidance
-// only and must never enter the deletion pipeline.
-func TestNonSelectableRiskCannotRunCommands(t *testing.T) {
+// TestMeasureOnlyNeedsSecondConfirm 锁定二次确认语义。
+func TestMeasureOnlyNeedsSecondConfirm(t *testing.T) {
+	if !RiskMeasureOnly.NeedsSecondConfirm() {
+		t.Error("RiskMeasureOnly.NeedsSecondConfirm() = false, want true")
+	}
+	for _, r := range []Risk{RiskProtected, RiskSensitive, RiskRegret, RiskConfirm, RiskSafe, RiskUnknown} {
+		if r.NeedsSecondConfirm() {
+			t.Errorf("Risk(%q).NeedsSecondConfirm() = true, want false", r)
+		}
+	}
+}
+
+// TestRisksCannotRunAutomaticCommands confirms the validator rejects a command
+// on protected/unknown/measure_only: those risks never run an automatic command
+// (measure_only only shows its Guide for manual use).
+func TestRisksCannotRunAutomaticCommands(t *testing.T) {
 	reg := &Registry{
 		Version: 1,
 		Rules: []Rule{
@@ -54,19 +66,23 @@ func TestNonSelectableRiskCannotRunCommands(t *testing.T) {
 				ID: "unknown-cmd", Name: "y", Risk: RiskUnknown,
 				Command: []string{"rm"}, Paths: []string{"~/something"},
 			},
+			{
+				ID: "protected-cmd", Name: "z", Risk: RiskProtected,
+				Command: []string{"rm"}, Paths: []string{"~/secret"},
+			},
 		},
 	}
 	errs := reg.Validate()
 	if len(errs) == 0 {
-		t.Fatal("expected validation errors for commands on non-selectable risks")
+		t.Fatal("expected validation errors for commands on restricted risks")
 	}
 	seen := map[string]bool{}
 	for _, e := range errs {
 		seen[e.RuleID] = true
 	}
-	for _, id := range []string{"measure-only-cmd", "unknown-cmd"} {
+	for _, id := range []string{"measure-only-cmd", "unknown-cmd", "protected-cmd"} {
 		if !seen[id] {
-			t.Errorf("rule %q with non-selectable risk + command was not rejected", id)
+			t.Errorf("rule %q with restricted risk + command was not rejected", id)
 		}
 	}
 }

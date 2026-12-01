@@ -31,6 +31,8 @@ var fixture = []File{
 	// Ollama：密钥（受保护）+ 模型权重（measure_only）
 	{Path: ".ollama/id_ed25519", Content: "-----BEGIN OPENSSH PRIVATE KEY-----\n"},
 	{Path: ".ollama/models/weights.bin", Content: "weights"},
+	// Linux 用户级 Flatpak 运行时（sys-flatpak-unused，no_path_delete）
+	{Path: "local/share/flatpak/runtime/runtime.bin", Content: "flatpak-runtime"},
 	// macOS 通用缓存根
 	{Path: "Library/Caches/SomeApp/blob.bin", Content: "appcache"},
 	// 凭证类文件：任何规则都不得触碰

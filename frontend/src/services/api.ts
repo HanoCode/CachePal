@@ -56,6 +56,13 @@ function toScanSummary(dto: SummaryDTO): ScanSummary {
         risk: it.risk,
         guide: it.guide ?? [],
         needsReview: it.needsReview ?? false,
+        rebuildCost: it.rebuildCost ?? undefined,
+        rebuildCostNote: it.rebuildCostNote ?? undefined,
+        requiresNetwork: it.requiresNetwork ?? false,
+        shared: it.shared ?? false,
+        affectsLoginState: it.affectsLoginState ?? false,
+        postCleanHint: it.postCleanHint ?? undefined,
+        noPathDelete: it.noPathDelete ?? false,
         // Go binding types `source` as string; narrow to the local union.
         explanation: it.explanation
           ? {
@@ -184,8 +191,11 @@ export async function fetchScanHistory(): Promise<ScanRecord[]> {
 }
 
 /** Clean the given rule IDs; every moved path lands in the OS trash (reversible). */
-export async function cleanItems(itemIds: string[]): Promise<{ taskId: string; reclaimed: number } | null> {
-  const res = await TaskService.Clean(itemIds);
+export async function cleanItems(
+  itemIds: string[],
+  confirmMeasureOnly = false,
+): Promise<{ taskId: string; reclaimed: number } | null> {
+  const res = await TaskService.Clean(itemIds, confirmMeasureOnly);
   return { taskId: res.taskId, reclaimed: res.reclaimed };
 }
 
@@ -258,6 +268,7 @@ export const defaultSettings: Settings = {
   ignoredRuleIds: [],
   historyRetentionDays: 90,
   scanHistoryCount: 5,
+  scanTrendEnabled: false,
   showUnknownItems: true,
   timeBuckets: [0, 1, 3, 7, 14, 30, 90, 180, 365],
   targetFreeGB: 0,
@@ -265,6 +276,11 @@ export const defaultSettings: Settings = {
   agentDeepClean: false,
   agentRetentionDays: 30,
   agentKeepArchived: true,
+  sessionArchiveEnabled: false,
+  sessionArchiveMaxAgeDays: 30,
+  sessionArchiveMaxInactivityDays: 7,
+  sessionArchiveMaxSessionsPerAgent: 10,
+  sessionArchivePerAgent: { codex: 14, claude: 30 },
   skillsManagement: true,
   skillDirs: [
     "~/.agents/skills",
@@ -377,4 +393,48 @@ export async function trashSkills(paths: string[]): Promise<SkillTrashResult> {
 /** 从回收站还原一次技能移除。 */
 export async function undoSkillTrash(taskId: string): Promise<boolean> {
   return SkillsService.Undo(taskId) as unknown as Promise<boolean>;
+}
+
+/** macOS 完全磁盘访问权限状态（其他平台恒为 granted）。 */
+export interface FdaStatus {
+  status: number;
+  granted: boolean;
+  detail: string;
+  isMacOS: boolean;
+  categories: { id: string; needsFDA: boolean; available: boolean; reason: string }[];
+}
+
+export async function fetchFdaStatus(): Promise<FdaStatus> {
+  const dto = (await SettingsService.FDAStatus()) as unknown as FdaStatus;
+  return { ...dto, categories: dto.categories ?? [] };
+}
+
+/** 打开 macOS 设置 → 隐私 → 完全磁盘访问。 */
+export async function openPrivacySettings(): Promise<string> {
+  return (await SettingsService.OpenPrivacySettings()) as unknown as string;
+}
+
+/** 会话归档预览（只读）：列出保留策略判定将归档的会话。 */
+export async function fetchArchivePreview() {
+  return TaskService.ArchivePreview();
+}
+
+/** 归档指定会话到冷目录（只复制+校验，原件删除仍走 Clean 管线）。 */
+export async function archiveSessions(paths: string[]) {
+  return TaskService.ArchiveSessions(paths);
+}
+
+/** 扫描趋势：7/30 天增长榜 + APFS 本地快照提示（只读，默认关）。 */
+export async function fetchScanTrend() {
+  return TaskService.ScanTrend();
+}
+
+/** 卸载残留清单（默认关、只列不清、全部默认不勾）。 */
+export async function fetchResidues() {
+  return TaskService.ListResidues();
+}
+
+/** 清理前复查残留项是否已被重装；true 表示必须中止。 */
+export async function residueReinstallGuard(paths: string[]) {
+  return TaskService.ResidueReinstallGuard(paths) as unknown as Promise<boolean>;
 }

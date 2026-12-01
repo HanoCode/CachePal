@@ -15,6 +15,7 @@ import { useChildStore } from "@/stores/childStore";
 import { useScanStore } from "@/stores/scanStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { ALL_SCAN_CATEGORIES } from "@/services/types";
+import { TrendCard } from "@/components/TrendCard";
 
 /** 某项是否已被选中：整项键，或其任一子项键（子项键以“规则 ID + 分隔符”为前缀）。 */
 function isPicked(id: string, selected: Set<string>): boolean {
@@ -206,6 +207,11 @@ if (!summary) {
       {/* 三联 KPI */}
       <div className="mt-4">
         <StatCards summary={summary} selectedBytes={pickedBytes} />
+      </div>
+
+      {/* 扫描趋势（设置开启时显示，只读） */}
+      <div className="mt-4">
+        <TrendCard />
       </div>
 
       {/* 上次扫描的大头 */}

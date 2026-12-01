@@ -371,6 +371,7 @@ export function App() {
   const [view, setView] = useState<View>({ name: "home" });
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [measureConfirmOpen, setMeasureConfirmOpen] = useState(false);
   const [undoToast, setUndoToast] = useState(false);
   const [detailOpen, setDetailOpen] = useState(false);
   const undoListRef = useScrollFade<HTMLDivElement>();
@@ -462,6 +463,13 @@ export function App() {
       kind: CacheItem["kind"];
       regenerability: CacheItem["regenerability"];
       risk?: string;
+      rebuildCost?: string;
+      rebuildCostNote?: string;
+      requiresNetwork?: boolean;
+      shared?: boolean;
+      affectsLoginState?: boolean;
+      postCleanHint?: string;
+      noPathDelete?: boolean;
     }[] = [];
     for (const key of selected) {
       if (isChildKey(key)) {
@@ -477,6 +485,13 @@ export function App() {
           kind: parent.kind,
           regenerability: parent.regenerability,
           risk: parent.risk,
+          rebuildCost: parent.rebuildCost,
+          rebuildCostNote: parent.rebuildCostNote,
+          requiresNetwork: parent.requiresNetwork,
+          shared: parent.shared,
+          affectsLoginState: parent.affectsLoginState,
+          postCleanHint: parent.postCleanHint,
+          noPathDelete: parent.noPathDelete,
         });
       } else {
         const item = itemById.get(key);
@@ -488,20 +503,30 @@ export function App() {
           kind: item.kind,
           regenerability: item.regenerability,
           risk: item.risk,
+          rebuildCost: item.rebuildCost,
+          rebuildCostNote: item.rebuildCostNote,
+          requiresNetwork: item.requiresNetwork,
+          shared: item.shared,
+          affectsLoginState: item.affectsLoginState,
+          postCleanHint: item.postCleanHint,
+          noPathDelete: item.noPathDelete,
         });
       }
     }
     return rows;
   }, [selected, itemById, kids]);
   const selectedBytes = selectedItems.reduce((a, i) => a + i.bytes, 0);
+  // 系统级禁删项（WinSxS / 特权包存储）即使被勾选，也只展示官方命令。
+  const allNoPathDelete =
+    selectedItems.length > 0 && selectedItems.every((i) => i.noPathDelete);
 
   /** 执行清理（清单抽屉确认后与免确认路径共用）。 */
-  const runCleanNow = async () => {
+  const runCleanNow = async (confirmMeasureOnly = false) => {
     const payload = Array.from(selected).map((id) => ({
       id,
       name: selectedItems.find((i) => i.id === id)?.displayName ?? id,
     }));
-    const reclaimed = await task.runClean(payload);
+    const reclaimed = await task.runClean(payload, confirmMeasureOnly);
     clear();
     // 清理后的撤销条：文件进入废纸篓，因此撤销是真实的。
     if (reclaimed > 0) setUndoToast(true);
@@ -519,6 +544,8 @@ export function App() {
     const noConfirm =
       selectedItems.length > 0 &&
       !permanent &&
+      !selectedItems.some((i) => i.risk === "measure_only") &&
+
       (policy === "never"
         ? selectedItems.every((i) => i.risk === "safe" || i.risk === "regret")
         : policy === "non-regenerable"
@@ -734,6 +761,41 @@ export function App() {
       <CommunityModal open={communityOpen} onClose={() => setCommunityOpen(false)} />
       <GuideModal open={guideOpen} onClose={() => setGuideOpen(false)} />
 
+      <Modal
+        open={measureConfirmOpen}
+        onClose={() => setMeasureConfirmOpen(false)}
+        label={t("模型与共享缓存二次确认")}
+        width={480}
+      >
+        <h2 className="text-lg font-semibold">{t("模型与共享缓存二次确认")}</h2>
+        <p className="mt-3 text-sm text-text-muted">
+          {allNoPathDelete
+            ? t("该系统级位置禁止按路径删除，请通过官方命令清理。")
+            : t("本次清理包含模型权重或共享缓存。按路径删除可能破坏工具的 digest 索引，或移除仍被其他工具引用的模型。")}
+        </p>
+        <p className="mt-2 text-sm text-text-muted">
+          {allNoPathDelete
+            ? t("详情面板提供官方命令，可复制后自行在终端执行。")
+            : t("文件会先移入回收站，可在清理历史中撤销；工具也提供官方清理命令，建议优先使用。")}
+        </p>
+        <div className="mt-5 flex justify-end gap-2">
+          <Button variant="secondary" onClick={() => setMeasureConfirmOpen(false)}>
+            {t("取消")}
+          </Button>
+          {!allNoPathDelete && (
+            <Button
+              variant="danger"
+              onClick={async () => {
+                setMeasureConfirmOpen(false);
+                await runCleanNow(true);
+              }}
+            >
+              {t("我已知晓，确认清理")}
+            </Button>
+          )}
+        </div>
+      </Modal>
+
       <Drawer open={drawerOpen} onClose={() => setDrawerOpen(false)} title={t("清理清单")}>
         <div className="mb-4 text-sm">
           {t("共")} <span className="tabular">{selectedItems.length}</span> {t("项")} ·{" "}
@@ -750,6 +812,23 @@ export function App() {
               <TypePill value={item.kind} />
               <RegenerabilityPill value={item.regenerability} />
             </div>
+            {(item.rebuildCost || item.requiresNetwork || item.shared || item.affectsLoginState || item.postCleanHint) && (
+              <div className="mt-2 space-y-0.5 rounded-md bg-muted/50 px-2 py-1.5 text-xs text-muted-foreground">
+                {item.rebuildCost && (
+                  <div>
+                    {t("重建代价：{level}", {
+                      level: item.rebuildCostNote
+                        ? `${item.rebuildCost}（${item.rebuildCostNote}）`
+                        : item.rebuildCost,
+                    })}
+                  </div>
+                )}
+                {item.requiresNetwork && <div>{t("需联网重建")}</div>}
+                {item.shared && <div>{t("与其他工具共享，实际释放空间可能小于显示值")}</div>}
+                {item.affectsLoginState && <div>{t("可能影响登录态")}</div>}
+                {item.postCleanHint && <div>{t("重建提示：{hint}", { hint: item.postCleanHint })}</div>}
+              </div>
+            )}
           </div>
         ))}
 
@@ -765,16 +844,14 @@ export function App() {
           </Button>
           <Button
             variant="danger"
-            onClick={async () => {
-              setDrawerOpen(false);
-              const payload = Array.from(selected).map((id) => ({
-                id,
-                name: selectedItems.find((i) => i.id === id)?.displayName ?? id,
-              }));
-              const reclaimed = await task.runClean(payload);
-              clear();
-              // 清理后的撤销条：文件进入废纸篓，因此撤销是真实的。
-              if (reclaimed > 0) setUndoToast(true);
+            onClick={() => {
+              // measure_only 需在清单之外再确认一次（DESIGN §3.3 二次确认）。
+              if (selectedItems.some((i) => i.risk === "measure_only")) {
+                setDrawerOpen(false);
+                setMeasureConfirmOpen(true);
+                return;
+              }
+              void runCleanNow();
             }}
           >
             {t("确认清理")}

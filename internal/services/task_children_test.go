@@ -144,7 +144,7 @@ func TestListChildrenDrillDownAndCleanFile(t *testing.T) {
 	if len(deep) != 1 || deep[0].Name != "model.bin" || deep[0].IsDir {
 		t.Fatalf("下钻子项不正确: %+v", deep)
 	}
-	res := ts.Clean([]string{deep[0].Key})
+	res := ts.Clean([]string{deep[0].Key}, false)
 	for _, item := range res.Results {
 		if item.Status == "skipped" || item.Status == "failed" {
 			t.Fatalf("文件清理失败: %+v", res.Results)

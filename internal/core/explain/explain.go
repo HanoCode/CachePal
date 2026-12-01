@@ -38,6 +38,15 @@ type Meta struct {
 	ItemCount int
 	Impact    string
 	AgeDays   int64
+
+	// Structured impact metadata (design-baseline §2.2). All are metadata —
+	// never file contents — so they are safe to include in AI prompts.
+	RebuildCost       string
+	RebuildCostNote   string
+	RequiresNetwork   bool
+	Shared            bool
+	AffectsLoginState bool
+	PostCleanHint     string
 }
 
 // FromRule builds the rule-based fallback. It reuses the rule's Impact text
@@ -62,11 +71,42 @@ func FromRule(m Meta) Explanation {
 	if m.AgeDays >= 0 && m.AgeDays < 1 {
 		risk = "最近 24 小时内有修改，默认不勾选。"
 	}
+
+	// §2.2 output口径: "可释放 X，代价：…" — append structured costs to the
+	// rule's own Impact text instead of replacing it, so existing rules keep
+	// their wording and stay backwards compatible.
+	keep := m.Impact
+	var costs []string
+	if m.RebuildCost != "" {
+		cost := "重建代价：" + m.RebuildCost
+		if m.RebuildCostNote != "" {
+			cost += "（" + m.RebuildCostNote + "）"
+		}
+		costs = append(costs, cost)
+	}
+	if m.RequiresNetwork {
+		costs = append(costs, "重建需要联网")
+	}
+	if m.Shared {
+		costs = append(costs, "与其他工具共享，实际释放空间可能小于显示值")
+	}
+	if m.AffectsLoginState {
+		costs = append(costs, "可能影响登录态")
+	}
+	if m.PostCleanHint != "" {
+		costs = append(costs, "重建提示："+m.PostCleanHint)
+	}
+	if len(costs) > 0 {
+		if keep != "" {
+			keep += "；"
+		}
+		keep += "代价：" + strings.Join(costs, "；") + "。"
+	}
 	return Explanation{
 		What:       what,
 		Purpose:    purpose,
 		Risk:       risk,
-		KeepImpact: m.Impact,
+		KeepImpact: keep,
 		Source:     "rule",
 	}
 }

@@ -22,6 +22,23 @@ func TestJudgeProtectedBasename(t *testing.T) {
 	}
 }
 
+// TestJudgeElectronLoginStateDirs 验证 Electron / 浏览器登录态目录被全局硬拦：
+// 即使规则误把它们列为清理目标，safety 也必须拒绝（DESIGN.md §10.2）。
+func TestJudgeElectronLoginStateDirs(t *testing.T) {
+	p := NewPolicy(t.TempDir(), nil, nil, nil, false)
+	old := time.Now().Add(-48 * time.Hour)
+	for _, name := range []string{"Local Storage", "IndexedDB", "Session Storage", "Cookies", "local storage", "indexeddb"} {
+		verdict, reason := p.Judge(filepath.Join("/any/electron/app", name), old)
+		if verdict != VerdictDenied {
+			t.Errorf("Judge(%q) = %v, want Denied (reason=%q)", name, verdict, reason)
+		}
+	}
+	// 正常缓存目录仍应放行，避免全局保护误伤。
+	if v, reason := p.Judge("/any/electron/app/Cache", old); v != VerdictOK {
+		t.Errorf("Judge(Cache) = %v, want OK (reason=%q)", v, reason)
+	}
+}
+
 // TestJudgeProtectedExtension confirms model-weight extensions are denied.
 func TestJudgeProtectedExtension(t *testing.T) {
 	p := NewPolicy(t.TempDir(), nil, nil, nil, false)

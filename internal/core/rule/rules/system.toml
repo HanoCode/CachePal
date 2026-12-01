@@ -56,6 +56,28 @@ impact = "系统崩溃与诊断报告；需要管理员权限"
 paths = ["/Library/Logs/DiagnosticReports"]
 mode = "contents"
 
+# WinSxS 是硬链接组件存储，禁止任何路径删除入口（DESIGN.md §10.5）。
+# 只测量 + guide 引导 DISM 官方命令；no_path_delete 在 policy 与 clean
+# 两层硬闸门拒绝路径删除，即使 measure_only 已二次确认也不放行。
+[[rules]]
+id = "sys-windows-winsxs"
+name = "Windows WinSxS 组件存储"
+risk = "measure_only"
+regenerable = false
+platforms = ["windows"]
+category = "system"
+vendor = "microsoft"
+data_type = "version"
+kind = "version"
+impact = "Windows 组件存储使用硬链接，禁止按路径删除；只能用 DISM 官方命令清理，误删会导致组件更新失败"
+rebuild_cost = "high"
+requires_network = true
+no_path_delete = true
+post_clean_hint = "以管理员身份运行 DISM /Online /Cleanup-Image /AnalyzeComponentStore 先看分析结论"
+guide = ["DISM", "/Online", "/Cleanup-Image", "/StartComponentCleanup"]
+paths = ["C:/Windows/WinSxS"]
+mode = "contents"
+
 [[generic]]
 root = "/Library/Caches"
 category = "system"

@@ -175,6 +175,7 @@ func cmdClean(args []string) int {
 	fs.SetOutput(os.Stderr)
 	ids := fs.String("ids", "", "逗号分隔的规则 id（必填）")
 	yes := fs.Bool("yes", false, "真正执行清理；缺省为 dry-run")
+	confirmMeasure := fs.Bool("confirm-measure", false, "确认清理模型权重/共享缓存（measure_only）；未指定时该类项被跳过")
 	home := fs.String("home", "", "以该目录作为用户主目录（测试/CI 用）")
 	scopeFlag := fs.String("scope", "", "扫描范围，盘符或目录，逗号分隔；缺省读取设置，设置也为空则全盘")
 	if err := fs.Parse(args); err != nil {
@@ -207,6 +208,7 @@ func cmdClean(args []string) int {
 	var cands []scan.Candidate
 	for _, c := range plan.Candidates {
 		if want[c.RuleID] {
+			c.ConfirmedMeasureOnly = *confirmMeasure
 			cands = append(cands, c)
 		}
 	}
@@ -230,7 +232,7 @@ func cmdSchema() int {
 		"version": Version,
 		"commands": []map[string]any{
 			{"name": "scan", "args": []string{"--scope <盘符或目录，逗号分隔>", "--size-gt <MB>", "--size-lt <MB>"}, "desc": "只读扫描，输出候选 JSON；范围缺省读取设置；size 参数按大小筛选"},
-			{"name": "clean", "args": []string{"--ids <a,b>", "--yes", "--scope <盘符或目录，逗号分隔>"}, "desc": "清理指定规则；缺省 dry-run；范围缺省读取设置"},
+			{"name": "clean", "args": []string{"--ids <a,b>", "--yes", "--confirm-measure", "--scope <盘符或目录，逗号分隔>"}, "desc": "清理指定规则；缺省 dry-run；measure_only 需 --confirm-measure 二次确认；范围缺省读取设置"},
 			{"name": "skills list", "args": []string{"--dirs <目录，逗号分隔>", "--home <目录>"}, "desc": "列出各 AI 工具技能目录中的技能；--dirs 缺省读取设置"},
 			{"name": "skills trash", "args": []string{"--paths <路径，逗号分隔>", "--yes"}, "desc": "把技能移入系统回收站；缺省 dry-run；只接受技能清单中的条目"},
 			{"name": "schema", "args": []string{}, "desc": "输出本 schema"},

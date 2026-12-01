@@ -49,7 +49,7 @@ func fakeHomeWithCache(t *testing.T) string {
 }
 
 // TestScanOutputsJSONOnly 验证 stdout 只有 JSON（AI-first 约定），
-// 且候选中的 measure_only 项不可选。用 --home 指向假目录避免扫真实数据。
+// 且候选项的勾选状态与可选性一致。用 --home 指向假目录避免扫真实数据。
 func TestScanOutputsJSONOnly(t *testing.T) {
 	home := fakeHomeWithCache(t)
 	code, out := runMain(t, "scan", "--home", home)

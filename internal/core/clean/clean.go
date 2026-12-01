@@ -122,10 +122,25 @@ func (e *localExecutor) Execute(ctx context.Context, candidates []scan.Candidate
 			FreedBytes: c.SizeBytes,
 		}
 
-		// 0. 风险闸门：不可选风险（protected / unknown / measure_only）
-		// 无论调用方传入什么，都在结构上被拒绝。
+		// 0. 风险闸门：不可选风险（protected / unknown）无论调用方传入什么，
+		// 都在结构上被拒绝。
 		if !c.Selectable() {
 			res.Err = fmt.Errorf("risk %q is not selectable; refusing to clean %s", c.Risk, c.RuleID)
+			results = append(results, res)
+			continue
+		}
+		// 0a. 系统级禁删位置：即使 measure_only 已二次确认，也绝不按路径删除，
+		// 只通过 Guide 引导官方命令（DESIGN.md §10.5）。
+		if c.NoPathDelete {
+			res.Err = fmt.Errorf("path deletion forbidden for system-critical location %s; use the official command", c.RuleID)
+			results = append(results, res)
+			continue
+		}
+		// 0b. measure_only 二次确认闸门：模型权重/共享 blob 删除可能破坏索引，
+		// 必须显式置位 ConfirmedMeasureOnly（UI 专属弹窗 / CLI --confirm-measure）。
+		// 这是核心层硬闸门，任何调用路径都无法绕过。
+		if c.Risk.NeedsSecondConfirm() && !c.ConfirmedMeasureOnly {
+			res.Err = fmt.Errorf("risk %q needs explicit second confirmation; refusing to clean %s", c.Risk, c.RuleID)
 			results = append(results, res)
 			continue
 		}

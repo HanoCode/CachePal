@@ -69,7 +69,7 @@ func TestCleanPolicySkipsSensitiveWithoutConfirm(t *testing.T) {
 			Paths: []string{target}, SizeBytes: 100},
 	}}
 
-	res := ts.Clean([]string{"sensitive-rule"})
+	res := ts.Clean([]string{"sensitive-rule"}, false)
 	found := false
 	for _, item := range res.Results {
 		if item.RuleID == "sensitive-rule" && item.Status == "skipped" {
@@ -104,7 +104,7 @@ func TestCleanPolicyNeverAllowsSensitive(t *testing.T) {
 			Paths: []string{target}, SizeBytes: 100},
 	}}
 
-	res := ts.Clean([]string{"sensitive-rule"})
+	res := ts.Clean([]string{"sensitive-rule"}, false)
 	deleted := false
 	for _, item := range res.Results {
 		if item.RuleID == "sensitive-rule" && item.Status == "deleted" {
@@ -119,8 +119,7 @@ func TestCleanPolicyNeverAllowsSensitive(t *testing.T) {
 	}
 }
 
-// TestCleanPolicyBlocksMeasureOnly 验证 measure_only 结构性不可清理：
-// 只测量 + 复制官方命令，永不进入删除流水线。
+// TestCleanPolicyBlocksMeasureOnly 验证 measure_only 未经二次确认不可清理。
 func TestCleanPolicyBlocksMeasureOnly(t *testing.T) {
 	home := t.TempDir()
 	models := filepath.Join(home, ".ollama", "models")
@@ -140,11 +139,20 @@ func TestCleanPolicyBlocksMeasureOnly(t *testing.T) {
 			Paths: []string{models}, SizeBytes: 1},
 	}}
 
-	res := ts.Clean([]string{"ollama-models"})
+	res := ts.Clean([]string{"ollama-models"}, false)
 	if len(res.Results) != 1 || res.Results[0].Status != "skipped" {
-		t.Fatalf("measure_only 应被跳过: %+v", res.Results)
+		t.Fatalf("未二次确认的 measure_only 应被跳过: %+v", res.Results)
 	}
 	if _, err := os.Stat(models); err != nil {
 		t.Fatalf("measure_only 路径不应被删除: %v, results=%+v", err, res.Results)
+	}
+
+	// 二次确认后走正常回收站流水线。
+	res = ts.Clean([]string{"ollama-models"}, true)
+	if len(res.Results) != 1 || res.Results[0].Status != "deleted" {
+		t.Fatalf("已二次确认的 measure_only 应被清理: %+v", res.Results)
+	}
+	if _, err := os.Stat(models); !os.IsNotExist(err) {
+		t.Fatalf("measure_only 路径应已被移入回收站: %v, results=%+v", err, res.Results)
 	}
 }

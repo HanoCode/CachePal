@@ -3,6 +3,7 @@ package fakeroot
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/HanoCode/CachePal/internal/core/rule"
@@ -17,6 +18,7 @@ func TestFixtureLayout(t *testing.T) {
 		".claude/logs/main.log",
 		".codex/cache/tmpfile",
 		".ollama/models/weights.bin",
+		"local/share/flatpak/runtime/runtime.bin",
 		"Library/Caches/SomeApp/blob.bin",
 	} {
 		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(f))); err != nil {
@@ -53,13 +55,19 @@ func TestBuiltinScanOnFakeRoot(t *testing.T) {
 		t.Errorf("claude logs size = %d, want %d", claude.SizeBytes, len("log line\n"))
 	}
 
-	// Ollama 模型权重可见但不可选（measure_only 只测量 + 复制官方命令）。
+	// Ollama 模型权重可见且可选，但默认不勾选，删除需二次确认。
 	ollama, ok := byID["ollama-models"]
 	if !ok {
 		t.Fatal("ollama-models 未出现在扫描结果中")
 	}
-	if ollama.Risk != rule.RiskMeasureOnly || ollama.Selectable() {
-		t.Errorf("ollama-models risk=%s selectable=%v, want measure_only/false", ollama.Risk, ollama.Selectable())
+	if ollama.Risk != rule.RiskMeasureOnly || !ollama.Selectable() {
+		t.Errorf("ollama-models risk=%s selectable=%v, want measure_only/true", ollama.Risk, ollama.Selectable())
+	}
+	if ollama.Selected {
+		t.Error("ollama-models 默认不应勾选")
+	}
+	if !ollama.Risk.NeedsSecondConfirm() {
+		t.Error("ollama-models 应要求二次确认")
 	}
 
 	// 受保护项绝不作为候选出现。
@@ -79,4 +87,31 @@ func TestBuiltinScanOnFakeRoot(t *testing.T) {
 			}
 		}
 	}
+}
+
+// TestLinuxSystemRuleScansOnFakeRoot 验证 Linux 系统规则在假根上能被扫描命中，
+// 且携带 no_path_delete / guide（只测量 + 官方命令，禁止路径删除）。
+func TestLinuxSystemRuleScansOnFakeRoot(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("linux-only system rules")
+	}
+	root := New(t)
+	reg, err := rule.LoadBuiltin()
+	if err != nil {
+		t.Fatalf("LoadBuiltin: %v", err)
+	}
+	policy := safety.NewPolicy(root, reg.Protected, nil, nil, false)
+	plan, err := scan.New(reg, policy, root).Scan(t.Context())
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	for _, c := range plan.Candidates {
+		if c.RuleID == "sys-flatpak-unused" {
+			if !c.NoPathDelete || len(c.Guide) == 0 {
+				t.Errorf("sys-flatpak-unused 应为 no_path_delete + guide: %+v", c)
+			}
+			return
+		}
+	}
+	t.Fatal("sys-flatpak-unused 未在假根扫描中命中")
 }

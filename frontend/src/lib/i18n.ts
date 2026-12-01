@@ -134,6 +134,8 @@ const en: Record<string, string> = {
   "游戏": "Games",
   "Steam / Epic 等游戏平台与游戏缓存": "Caches of Steam / Epic and other game platforms",
   "自定义规则与未归类缓存": "Custom rules and uncategorized caches",
+  "图标 / 预览 / 字体缓存诊断修复，不是空间清理；默认关闭": "Icon / preview / font cache diagnostics, not space cleanup; off by default",
+  "诊断修复": "Diagnostics",
   "扫描系统级缓存": "Scan system-level caches",
   "包含系统应用缓存，部分项需要管理员权限": "Includes system application caches. Some items need administrator rights.",
   "需先勾选「系统」分类，再开启此开关扫描需管理员权限的目录": "Select the System category first, then enable this to scan directories requiring administrator rights.",
@@ -246,6 +248,19 @@ const en: Record<string, string> = {
   "点击记录展开逐项结果和失败原因。这是你第二次信任 CachePal 的依据。": "Click a record to see per-item results and failure reasons. This is how you keep trusting CachePal.",
   "确认": "Confirm",
   "确认清理": "Confirm cleanup",
+  "模型与共享缓存二次确认": "Second confirmation for model and shared caches",
+  "本次清理包含模型权重或共享缓存。按路径删除可能破坏工具的 digest 索引，或移除仍被其他工具引用的模型。":
+    "This cleanup includes model weights or shared caches. Deleting by path may break a tool's digest index or remove a model still referenced by another tool.",
+  "文件会先移入回收站，可在清理历史中撤销；工具也提供官方清理命令，建议优先使用。":
+    "Files go to the trash first and can be undone from history. Each tool also has an official cleanup command, which is recommended.",
+  "我已知晓，确认清理": "I understand, clean anyway",
+  "该系统级位置禁止按路径删除，请通过官方命令清理。": "This system location cannot be deleted by path. Use the official command instead.",
+  "详情面板提供官方命令，可复制后自行在终端执行。": "The detail panel shows the official command; copy it and run it in a terminal.",
+  "重建代价：{level}": "Rebuild cost: {level}",
+  "需联网重建": "Requires network to rebuild",
+  "与其他工具共享，实际释放空间可能小于显示值": "Shared with other tools; actual space freed may be smaller",
+  "可能影响登录态": "May affect login state",
+  "重建提示：{hint}": "Rebuild hint: {hint}",
   "空间充足": "Plenty of space",
   "立即重启更新": "Restart now to update",
   "类型": "Type",
@@ -394,6 +409,15 @@ const en: Record<string, string> = {
   // 缓存汇总页扫描态
   "正在汇总缓存来源": "Grouping cache sources",
   "按来源归类，扫描完成后即可逐项勾选": "Grouping by source — pick items once the scan finishes",
+  "部分区域需要完全磁盘访问才能扫描": "Some areas need Full Disk Access to scan",
+  "未授权的分类已折叠，其他分类可以正常扫描和清理。": "Unauthorized categories are folded; other categories work normally.",
+  "需要完全磁盘访问才能扫描此区域": "Full Disk Access is required to scan this area",
+  "前往系统设置": "Open System Settings",
+  "增长榜": "Growth ranking",
+  "{n} 天": "{n} days",
+  "尚无足够扫描记录": "Not enough scan history yet",
+  "失效规则": "stale rule",
+  "存在 APFS 本地快照，实际可回收空间可能小于显示值": "Local APFS snapshots exist; actual space freed may be smaller",
 };
 
 /** 按语言取文案：英文缺失回退中文，中文缺失回退键本身。{占位} 由 params 替换。 */

@@ -26,8 +26,21 @@ func cand(id string, risk rule.Risk, paths ...string) scan.Candidate {
 	return scan.Candidate{RuleID: id, Risk: risk, Paths: paths, SizeBytes: 1}
 }
 
+// TestNoPathDeleteRejected 验证系统级禁删项即使完成 measure_only 二次确认，
+// 授权层也一律跳过（WinSxS / 特权包存储只能走官方命令）。
+func TestNoPathDeleteRejected(t *testing.T) {
+	home := t.TempDir()
+	c := cand("sys-winsxs", rule.RiskMeasureOnly, mkCache(t, home, "W"))
+	c.NoPathDelete = true
+	c.ConfirmedMeasureOnly = true
+	a := New(safety.NewPolicy(home, nil, nil, nil, false), nil)
+	ok, skipped := a.AuthorizeAll([]scan.Candidate{c}, false)
+	if len(ok) != 0 || len(skipped) != 1 {
+		t.Fatalf("no_path_delete 应被拒绝: ok=%+v skipped=%+v", ok, skipped)
+	}
+}
+
 // TestNonSelectableRisksSkipped 验证不可选风险即使授予能力也被跳过。
-// measure_only 已按用户选择放开，走与敏感项相同的普通闸门。
 func TestNonSelectableRisksSkipped(t *testing.T) {
 	home := t.TempDir()
 	a := New(safety.NewPolicy(home, nil, nil, nil, false), map[Capability]bool{CapDeleteSensitive: true})
@@ -44,13 +57,22 @@ func TestNonSelectableRisksSkipped(t *testing.T) {
 	}
 }
 
-// TestMeasureOnlyBlocked 验证 measure_only 结构性不可清理：只测量 + 复制官方命令。
-func TestMeasureOnlyBlocked(t *testing.T) {
+// TestMeasureOnlyNeedsSecondConfirm 验证 measure_only 未经二次确认被拒，
+// 置位 ConfirmedMeasureOnly 后放行（走与敏感项相同的普通闸门）。
+func TestMeasureOnlyNeedsSecondConfirm(t *testing.T) {
 	home := t.TempDir()
 	a := New(safety.NewPolicy(home, nil, nil, nil, false), nil)
-	ok, skipped := a.AuthorizeAll([]scan.Candidate{cand("m", rule.RiskMeasureOnly, mkCache(t, home, "M"))}, false)
+	c := cand("m", rule.RiskMeasureOnly, mkCache(t, home, "M"))
+
+	ok, skipped := a.AuthorizeAll([]scan.Candidate{c}, false)
 	if len(ok) != 0 || len(skipped) != 1 {
-		t.Fatalf("measure_only 应被拒绝: ok=%+v skipped=%+v", ok, skipped)
+		t.Fatalf("未确认的 measure_only 应被拒绝: ok=%+v skipped=%+v", ok, skipped)
+	}
+
+	c.ConfirmedMeasureOnly = true
+	ok, skipped = a.AuthorizeAll([]scan.Candidate{c}, false)
+	if len(ok) != 1 || len(skipped) != 0 {
+		t.Fatalf("已二次确认的 measure_only 应放行: ok=%+v skipped=%+v", ok, skipped)
 	}
 }
 

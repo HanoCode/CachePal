@@ -65,18 +65,27 @@ type Settings struct {
 	IgnoredRuleIDs       []string `json:"ignoredRuleIds"`
 	HistoryRetentionDays int      `json:"historyRetentionDays"`
 	// ScanHistoryCount 扫描历史保留条数：每次扫描都记录，0 = 不记录。
-	ScanHistoryCount int   `json:"scanHistoryCount"`
+	ScanHistoryCount int `json:"scanHistoryCount"`
+	// ScanTrendEnabled 扫描快照差分（默认关）：只读持久化按来源大小，展示增长榜。
+	ScanTrendEnabled bool  `json:"scanTrendEnabled"`
 	ShowUnknownItems bool  `json:"showUnknownItems"`
 	TimeBuckets      []int `json:"timeBuckets"`
 	TargetFreeGB     int   `json:"targetFreeGB"`
 
 	// AI tools
-	AgentDeepClean      bool     `json:"agentDeepClean"`
-	AgentRetentionDays  int      `json:"agentRetentionDays"`
-	AgentKeepArchived   bool     `json:"agentKeepArchived"`
-	SkillsManagement    bool     `json:"skillsManagement"`
-	SkillDirs           []string `json:"skillDirs"`
-	SkillIdleWindowDays int      `json:"skillIdleWindowDays"`
+	AgentDeepClean     bool `json:"agentDeepClean"`
+	AgentRetentionDays int  `json:"agentRetentionDays"`
+	AgentKeepArchived  bool `json:"agentKeepArchived"`
+	// SessionArchive* 驱动会话归档（design-baseline §6 / P1-1）。默认关。
+	SessionArchiveEnabled  bool `json:"sessionArchiveEnabled"`
+	SessionArchiveMaxAge   int  `json:"sessionArchiveMaxAgeDays"`
+	SessionArchiveInactive int  `json:"sessionArchiveMaxInactivityDays"`
+	SessionArchiveMaxCount int  `json:"sessionArchiveMaxSessionsPerAgent"`
+	// Per-agent retention overrides (P1-1b): map[agent]maxAgeDays.
+	SessionArchivePerAgent map[string]int `json:"sessionArchivePerAgent"`
+	SkillsManagement       bool           `json:"skillsManagement"`
+	SkillDirs              []string       `json:"skillDirs"`
+	SkillIdleWindowDays    int            `json:"skillIdleWindowDays"`
 
 	// Space accounting
 	SizeAccounting       string   `json:"sizeAccounting"`
@@ -184,16 +193,22 @@ func (s *SettingsService) DefaultSettings() Settings {
 		IgnoredRuleIDs:       []string{},
 		HistoryRetentionDays: 90,
 		ScanHistoryCount:     5,
+		ScanTrendEnabled:     false,
 		ShowUnknownItems:     true,
 		TimeBuckets:          []int{0, 1, 3, 7, 14, 30, 90, 180, 365},
 		TargetFreeGB:         0,
 
-		AgentDeepClean:      false,
-		AgentRetentionDays:  30,
-		AgentKeepArchived:   true,
-		SkillsManagement:    true,
-		SkillDirs:           []string{"~/.agents/skills", "~/.claude/skills", "~/.codex/skills", "~/.config/opencode/skills", "~/.workbuddy/skills"},
-		SkillIdleWindowDays: 14,
+		AgentDeepClean:         false,
+		AgentRetentionDays:     30,
+		AgentKeepArchived:      true,
+		SessionArchiveEnabled:  false,
+		SessionArchiveMaxAge:   30,
+		SessionArchiveInactive: 7,
+		SessionArchiveMaxCount: 10,
+		SessionArchivePerAgent: map[string]int{"codex": 14, "claude": 30},
+		SkillsManagement:       true,
+		SkillDirs:              []string{"~/.agents/skills", "~/.claude/skills", "~/.codex/skills", "~/.config/opencode/skills", "~/.workbuddy/skills"},
+		SkillIdleWindowDays:    14,
 
 		SizeAccounting:       "reclaimable",
 		SpaceReconcile:       true,

@@ -206,6 +206,12 @@ func (r *Registry) Validate() []ValidationError {
 		if !ru.Risk.AllowsCommand() && hasCommand {
 			errs = append(errs, ValidationError{RuleID: ru.ID, Field: "command", Msg: fmt.Sprintf("%q-risk rules cannot run commands (they are never selected for cleanup)", ru.Risk)})
 		}
+		// no_path_delete rules must be measure_only + Guide; otherwise a
+		// rule author could accidentally create a non-cleanable item that
+		// still looks like a normal deletion target in the UI.
+		if ru.NoPathDelete && (ru.Risk != RiskMeasureOnly || len(ru.Guide) == 0) {
+			errs = append(errs, ValidationError{RuleID: ru.ID, Field: "no_path_delete", Msg: "requires measure_only risk and a non-empty guide"})
+		}
 	}
 
 	return errs

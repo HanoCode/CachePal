@@ -85,6 +85,37 @@ func TestDryRunDoesNotDelete(t *testing.T) {
 	}
 }
 
+// TestNoPathDeleteRefused 验证系统级禁删项即使带二次确认标志，执行器也不
+// 按路径删除（WinSxS / 特权包存储只走 Guide）。
+func TestNoPathDeleteRefused(t *testing.T) {
+	home := t.TempDir()
+	target := filepath.Join(home, "winsxs")
+	if err := os.MkdirAll(target, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f := filepath.Join(target, "component.dll")
+	if err := os.WriteFile(f, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cand := newCandidate(t, target)
+	cand.Risk = rule.RiskMeasureOnly
+	cand.NoPathDelete = true
+	cand.ConfirmedMeasureOnly = true
+
+	ft := &fakeTrash{available: true}
+	results := NewLocal(safety.NewPolicy(home, nil, nil, nil, false), ft).Execute(
+		context.Background(), []scan.Candidate{cand}, false, MethodTrash)
+	if len(results) != 1 || results[0].Err == nil {
+		t.Fatalf("no_path_delete 应被拒绝: %+v", results)
+	}
+	if len(ft.moved) != 0 {
+		t.Errorf("回收站收到禁删项: %v", ft.moved)
+	}
+	if _, err := os.Stat(f); err != nil {
+		t.Fatalf("禁删项被移除: %v", err)
+	}
+}
+
 // TestNonSelectableRiskRefused 验证执行器会拒绝不可选风险的候选项
 // （protected / unknown），即使调用方直接传入。
 // 这些候选项不得进入回收站。measure_only 已按用户选择放开，走同一套安全闸门。

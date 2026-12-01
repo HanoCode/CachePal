@@ -46,7 +46,7 @@ core 的 7 级 Risk，每个风险在 **domain 层**决定了它是否可勾选�
 | `confirm` | 日志/旧版本/临时文件 | 可勾选 | 否 | destructive 红 |
 | `safe` | 纯缓存，自动重生成 | 可勾选 | **是** | regenerable 绿 |
 | `unknown` | 像 AI 相关但无匹配规则 | **锁定**（只列大小） | 否 | 中性 |
-| `measure_only` | 模型权重/共享 blob 层（Ollama/HF） | **锁定**（只测量+引导官方命令） | 否 | 中性 |
+| `measure_only` | 模型权重/共享 blob 层（Ollama/HF） | 可勾选（需二次确认） | 否 | 中性 |
 
 ### 前端颜色映射（唯一允许的前端风险逻辑）
 
@@ -71,8 +71,10 @@ worktree / model / config / credential / other`）用中性 pill 展示，只描
 
 1. **预勾选由 core 决定，前端不得覆盖。** `safe` 项按 `Risk.DefaultSelected()` 默认勾选，
    其余默认不勾。core 在 domain 层强制 `Selectable()`，前端 checkbox 对不可选风险（
-   `protected / unknown / measure_only`）必须禁用。禁止"跳过确认自动执行"的叠加——
-   任何清理都先过确认清单抽屉。
+   `protected / unknown`）必须禁用。禁止"跳过确认自动执行"的叠加——
+   任何清理都先过确认清单抽屉。`measure_only` 可勾选但默认不勾，且在清单之外必须
+   再过一道专属风险确认弹窗；后端 `policy` 与 `clean` 双重校验二次确认标志，
+   CLI 也须显式传 `--confirm-measure`，任何路径都无法绕过。
 
 2. **agent 会话数据永久豁免批量清理。** 会话是 `sensitive`，core 已确保 `DefaultSelected()==false`
    且近 24h 受保护（`safety.Recency = 24h`）；会话类永远是独立 opt-in 类别，任何

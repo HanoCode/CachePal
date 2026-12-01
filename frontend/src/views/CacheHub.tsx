@@ -14,6 +14,7 @@ import { ItemKind } from "@/services/types";
 import { EmptyState } from "@/components/EmptyState";
 import { HubScanningState } from "@/components/HubScanningState";
 import { useT } from "@/lib/i18n";
+import { FdaNotice } from "@/components/FdaNotice";
 
 /** 排序方式。 */
 type SortKey = "size" | "name" | "regen";
@@ -230,6 +231,7 @@ export function CacheHub({
 
   return (
     <div ref={scrollRef} className="scroll-fade flex-1 overflow-auto p-6">
+      <FdaNotice />
       <div className="mb-4 flex items-center justify-between gap-4">
         <h1 className="text-xl font-semibold">缓存汇总</h1>
         <div className="flex items-center gap-2">

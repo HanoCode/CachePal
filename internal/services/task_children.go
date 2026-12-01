@@ -145,11 +145,12 @@ func (t *TaskService) ListChildren(ruleID, dirPath string) []ChildDTO {
 	for _, root := range roots {
 		var kids []scan.Child
 		var err error
-		if cand.Selectable() {
+		if cand.Selectable() && !cand.Risk.NeedsSecondConfirm() {
 			kids, err = scan.ListChildren(ctx, policy, root)
 		} else {
-			// 不可清理项仅为展示：跳过模型权重等受保护扩展名过滤，
-			// 路径级保护仍在 scan.ListChildrenForMeasure 内执行。
+			// 不可清理项与需二次确认的 measure_only 项：跳过模型权重等受保护
+			// 扩展名过滤，让模型权重文件可见以便用户了解占用来源；路径级保护
+			// 仍在 scan.ListChildrenForMeasure 内执行。
 			kids, err = scan.ListChildrenForMeasure(ctx, policy, root)
 		}
 		if err != nil {
@@ -189,20 +190,27 @@ func (t *TaskService) ListChildren(ruleID, dirPath string) []ChildDTO {
 // 风险、归属（vetoer）与 hook 都继承自父规则，因此拆分到子项不会绕过任何检查。
 func childCandidate(parent scan.Candidate, k scan.Child) scan.Candidate {
 	return scan.Candidate{
-		RuleID:      parent.RuleID,
-		Name:        parent.Name + " · " + k.Name,
-		Risk:        parent.Risk,
-		Kind:        parent.Kind,
-		Paths:       []string{k.Path},
-		SizeBytes:   k.SizeBytes,
-		ItemCount:   k.ItemCount,
-		Regenerable: parent.Regenerable,
-		Impact:      parent.Impact,
-		HookName:    parent.HookName,
-		Identity:    []identity.FileIdentity{k.Identity},
-		Category:    parent.Category,
-		Vendor:      parent.Vendor,
-		Guide:       parent.Guide,
+		RuleID:            parent.RuleID,
+		Name:              parent.Name + " · " + k.Name,
+		Risk:              parent.Risk,
+		Kind:              parent.Kind,
+		Paths:             []string{k.Path},
+		SizeBytes:         k.SizeBytes,
+		ItemCount:         k.ItemCount,
+		Regenerable:       parent.Regenerable,
+		Impact:            parent.Impact,
+		RebuildCost:       parent.RebuildCost,
+		RebuildCostNote:   parent.RebuildCostNote,
+		RequiresNetwork:   parent.RequiresNetwork,
+		Shared:            parent.Shared,
+		AffectsLoginState: parent.AffectsLoginState,
+		PostCleanHint:     parent.PostCleanHint,
+		NoPathDelete:      parent.NoPathDelete,
+		HookName:          parent.HookName,
+		Identity:          []identity.FileIdentity{k.Identity},
+		Category:          parent.Category,
+		Vendor:            parent.Vendor,
+		Guide:             parent.Guide,
 	}
 }
 

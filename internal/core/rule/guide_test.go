@@ -23,6 +23,26 @@ func TestGuideRejectsShellMetacharacters(t *testing.T) {
 	}
 }
 
+// TestNoPathDeleteRequiresMeasureOnlyGuide 防止规则作者误配禁删项：
+// no_path_delete 必须同时是 measure_only 且给出官方命令。
+func TestNoPathDeleteRequiresMeasureOnlyGuide(t *testing.T) {
+	reg := &Registry{Version: 1, Rules: []Rule{
+		{ID: "bad-risk", Name: "bad", Risk: RiskConfirm, NoPathDelete: true, Paths: []string{"~/x"}, Mode: PathModeContents},
+		{ID: "no-guide", Name: "bad", Risk: RiskMeasureOnly, NoPathDelete: true, Paths: []string{"~/x"}, Mode: PathModeContents},
+	}}
+	seen := map[string]bool{}
+	for _, e := range reg.Validate() {
+		if e.Field == "no_path_delete" {
+			seen[e.RuleID] = true
+		}
+	}
+	for _, id := range []string{"bad-risk", "no-guide"} {
+		if !seen[id] {
+			t.Errorf("误配的 no_path_delete 规则 %q 未被校验拒绝", id)
+		}
+	}
+}
+
 // TestOllamaGuideIsArgv 验证内置 ollama-models 规则声明了展示用的官方命令。
 func TestOllamaGuideIsArgv(t *testing.T) {
 	reg, err := LoadBuiltin()

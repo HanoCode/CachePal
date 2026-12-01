@@ -11,7 +11,8 @@ export const CATEGORY_META: Record<SourceCategory, { label: string; order: numbe
   social: { label: "社交通讯", order: 5 },
   office: { label: "办公效率", order: 6 },
   game: { label: "游戏", order: 7 },
-  other: { label: "其他", order: 8 },
+  diagnostic: { label: "诊断修复", order: 8 },
+  other: { label: "其他", order: 9 },
 };
 
 /** 品牌显示名；未登记的 vendor 直接显示原始值。 */

@@ -24,6 +24,9 @@ protected = [
   "~/Library/Messages",
   "~/Library/Keychains",
   "~/Library/Application Support/AddressBook",
+  # Session archive cold storage (design-baseline §6): never scan/clean the
+  # archived transcripts, or a later scan would destroy the archive.
+  "~/.cachepal/histories_archived",
 ]
 
 [large_scan]

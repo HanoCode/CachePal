@@ -9,6 +9,8 @@ import {
   RotateCcw,
   Folder,
   Bot,
+  ChevronLeft,
+  ChevronRight,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { Settings, SourceCategory } from "@/services/types";
@@ -40,6 +42,7 @@ const CATEGORY_HELP_KEY: Record<SourceCategory, string> = {
   social: "微信 / QQ / 钉钉 / 飞书等聊天工具的缓存",
   office: "WPS / Office / 邮件客户端等办公应用的缓存",
   game: "Steam / Epic 等游戏平台与游戏缓存",
+  diagnostic: "图标 / 预览 / 字体缓存诊断修复，不是空间清理；默认关闭",
   other: "自定义规则与未归类缓存",
 };
 const SCAN_CATEGORY_OPTIONS = [...ALL_SCAN_CATEGORIES].sort(
@@ -89,6 +92,8 @@ export function SettingsView() {
   // 规则明细：进入规则页时加载一次，只读。
   const [rules, setRules] = useState<RuleInfo[] | null>(null);
   const [rulesError, setRulesError] = useState<string | null>(null);
+  const [rulesPageSize, setRulesPageSize] = useState(20);
+  const [rulesPage, setRulesPage] = useState(1);
   useEffect(() => {
     if (section !== "rules" || rules !== null) return;
     let cancelled = false;
@@ -115,6 +120,11 @@ export function SettingsView() {
   }
 
   const set = <K extends keyof Settings>(key: K) => (v: Settings[K]) => update(key, v);
+
+  const ruleCount = rules?.length ?? 0;
+  const rulesTotalPages = Math.max(1, Math.ceil(ruleCount / rulesPageSize));
+  const rulesCurrentPage = Math.min(rulesPage, rulesTotalPages);
+  const pagedRules = rules?.slice((rulesCurrentPage - 1) * rulesPageSize, rulesCurrentPage * rulesPageSize) ?? [];
 
   const selectedCategories = settings.scanCategories?.length ? settings.scanCategories : ALL_SCAN_CATEGORIES;
   const toggleCategory = (key: SourceCategory, checked: boolean) => {
@@ -250,6 +260,16 @@ export function SettingsView() {
                     max={50}
                   />
                 </Row>
+                <Row
+                  title="扫描趋势差分"
+                  description="默认关；开启后只读持久化每次扫描的大小，在概览展示 7/30 天增长榜，不自动删除"
+                >
+                  <Switch
+                    checked={settings.scanTrendEnabled}
+                    onChange={set("scanTrendEnabled")}
+                    label="扫描趋势差分"
+                  />
+                </Row>
               </Card>
               <Card title="自动清理">
                 <Row title="启用定时清理" description="按计划自动清理可再生缓存项，不会触碰会话数据">
@@ -281,6 +301,52 @@ export function SettingsView() {
           {section === "ai" && (
             <>
               <h1 className="mb-5 text-xl font-semibold">AI 工具</h1>
+              <Card title="会话归档删除">
+                <Row
+                  title="启用会话归档"
+                  description="超出保留期的会话先 gzip 归档到冷目录，原件删除仍走回收站；归档目录不会被任何规则扫描。默认关"
+                >
+                  <Switch
+                    checked={settings.sessionArchiveEnabled}
+                    onChange={set("sessionArchiveEnabled")}
+                    label="启用会话归档"
+                  />
+                </Row>
+                {settings.sessionArchiveEnabled && (
+                  <>
+                    <Row title="最大保留天数" description="会话创建超过该天数才可能归档；Codex 默认 14 天，其他 30 天">
+                      <NumberField
+                        label="最大保留天数"
+                        value={settings.sessionArchiveMaxAgeDays}
+                        onChange={set("sessionArchiveMaxAgeDays")}
+                        unit="天"
+                        min={7}
+                        max={365}
+                      />
+                    </Row>
+                    <Row title="不活跃天数" description="会话最后活动超过该天数才归档，与保留天数同时满足">
+                      <NumberField
+                        label="不活跃天数"
+                        value={settings.sessionArchiveMaxInactivityDays}
+                        onChange={set("sessionArchiveMaxInactivityDays")}
+                        unit="天"
+                        min={1}
+                        max={365}
+                      />
+                    </Row>
+                    <Row title="每工具保留会话数" description="超出数量时归档最旧的会话">
+                      <NumberField
+                        label="每工具保留会话数"
+                        value={settings.sessionArchiveMaxSessionsPerAgent}
+                        onChange={set("sessionArchiveMaxSessionsPerAgent")}
+                        unit="个"
+                        min={1}
+                        max={200}
+                      />
+                    </Row>
+                  </>
+                )}
+              </Card>
               <Card title="技能管理">
                 <Row title="启用技能管理" description="在侧栏「技能」页列出各 AI 工具技能目录中的技能，支持移除（进回收站）">
                   <Switch
@@ -374,7 +440,7 @@ export function SettingsView() {
                 {!rulesError && rules === null && (
                   <div className="px-5 py-3.5 text-xs text-text-muted">加载中…</div>
                 )}
-                {rules?.map((r) => (
+                {pagedRules.map((r) => (
                   <div key={r.id} className="border-t border-border px-5 py-3 first:border-t-0">
                     <div className="flex items-center justify-between gap-3">
                       <span className="text-md">{r.name}</span>
@@ -394,6 +460,54 @@ export function SettingsView() {
                   </div>
                 ))}
               </Card>
+              {rules && ruleCount > 0 && (
+                <div className="-mt-4 mb-6 flex flex-wrap items-center justify-between gap-3 text-xs text-text-muted">
+                  <label className="flex items-center gap-2">
+                    每页
+                    <select
+                      value={rulesPageSize}
+                      onChange={(e) => {
+                        setRulesPageSize(Number(e.target.value));
+                        setRulesPage(1);
+                      }}
+                      className="focus-ring h-[var(--control-h)] rounded-lg border border-border bg-surface-2 px-2 text-xs text-text"
+                      aria-label="每页显示数量"
+                    >
+                      {[10, 20, 50, 100].map((n) => (
+                        <option key={n} value={n}>
+                          {n}
+                        </option>
+                      ))}
+                    </select>
+                    条
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <span>
+                      {(rulesCurrentPage - 1) * rulesPageSize + 1}-
+                      {Math.min(rulesCurrentPage * rulesPageSize, ruleCount)} / {ruleCount}
+                    </span>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      icon={ChevronLeft}
+                      disabled={rulesCurrentPage <= 1}
+                      onClick={() => setRulesPage(rulesCurrentPage - 1)}
+                      aria-label="上一页"
+                    />
+                    <span>
+                      {rulesCurrentPage} / {rulesTotalPages}
+                    </span>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      icon={ChevronRight}
+                      disabled={rulesCurrentPage >= rulesTotalPages}
+                      onClick={() => setRulesPage(rulesCurrentPage + 1)}
+                      aria-label="下一页"
+                    />
+                  </div>
+                </div>
+              )}
             </>
           )}
 
@@ -401,6 +515,18 @@ export function SettingsView() {
           {section === "advanced" && (
             <>
               <h1 className="mb-5 text-xl font-semibold">高级</h1>
+              <Card title="应用卸载残留">
+                <Row
+                  title="启用残留扫描"
+                  description="默认关；只列出卸载后遗留的目录，按风险分档，全部默认不勾，Group Containers 等仅审核"
+                >
+                  <Switch
+                    checked={settings.appResidueEnabled}
+                    onChange={set("appResidueEnabled")}
+                    label="启用残留扫描"
+                  />
+                </Row>
+              </Card>
               <Card title="确认与安全">
                 <Row
                   title="清理确认策略"

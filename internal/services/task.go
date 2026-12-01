@@ -296,6 +296,8 @@ func (t *TaskService) Scan() (SummaryDTO, error) {
 	}
 	// 记录本次扫描到扫描历史（条数由设置控制，0 = 不记录）。
 	t.recordScanHistory(summary, scanStarted, timeSince(scanStarted))
+	// 扫描趋势（默认关）：只读持久化每次扫描的按来源大小，用于 7/30 天增长榜。
+	t.recordTrend(summary, scanStarted)
 	t.notifyLowDisk(summary)
 	t.emit(EventScanDone, summary)
 	return summary, nil
@@ -358,8 +360,17 @@ func (t *TaskService) selectedCandidates(ids []string) []scan.Candidate {
 // setting (trash = reversible via Undo; permanent = unrecoverable), and an
 // authorizer skips non-selectable risks and unconfirmed sensitive items
 // before anything executes.
-func (t *TaskService) Clean(ids []string) CleanResultDTO {
+//
+// confirmMeasureOnly 是 measure_only（模型权重/共享 blob）的二次确认标志：
+// 前端专属风险弹窗或 CLI --confirm-measure 才会置位。未置位时该类候选被
+// policy 与 clean 双重拒绝。
+func (t *TaskService) Clean(ids []string, confirmMeasureOnly bool) CleanResultDTO {
 	cands := t.selectedCandidates(ids)
+	for i := range cands {
+		if cands[i].Risk.NeedsSecondConfirm() {
+			cands[i].ConfirmedMeasureOnly = confirmMeasureOnly
+		}
+	}
 	taskID := newTaskID()
 
 	result := CleanResultDTO{TaskID: taskID}

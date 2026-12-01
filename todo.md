@@ -29,14 +29,14 @@ CachePal 现在是三级 `Tier`（primary/optional/keep）。SenseScrub 是五�
   - `confirm` — 日志/旧版本/临时文件。提供不预选
   - `safe` — 自动重生成的纯缓存。预选
   - `unknown` — 像 AI 相关但无匹配规则。列出大小但不提供清理（不隐藏任何东西）
-  - `measure_only` — 模型权重/共享 blob 层。只读测量 + 引导官方命令（见第六节）
+  - `measure_only` — 模型权重/共享 blob 层。默认不勾、只测量 + 引导官方命令；用户显式选择并二次确认后可清理（见第六节）
 - [x] `Selectable()` / `DefaultSelected()` 下沉到 domain/Rule 层强制执行
 - [x] 引入 `Kind`（数据内在类型，与属于哪个 agent 无关）驱动分组与按 kind 安全规则
 - [x] `Target.DefaultSelected *bool` 例外机制：重建代价高的 safe 项可自降为不预选
 
 **参考实现**
 - `internal/domain/domain.go:15` — `type Risk string` 及 7 个常量（:20–:47）
-- `internal/domain/domain.go:53` — `func (r Risk) Selectable() bool`（protected/unknown/measure_only → false）
+- `internal/core/rule/rule.go` — `func (r Risk) Selectable() bool`（protected/unknown → false；measure_only 可选需二次确认）
 - `internal/domain/domain.go:66` — `func (r Risk) DefaultSelected() bool { return r == RiskSafe }`
 - `internal/domain/domain.go:71` — `type Kind`；`:109 type Target`；`:125 DefaultSelected *bool`
 
@@ -135,8 +135,8 @@ SenseScrub 最聪明的设计，CachePal 应直接采纳：
 - [x] 同理处理 Hugging Face / LM Studio / oMLX / 共享 blob 层（`huggingface.toml` / `local_models.toml`）
 
 **参考实现**
-- `internal/domain/domain.go:40-47` — `RiskMeasureOnly` 的设计注释（解释为何绝不路径删除）
-- `internal/domain/domain.go:53` — `Selectable()` 把 measure_only 归为 false
+- `internal/core/rule/rule.go` — `RiskMeasureOnly` 设计注释；`NeedsSecondConfirm()` 标记二次确认
+- `internal/core/clean/clean.go` — `Execute` 内 `ConfirmedMeasureOnly` 硬闸门（CLI/UI 统一）
 
 ## 七、扫描健壮性与去重
 
@@ -323,31 +323,31 @@ SenseScrub 在 GUI 之前先把 CLI 跑通，价值是**不依赖 GUI 即可验�
 完整设计与设置项定义见 `temp/cache-cleanup-integration-design.md`。以下为按期的执行清单。
 
 **P0 地基（小而全 MVP 上半）**
-- [ ] `measure_only` 项 DTO 增加 `guide` + UI「复制官方命令」（只复制不执行）
-- [ ] policy 预算记账：`Budget{MaxItems, MaxBytes, MaxSensitive}` + 超限 Skip
-- [ ] 修 24h recency 语义：`VerdictNeedsReview` 不再被丢弃，24h 内项改为"不预选但可选"
-- [ ] 时间桶柱状图（0/1/3/7/14/30/90/180/365 天）+ `RiskUnknown` 灰显
-- [ ] "不再清理"忽略列表（按规则 ID）+ 恢复入口
-- [ ] 设置项框架扩展：新增约 45 个字段，前后端同步 + 默认值兼容
+- [x] `measure_only` 项 DTO 增加 `guide` + UI「复制官方命令」（只复制不执行）
+- [x] policy 预算记账：`Budget{MaxItems, MaxBytes, MaxSensitive}` + 超限 Skip
+- [x] 修 24h recency 语义：`VerdictNeedsReview` 不再被丢弃，24h 内项改为"不预选但可选"
+- [x] 时间桶柱状图（0/1/3/7/14/30/90/180/365 天）+ `RiskUnknown` 灰显
+- [x] "不再清理"忽略列表（按规则 ID）+ 恢复入口
+- [x] 设置项框架扩展：新增约 45 个字段，前后端同步 + 默认值兼容
 
 **P1 覆盖与判断**
-- [ ] AI agent 深度覆盖：会话 / 快照 / 日志 / 旧版本（默认关、默认不勾，收窄现有 protected）
-- [ ] 社交 / 下载工具缓存规则（`social.toml`，只清 Cache，硬保护聊天记录与媒体）
-- [ ] 大小筛选 `WithSizeRange` + CLI `--size-gt/--size-lt` + 按目标空间勾选（`targetFreeGB`）
-- [ ] 引用检查 / 消费者判定（限 worktree/snapshot/version/skill，预算 2s）
-- [ ] 安全边界加强：云盘 / 密钥扩展 / Win+Linux 系统树 / 用户目录红线
-- [ ] 性能冗余门禁（CPU / 内存 / 磁盘余量，执行中分批复查）
-- [ ] 空间口径：macOS APFS 克隆计数 + Windows FileIndex 硬链接去重 + df 对账
+- [x] AI agent 深度覆盖：会话 / 快照 / 日志 / 旧版本（默认关、默认不勾，收窄现有 protected）
+- [x] 社交 / 下载工具缓存规则（`social.toml`，只清 Cache，硬保护聊天记录与媒体）
+- [ ] 大小筛选 `WithSizeRange` + CLI `--size-gt/--size-lt` + 按目标空间勾选（`targetFreeGB`）：前两项已落地；`targetFreeGB` 自动勾选未做
+- [x] 引用检查 / 消费者判定（限 worktree/snapshot/version/skill，预算 2s）
+- [x] 安全边界加强：云盘 / 密钥扩展 / Win+Linux 系统树 / 用户目录红线
+- [x] 性能冗余门禁（CPU / 内存 / 磁盘余量，执行中分批复查）
+- [ ] 空间口径：macOS APFS 克隆计数 + Windows FileIndex 硬链接去重 + df 对账：后两项已落地，APFS 克隆计数未做
 
 **P2 运维**
-- [ ] 自动定时清理（只清 RiskSafe、强制回收站、guard veto、默认关）
+- [x] 自动定时清理（只清 RiskSafe、强制回收站、guard veto、默认关）
 - [x] 技能目录管理（2026-12-01 首版落地：`internal/core/skills` 清单扫描 + `SkillsService`（List/Trash/Undo，复用 clean→trash→identity→undo 管线，回收站不可用整体拒绝）+ 侧栏「技能」页 + 设置中心「AI 工具」分区 + CLI `skills list/trash`。问题标记：失效软链 / 缺 SKILL.md / 同名重复 / 内容分叉。**不做**调用证据解析与升级安装分发；软链只移链接本身，清单外路径一律拒绝）
 - [ ] 技能调用证据：解析 JSONL / DB 只读统计真实调用，支撑「久未使用」筛选（skillIdleWindowDays 已有，后端判定待接）
-- [ ] 大文件 / 相似照片 / 应用卸载残留（三个独立入口，默认全关）
+- [x] 大文件 / 相似照片 / 应用卸载残留（三个独立入口，默认全关）
 
 **P3 增强**
-- [ ] AI 逐项分析（四要素；本地 Ollama / OpenAI-compatible；只读、不参与决策）
-- [ ] 生产目录红线 + 盘外备份台账 + 历史保留期
+- [x] AI 逐项分析（四要素；本地 Ollama / OpenAI-compatible；只读、不参与决策）
+- [ ] 生产目录红线 + 盘外备份台账 + 历史保留期：备份台账（backup_ledger）已落地；生产目录红线与历史保留期未做
 - [ ] Linux 回收站后端探测（`gio trash` / `trash-put`，不可用则拒绝执行）
 
 **明确不做**：Q 的硬删实现、cleanzo 技能升级/安装/分发、"每批清空回收站"、AI 参与删除决策、桌面一键脚本（A9）。

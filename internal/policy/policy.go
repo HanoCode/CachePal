@@ -112,8 +112,9 @@ func (a *Authorizer) Granted(c Capability) bool {
 // 为 false 时 sensitive 一律跳过。
 //
 // 判定顺序：
-//  1. 风险闸门：不可选风险（protected / unknown / measure_only）直接跳过。
-//  2. 敏感门控：RiskSensitive 仅在 allowSensitive 为 true 时放行。
+//  1. 风险闸门：不可选风险（protected / unknown）直接跳过。
+//     2a. measure_only 门控：未二次确认（ConfirmedMeasureOnly）直接跳过。
+//     2b. 敏感门控：RiskSensitive 仅在 allowSensitive 为 true 时放行。
 //  3. 路径安全：safety.CheckAll（deny-list、符号链接等）。
 //  4. 文件级安全：safety.Judge 的 VerdictDenied（受保护文件名/扩展名）。
 //  5. 预算记账：超过 Budget 的项被跳过，原因写入 Skip。
@@ -139,6 +140,16 @@ func (a *Authorizer) AuthorizeAll(cands []scan.Candidate, allowSensitive bool) (
 func (a *Authorizer) check(c scan.Candidate, allowSensitive bool) string {
 	if !c.Selectable() {
 		return fmt.Sprintf("风险 %q 不可清理", c.Risk)
+	}
+
+	// 系统级禁删位置（WinSxS / 特权包存储）：即使二次确认也拒绝路径删除，
+	// 只引导官方命令（DESIGN.md §10.5）。
+	if c.NoPathDelete {
+		return "系统级位置禁止按路径删除，请执行官方命令"
+	}
+
+	if c.Risk.NeedsSecondConfirm() && !c.ConfirmedMeasureOnly {
+		return "模型/共享缓存需二次确认后才能清理"
 	}
 
 	if c.Risk == rule.RiskSensitive && !allowSensitive {

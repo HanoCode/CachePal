@@ -137,3 +137,63 @@ func TestNewPathsNotUnderProtectedDirs(t *testing.T) {
 		}
 	}
 }
+
+// TestDockDiagnosticRules 验证 P0-4：Dock db 默认不勾且文案写明布局重置，
+// iconcache 为 safe 且给出 killall Dock 重建提示。
+func TestDockDiagnosticRules(t *testing.T) {
+	reg, err := LoadBuiltin()
+	if err != nil {
+		t.Fatalf("LoadBuiltin: %v", err)
+	}
+	db := reg.FindRule("dock-layout-db")
+	if db == nil || db.Risk != RiskConfirm || db.Category != "diagnostic" || db.Risk.DefaultSelected() ||
+		!strings.Contains(db.Impact, "Launchpad 图标布局将重置") {
+		t.Fatalf("dock-layout-db 应为 confirm/diagnostic/默认不勾且写明布局重置: %+v", db)
+	}
+	icon := reg.FindRule("dock-iconcache")
+	if icon == nil || icon.Risk != RiskSafe || icon.Category != "diagnostic" ||
+		!strings.Contains(icon.PostCleanHint, "killall Dock") {
+		t.Fatalf("dock-iconcache 应为 safe/diagnostic 且给出 killall Dock: %+v", icon)
+	}
+}
+
+// TestImpactMetadataOptional 验证 §2.2 结构化字段全部可选（缺省保持零值），
+// 且带字段的 TOML 能被正确解析；内置 HF 规则必须携带 high/网络/共享口径。
+func TestImpactMetadataOptional(t *testing.T) {
+	plain, err := Load([]byte("version = 1\n[[rules]]\nid = \"p\"\nrisk = \"safe\"\npaths = [\"/tmp/p\"]\n"))
+	if err != nil {
+		t.Fatalf("Load plain: %v", err)
+	}
+	p := plain.FindRule("p")
+	if p == nil || p.RebuildCost != "" || p.RebuildCostNote != "" || p.RequiresNetwork || p.Shared || p.AffectsLoginState || p.PostCleanHint != "" {
+		t.Fatalf("缺省元数据应保持零值: %+v", p)
+	}
+
+	rich, err := Load([]byte(`version = 1
+[[rules]]
+id = "r"
+risk = "measure_only"
+rebuild_cost = "high"
+rebuild_cost_note = "重新下载数 GB"
+requires_network = true
+shared = true
+affects_login_state = true
+post_clean_hint = "hf cache prune"
+`))
+	if err != nil {
+		t.Fatalf("Load rich: %v", err)
+	}
+	r := rich.FindRule("r")
+	if r == nil || r.RebuildCost != "high" || r.RebuildCostNote != "重新下载数 GB" || !r.RequiresNetwork || !r.Shared || !r.AffectsLoginState || r.PostCleanHint != "hf cache prune" {
+		t.Fatalf("结构化元数据解析失败: %+v", r)
+	}
+
+	builtin, err := LoadBuiltin()
+	if err != nil {
+		t.Fatalf("LoadBuiltin: %v", err)
+	}
+	hf := builtin.FindRule("hf-hub-cache")
+	if hf == nil || hf.RebuildCost != "high" || !hf.RequiresNetwork || !hf.Shared {
+		t.Fatalf("hf-hub-cache 应携带 high/需联网/共享元数据: %+v", hf)
+	}
+}

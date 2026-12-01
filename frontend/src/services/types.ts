@@ -64,6 +64,15 @@ export interface CacheItem {
   explanation?: Explanation;
   /** 24h 内有修改：默认不勾选，但仍可选。 */
   needsReview?: boolean;
+  /** 结构化影响元数据（design-baseline §2.2）；全部可选，缺省回退 deleteEffect。 */
+  rebuildCost?: string;
+  rebuildCostNote?: string;
+  requiresNetwork?: boolean;
+  shared?: boolean;
+  affectsLoginState?: boolean;
+  postCleanHint?: string;
+  /** 系统级禁删位置：只测量 + guide，禁止按路径删除。 */
+  noPathDelete?: boolean;
 }
 
 /** 汇总页分组的归属大类，由规则的 category 字段决定（见 internal/core/rule/rules）。 */
@@ -76,6 +85,7 @@ export type SourceCategory =
   | "social"
   | "office"
   | "game"
+  | "diagnostic"
   | "other";
 
 /** 扫描分类全集与默认勾选集合；与后端 SettingsService 保持一致。 */
@@ -88,6 +98,7 @@ export const ALL_SCAN_CATEGORIES: SourceCategory[] = [
   "social",
   "office",
   "game",
+  "diagnostic",
   "other",
 ];
 export const DEFAULT_SCAN_CATEGORIES: SourceCategory[] = ["agent", "devtool"];
@@ -275,6 +286,8 @@ export interface Settings {
   historyRetentionDays: number;
   /** 扫描历史保留条数：每次扫描都记录；0 = 不记录。 */
   scanHistoryCount: number;
+  /** 扫描快照差分（默认关）：只读增长榜，不自动删。 */
+  scanTrendEnabled: boolean;
   showUnknownItems: boolean;
   timeBuckets: number[];
   /** 按目标空间勾选；0 = 不启用。 */
@@ -284,6 +297,12 @@ export interface Settings {
   agentDeepClean: boolean;
   agentRetentionDays: number;
   agentKeepArchived: boolean;
+  /** 会话归档：默认关；原件删除仍走回收站管线。 */
+  sessionArchiveEnabled: boolean;
+  sessionArchiveMaxAgeDays: number;
+  sessionArchiveMaxInactivityDays: number;
+  sessionArchiveMaxSessionsPerAgent: number;
+  sessionArchivePerAgent: Record<string, number>;
   skillsManagement: boolean;
   skillDirs: string[];
   skillIdleWindowDays: number;

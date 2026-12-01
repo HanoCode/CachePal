@@ -44,17 +44,24 @@ const (
 )
 
 // Selectable reports whether a target of this risk may be selected by the
-// user at all. Protected and Unknown are structurally non-selectable — this
-// constraint is enforced here, in the domain layer, so no UI or CLI path can
-// accidentally unlock them. MeasureOnly is selectable by explicit user choice;
-// the safety gates (protected names/paths, symlinks, trash) still apply.
+// user at all. protected / unknown 结构性不可选——在领域层强制，任何 UI/CLI
+// 路径都无法解锁。measure_only 经用户二次确认后可选：这里放开勾选，删除仍
+// 必须在 clean.Execute 通过 confirmMeasureOnly 闸门，且 safety（受保护名/路径、
+// 符号链接、回收站）照常生效。
 func (r Risk) Selectable() bool {
 	switch r {
-	case RiskProtected, RiskUnknown, RiskMeasureOnly:
+	case RiskProtected, RiskUnknown:
 		return false
 	default:
 		return true
 	}
+}
+
+// NeedsSecondConfirm reports whether a risk needs an explicit second
+// confirmation before deletion. measure_only（模型权重/共享 blob）删除可能
+// 破坏 digest 索引或移除仍在使用的模型，故独立于普通清单确认再确认一次。
+func (r Risk) NeedsSecondConfirm() bool {
+	return r == RiskMeasureOnly
 }
 
 // AllowsCommand reports whether a rule of this risk may declare an automatic
@@ -125,6 +132,23 @@ type Rule struct {
 	Impact         string   `toml:"impact"`
 	Apps           []string `toml:"apps"`
 	MinMB          int      `toml:"min_mb"` // only recommend if size >= this
+
+	// Structured impact metadata (design-baseline §2.2). All fields are
+	// optional; empty/false means the UI falls back to the Impact text.
+	// RebuildCost is one of low | medium | high; RebuildCostNote carries the
+	// typical description (e.g. "首次构建约慢 3 倍").
+	RebuildCost       string `toml:"rebuild_cost"`
+	RebuildCostNote   string `toml:"rebuild_cost_note"`
+	RequiresNetwork   bool   `toml:"requires_network"`
+	Shared            bool   `toml:"shared"`
+	AffectsLoginState bool   `toml:"affects_login_state"`
+	PostCleanHint     string `toml:"post_clean_hint"`
+
+	// NoPathDelete forbids path-based deletion even after the measure_only
+	// second confirmation. For system-critical locations (WinSxS, privileged
+	// package stores) that must only be handled through Guide. policy and
+	// clean enforce it independently of the rule file.
+	NoPathDelete bool `toml:"no_path_delete"`
 
 	// DefaultSelectedOverride, when non-nil, overrides Risk.DefaultSelected()
 	// for this rule. Used for safe-tier items whose regeneration is expensive.

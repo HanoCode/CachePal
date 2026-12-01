@@ -34,6 +34,14 @@ type ItemDTO struct {
 	LastUsedDaysAgo int64    `json:"lastUsedDaysAgo"` // -1 = unknown
 	Impact          string   `json:"impact"`
 	Paths           []string `json:"paths"`
+	// Structured impact metadata (design-baseline §2.2). Optional.
+	RebuildCost       string `json:"rebuildCost,omitempty"`
+	RebuildCostNote   string `json:"rebuildCostNote,omitempty"`
+	RequiresNetwork   bool   `json:"requiresNetwork,omitempty"`
+	Shared            bool   `json:"shared,omitempty"`
+	AffectsLoginState bool   `json:"affectsLoginState,omitempty"`
+	PostCleanHint     string `json:"postCleanHint,omitempty"`
+	NoPathDelete      bool   `json:"noPathDelete,omitempty"`
 	// Guide 是 measure_only 项的官方命令（argv 数组），仅供展示/复制。
 	// 后端永不执行它，也不经 shell。
 	Guide []string `json:"guide,omitempty"`
@@ -203,25 +211,35 @@ func toSummary(plan *scan.Plan, scannedAt string) SummaryDTO {
 			}
 		}
 		src.Items = append(src.Items, ItemDTO{
-			ID:              c.RuleID,
-			Name:            c.Name,
-			Risk:            string(c.Risk),
-			Kind:            string(c.Kind),
-			Regenerability:  string(regenFor(c, regen)),
-			Selectable:      c.Selectable(),
-			DefaultChecked:  c.Selected,
-			SizeBytes:       c.SizeBytes,
-			ItemCount:       c.ItemCount,
-			LastUsedDaysAgo: c.NewestDaysAgo,
-			Impact:          c.Impact,
-			Paths:           c.Paths,
-			Guide:           c.Guide,
-			NeedsReview:     c.NeedsReview,
+			ID:                c.RuleID,
+			Name:              c.Name,
+			Risk:              string(c.Risk),
+			Kind:              string(c.Kind),
+			Regenerability:    string(regenFor(c, regen)),
+			Selectable:        c.Selectable(),
+			DefaultChecked:    c.Selected,
+			SizeBytes:         c.SizeBytes,
+			ItemCount:         c.ItemCount,
+			LastUsedDaysAgo:   c.NewestDaysAgo,
+			Impact:            c.Impact,
+			Paths:             c.Paths,
+			RebuildCost:       c.RebuildCost,
+			RebuildCostNote:   c.RebuildCostNote,
+			RequiresNetwork:   c.RequiresNetwork,
+			Shared:            c.Shared,
+			AffectsLoginState: c.AffectsLoginState,
+			PostCleanHint:     c.PostCleanHint,
+			NoPathDelete:      c.NoPathDelete,
+			Guide:             c.Guide,
+			NeedsReview:       c.NeedsReview,
 			Explanation: func() *explain.Explanation {
 				e := explain.FromRule(explain.Meta{
 					Name: c.Name, Kind: string(c.Kind), Risk: string(c.Risk),
 					Category: c.Category, SizeMB: c.SizeBytes >> 20, ItemCount: c.ItemCount,
 					Impact: c.Impact, AgeDays: c.NewestDaysAgo,
+					RebuildCost: c.RebuildCost, RebuildCostNote: c.RebuildCostNote,
+					RequiresNetwork: c.RequiresNetwork, Shared: c.Shared,
+					AffectsLoginState: c.AffectsLoginState, PostCleanHint: c.PostCleanHint,
 				})
 				return &e
 			}(),

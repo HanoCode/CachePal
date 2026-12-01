@@ -13,5 +13,7 @@ category = "devtool"
 vendor = "jetbrains"
 data_type = "cache"
 impact = "IDE 索引与缓存，删除后下次打开需重建索引，大项目可能耗时较长。不影响项目源码与设置"
+rebuild_cost = "medium"
+rebuild_cost_note = "大项目首次重新索引耗时较长"
 paths = ["~/AppData/Local/JetBrains/*/caches"]
 mode = "contents"

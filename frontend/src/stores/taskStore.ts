@@ -32,6 +32,7 @@ interface TaskStore {
   /** Begin a clean run: build the pending item list, then call the backend. */
   runClean: (
     ids: { id: string; name: string }[],
+    confirmMeasureOnly?: boolean,
   ) => Promise<number>;
   /** Mark an item's terminal state (called from event handler). */
   setItemState: (ruleId: string, state: CleanItemState) => void;
@@ -50,7 +51,7 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
   lastResult: null,
   undoing: false,
 
-  runClean: async (ids) => {
+  runClean: async (ids, confirmMeasureOnly = false) => {
     if (ids.length === 0) return 0;
 
     // Subscribe once — the backend emits ticks BEFORE each item runs.
@@ -101,7 +102,7 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
       lastResult: null,
     });
 
-    const res = await cleanItems(ids.map((x) => x.id));
+    const res = await cleanItems(ids.map((x) => x.id), confirmMeasureOnly);
     const reclaimed = res?.reclaimed ?? 0;
     set({
       phase: "done",

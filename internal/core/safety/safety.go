@@ -55,6 +55,15 @@ var ProtectedNames = map[string]bool{
 	"extra_model_paths.yaml": true,
 	"config.txt":             true,
 	"ui_config.json":         true,
+
+	// Electron / browser login-state stores (design-baseline §3.6 P0-3).
+	// Previously each rule had to exclude them by hand; a single misconfigured
+	// rule could wipe login sessions. ProtectedNames makes it a global hard
+	// block: no rule or CLI path can delete them.
+	"local storage":   true,
+	"indexeddb":       true,
+	"session storage": true,
+	"cookies":         true,
 }
 
 // ProtectedExtensions are extensions of model weights or other expensive to
@@ -122,11 +131,11 @@ type Policy struct {
 // testability); protected, protectedPaths and denyGlobs may contain "~".
 func NewPolicy(home string, protected, protectedPaths, denyGlobs []string, allowSymlinks bool) *Policy {
 	p := &Policy{
-		Protected:       make([]string, 0, len(protected)),
-		ProtectedPaths:  make([]string, 0, len(protectedPaths)),
-		DenyGlobs:       make([]string, 0, len(denyGlobs)),
-		AllowSymlinks:   allowSymlinks,
-		protectedSet:    make(map[string]bool, len(protected)+len(protectedPaths)),
+		Protected:         make([]string, 0, len(protected)),
+		ProtectedPaths:    make([]string, 0, len(protectedPaths)),
+		DenyGlobs:         make([]string, 0, len(denyGlobs)),
+		AllowSymlinks:     allowSymlinks,
+		protectedSet:      make(map[string]bool, len(protected)+len(protectedPaths)),
 		protectedPathsSet: make([]string, 0, len(protectedPaths)),
 	}
 	for _, s := range protected {

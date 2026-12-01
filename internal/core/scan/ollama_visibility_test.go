@@ -42,8 +42,8 @@ func TestOllamaMeasureOnlyVisible(t *testing.T) {
 		if c.Risk != rule.RiskMeasureOnly {
 			t.Errorf("ollama-models risk = %q, want measure_only", c.Risk)
 		}
-		if c.Selectable() {
-			t.Error("ollama-models 应不可选：measure_only 只测量 + 复制官方命令")
+		if !c.Selectable() {
+			t.Error("ollama-models 应可选：measure_only 经二次确认后可清理")
 		}
 		if c.Selected {
 			t.Error("ollama-models 默认不应勾选")

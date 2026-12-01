@@ -30,6 +30,17 @@ type Candidate struct {
 	Regenerable bool `json:"regenerable"`
 	// Impact is the human-readable explanation shown in the UI.
 	Impact string `json:"impact"`
+	// Structured impact metadata from the rule (design-baseline §2.2).
+	// All optional; the UI falls back to Impact when unset.
+	RebuildCost       string `json:"rebuildCost,omitempty"`
+	RebuildCostNote   string `json:"rebuildCostNote,omitempty"`
+	RequiresNetwork   bool   `json:"requiresNetwork,omitempty"`
+	Shared            bool   `json:"shared,omitempty"`
+	AffectsLoginState bool   `json:"affectsLoginState,omitempty"`
+	PostCleanHint     string `json:"postCleanHint,omitempty"`
+	// NoPathDelete: system-critical locations that may only be measured and
+	// guided to an official command, never deleted by path.
+	NoPathDelete bool `json:"noPathDelete,omitempty"`
 	// Selected is the checkbox state. It is derived from Risk.DefaultSelected()
 	// unless an explicit rule-level override applies. Non-selectable risks
 	// (protected/unknown/measure_only) are always false.
@@ -52,11 +63,15 @@ type Candidate struct {
 	// NewestDaysAgo 是候选路径中最新一次修改距今天数（-1 = 未知）。
 	// 用于前端时间桶筛选；与 NeedsReview 共用同一套 mtime 事实。
 	NewestDaysAgo int64 `json:"newestDaysAgo"`
+	// ConfirmedMeasureOnly 表示用户已对 measure_only 项完成二次确认。
+	// 仅执行期使用（json:"-" 不下发前端），由 services / CLI 在用户确认后置位；
+	// policy 与 clean 都会校验它，未经确认的 measure_only 一律拒绝。
+	ConfirmedMeasureOnly bool `json:"-"`
 }
 
 // Selectable reports whether the user may toggle this candidate at all. It is
 // enforced here and mirrors rule.Risk.Selectable(), so no UI or CLI path can
-// unlock a protected/unknown/measure_only item.
+// unlock a protected/unknown item. measure_only 可选，但删除需二次确认。
 func (c Candidate) Selectable() bool { return c.Risk.Selectable() }
 
 // Plan is the full scan result: candidates grouped for UI display.

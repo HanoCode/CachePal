@@ -72,8 +72,9 @@ paths = ["~/.codex/cache"]
 mode = "contents"
 
 # ---- Ollama (local model runtime) ----
-# Model weights are measure_only — never deleted by path; measure + guide the
-# user to `ollama rm` instead.
+# Model weights are measure_only: selectable only after a separate second
+# confirmation, always trash-first; Guide shows `ollama rm` as the recommended
+# official alternative.
 
 [[rules]]
 id = "ollama-models"
@@ -85,6 +86,11 @@ category = "agent"
 vendor = "ollama"
 data_type = "model"
 impact = "local LLM weights; large but re-downloadable. Shown for awareness, never auto-deleted"
+rebuild_cost = "high"
+rebuild_cost_note = "重新下载数 GB 模型权重"
+requires_network = true
+shared = true
+post_clean_hint = "ollama list 查看 tag，ollama rm <tag> 为官方移除方式"
 paths = ["~/.ollama/models"]
 mode = "contents"
 # 展示给用户的官方命令（argv 数组，CachePal 永不执行）。模型名由用户在终端自行补充。
