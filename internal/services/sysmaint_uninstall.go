@@ -16,33 +16,61 @@ import (
 	"github.com/HanoCode/CachePal/internal/core/clean"
 	"github.com/HanoCode/CachePal/internal/core/extras"
 	"github.com/HanoCode/CachePal/internal/core/identity"
+	"github.com/HanoCode/CachePal/internal/core/refcheck"
 	"github.com/HanoCode/CachePal/internal/core/scan"
+	"github.com/HanoCode/CachePal/internal/core/sysmaint/startup"
 	"github.com/HanoCode/CachePal/internal/core/sysmaint/uninstall"
 	"github.com/HanoCode/CachePal/internal/core/trash"
 )
 
 // AppDTO 是一条已安装应用。
 type AppDTO struct {
-	Name            string        `json:"name"`
-	Path            string        `json:"path"`
-	BundleID        string        `json:"bundleId"`
-	Version         string        `json:"version"`
-	InstalledAt     string        `json:"installedAt,omitempty"`
-	LastUsedAt      string        `json:"lastUsedAt,omitempty"`
-	SizeBytes       int64         `json:"sizeBytes,omitempty"`
-	IconDataURL     string        `json:"iconDataUrl,omitempty"`
-	DetailsPending  bool          `json:"detailsPending"`
-	Running         bool          `json:"running"`
-	RunningKnown    bool          `json:"runningKnown"`
-	Protected       bool          `json:"protected"` // 保护名单内，不可卸载
-	MetadataError   string        `json:"metadataError,omitempty"`
-	InstallSource   string        `json:"installSource,omitempty"`
-	Publisher       string        `json:"publisher,omitempty"`
-	InstallLocation string        `json:"installLocation,omitempty"`
-	UninstallGuide  []string      `json:"uninstallGuide,omitempty"`
-	CanUninstall    bool          `json:"canUninstall"`
-	UninstallMode   string        `json:"uninstallMode"`
-	Leftovers       []LeftoverDTO `json:"leftovers"` // 预发现残留，供 UI 预览
+	Name            string `json:"name"`
+	Path            string `json:"path"`
+	BundleID        string `json:"bundleId"`
+	Version         string `json:"version"`
+	InstalledAt     string `json:"installedAt,omitempty"`
+	LastUsedAt      string `json:"lastUsedAt,omitempty"`
+	SizeBytes       int64  `json:"sizeBytes,omitempty"`
+	IconDataURL     string `json:"iconDataUrl,omitempty"`
+	DetailsPending  bool   `json:"detailsPending"`
+	Running         bool   `json:"running"`
+	RunningKnown    bool   `json:"runningKnown"`
+	Protected       bool   `json:"protected"` // 保护名单内，不可卸载
+	MetadataError   string `json:"metadataError,omitempty"`
+	InstallSource   string `json:"installSource,omitempty"`
+	Publisher       string `json:"publisher,omitempty"`
+	InstallLocation string `json:"installLocation,omitempty"`
+	RegistryKey     string `json:"registryKey,omitempty"`
+	Description     string `json:"description,omitempty"`
+	// DescriptionSource 标注简介来源：curated（内置中文库）/ plist（平台自带）/
+	// upstream（上游英文，需用户开启）/ empty（暂无）。
+	DescriptionSource string `json:"descriptionSource,omitempty"`
+	// CatalogMatch 是命中的上游记录标识（如 cask token / winget 包 ID），空表示未命中。
+	CatalogMatch   string        `json:"catalogMatch,omitempty"`
+	UninstallGuide []string      `json:"uninstallGuide,omitempty"`
+	CanUninstall   bool          `json:"canUninstall"`
+	UninstallMode  string        `json:"uninstallMode"`
+	Leftovers      []LeftoverDTO `json:"leftovers"` // 预发现残留，供 UI 预览
+	// ConfigRefs 是 shell / hook / MCP 配置中对该应用的文本引用，只提示不修改。
+	ConfigRefs []ConfigRefDTO `json:"configRefs,omitempty"`
+	// StartupRefs 是可能属于该应用的开机启动项；卸载前可先禁用。
+	StartupRefs []StartupRefDTO `json:"startupRefs,omitempty"`
+}
+
+// ConfigRefDTO 是一条文件:行号引用证据。
+type ConfigRefDTO struct {
+	File string `json:"file"`
+	Line int    `json:"line"`
+	Kind string `json:"kind"`
+}
+
+// StartupRefDTO 是一条与待卸载应用关联的启动项。
+type StartupRefDTO struct {
+	Label    string `json:"label"`
+	Path     string `json:"path"`
+	Program  string `json:"program"`
+	Disabled bool   `json:"disabled"`
 }
 
 // LeftoverDTO 是一条残留。
@@ -52,6 +80,9 @@ type LeftoverDTO struct {
 	Kind       string `json:"kind"`
 	Confidence string `json:"confidence"`
 	Reason     string `json:"reason"`
+	// AutoSelect 表示确认页是否默认勾选该残留。上游声明的路径默认不勾选，
+	// 由用户显式选择（见 uninstall.AutoSelect）。
+	AutoSelect bool `json:"autoSelect"`
 }
 
 // AppListDTO 清单响应；Denied 表示开关未启用。
@@ -334,6 +365,7 @@ func (s *UninstallService) List() AppListDTO {
 	}
 	out := make([]AppDTO, 0, len(apps))
 	index := uninstall.SiblingIndex(apps)
+	startupItems, _ := startup.Scan()
 	for _, a := range apps {
 		protected := uninstall.Protected(a.BundleID)
 		dto := AppDTO{
@@ -347,11 +379,14 @@ func (s *UninstallService) List() AppListDTO {
 			MetadataError: a.MetadataError,
 			InstallSource: a.InstallSource, Publisher: a.Publisher, InstallLocation: a.InstallLocation,
 			UninstallGuide: a.UninstallGuide, CanUninstall: a.CanUninstall, UninstallMode: a.UninstallMode,
+			RegistryKey: a.RegistryKey,
 		}
+		dto.Description, dto.DescriptionSource, dto.CatalogMatch = describeFor(a)
+		attachUninstallContext(&dto, a, startupItems)
 		// 残留预发现：保护应用与运行中的应用不浪费 IO（前者不可卸载，后者会被拒绝）。
 		if !protected && !a.Running && a.RunningKnown {
 			for _, l := range uninstall.FindLeftoversWithIndex(a, index) {
-				dto.Leftovers = append(dto.Leftovers, LeftoverDTO{Path: l.Path, Location: l.Location, Kind: l.Kind, Confidence: l.Confidence, Reason: l.Reason})
+				dto.Leftovers = append(dto.Leftovers, leftoverToDTO(l))
 			}
 		}
 		out = append(out, dto)
@@ -365,7 +400,20 @@ func (s *UninstallService) CachedList() AppListDTO {
 	if s.Settings == nil || !SettingBool(s.Settings, "sysmaintUninstall") {
 		return AppListDTO{Denied: true, Supported: uninstall.PlatformSupported(), Platform: uninstall.PlatformName()}
 	}
-	return AppListDTO{Supported: uninstall.PlatformSupported(), Platform: uninstall.PlatformName(), Apps: loadUninstallAppsCache()}
+	apps := loadUninstallAppsCache()
+	// 旧缓存可能写于简介功能之前：展示字段在读取时补齐，避免首屏一直「暂无简介」。
+	for i := range apps {
+		if apps[i].Description == "" {
+			desc, source, match := describeFor(uninstall.App{
+				BundleID: apps[i].BundleID, Name: apps[i].Name, Publisher: apps[i].Publisher, RegistryKey: apps[i].RegistryKey,
+			})
+			apps[i].Description, apps[i].DescriptionSource, apps[i].CatalogMatch = desc, source, match
+		}
+		for j := range apps[i].Leftovers {
+			apps[i].Leftovers[j].AutoSelect = uninstall.AutoSelect(uninstall.Leftover{Kind: apps[i].Leftovers[j].Kind})
+		}
+	}
+	return AppListDTO{Supported: uninstall.PlatformSupported(), Platform: uninstall.PlatformName(), Apps: apps}
 }
 
 // StartScan 在后台扫描应用和残留，结果通过 sysmaint:uninstall:* 事件推送。
@@ -424,6 +472,7 @@ func (s *UninstallService) runScan(ctx context.Context, taskID string) {
 	// 慢操作在第二阶段并发补齐，固定 worker 数量避免为每个应用创建无限 goroutine。
 	running := uninstall.RunningBundleIDs()
 	runningKnown := uninstall.RunningBundleIDsKnown()
+	startupItems, _ := startup.Scan()
 	workers := 6
 	if total < workers {
 		workers = total
@@ -449,9 +498,10 @@ func (s *UninstallService) runScan(ctx context.Context, taskID string) {
 				a.RunningKnown = runningKnown
 				dto := appToDTO(a)
 				dto.DetailsPending = false
+				attachUninstallContext(&dto, a, startupItems)
 				if !dto.Protected && !a.Running && a.RunningKnown {
 					for _, l := range uninstall.FindLeftoversWithIndex(a, index) {
-						dto.Leftovers = append(dto.Leftovers, LeftoverDTO{Path: l.Path, Location: l.Location, Kind: l.Kind, Confidence: l.Confidence, Reason: l.Reason})
+						dto.Leftovers = append(dto.Leftovers, leftoverToDTO(l))
 					}
 				}
 				results <- detail{index: i, app: a, dto: dto}
@@ -506,8 +556,43 @@ func (s *UninstallService) runSizeScan(ctx context.Context, taskID string, apps 
 	}
 }
 
+// leftoverToDTO 转换一条残留，并带上默认勾选标记。
+func leftoverToDTO(l uninstall.Leftover) LeftoverDTO {
+	return LeftoverDTO{Path: l.Path, Location: l.Location, Kind: l.Kind, Confidence: l.Confidence, Reason: l.Reason, AutoSelect: uninstall.AutoSelect(l)}
+}
+
+// describeFor 返回应用的简介、来源标识与命中的上游记录 ID。
+// 来源由 uninstall 包统一判定，services 层不再重复推断（避免两处规则漂移）。
+func describeFor(a uninstall.App) (desc, source, match string) {
+	desc, source, match = uninstall.DescribeApp(a)
+	return desc, source, match
+}
+
+// attachUninstallContext 附加两类只读证据：配置引用（文件:行号）与关联启动项。
+// 只提示，不自动修改配置或启动项；匹配使用完整名称/bundle ID，短词一律忽略。
+func attachUninstallContext(dto *AppDTO, a uninstall.App, startupItems []startup.Item) {
+	for _, ev := range refcheck.ConfigRefs(a.Name, a.BundleID) {
+		dto.ConfigRefs = append(dto.ConfigRefs, ConfigRefDTO{File: ev.File, Line: ev.Line, Kind: ev.Kind})
+	}
+	name := strings.ToLower(strings.TrimSpace(a.Name))
+	id := strings.ToLower(strings.TrimSpace(a.BundleID))
+	if len(name) < 4 && len(id) < 4 {
+		return
+	}
+	for _, it := range startupItems {
+		hay := strings.ToLower(it.Label + " " + it.Program + " " + it.Path)
+		hit := (len(name) >= 4 && strings.Contains(hay, name)) || (len(id) >= 4 && strings.Contains(hay, id))
+		if hit {
+			dto.StartupRefs = append(dto.StartupRefs, StartupRefDTO{Label: it.Label, Path: it.Path, Program: it.Program, Disabled: it.Disabled})
+		}
+	}
+}
+
+// appToDTO 把扫描结果转成 DTO（含简介来源与命中的上游记录）。
+
 func appToDTO(a uninstall.App) AppDTO {
-	return AppDTO{Name: a.Name, Path: a.Path, BundleID: a.BundleID, Version: a.Version, InstalledAt: a.InstalledAt, LastUsedAt: a.LastUsedAt, SizeBytes: a.SizeBytes, IconDataURL: a.IconDataURL, Running: a.Running, RunningKnown: a.RunningKnown, Protected: uninstall.Protected(a.BundleID), MetadataError: a.MetadataError, InstallSource: a.InstallSource, Publisher: a.Publisher, InstallLocation: a.InstallLocation, UninstallGuide: a.UninstallGuide, CanUninstall: a.CanUninstall, UninstallMode: a.UninstallMode, DetailsPending: !a.RunningKnown}
+	desc, source, match := describeFor(a)
+	return AppDTO{Name: a.Name, Path: a.Path, BundleID: a.BundleID, Version: a.Version, InstalledAt: a.InstalledAt, LastUsedAt: a.LastUsedAt, SizeBytes: a.SizeBytes, IconDataURL: a.IconDataURL, Running: a.Running, RunningKnown: a.RunningKnown, Protected: uninstall.Protected(a.BundleID), MetadataError: a.MetadataError, InstallSource: a.InstallSource, Publisher: a.Publisher, InstallLocation: a.InstallLocation, Description: desc, DescriptionSource: source, CatalogMatch: match, UninstallGuide: a.UninstallGuide, CanUninstall: a.CanUninstall, UninstallMode: a.UninstallMode, RegistryKey: a.RegistryKey, DetailsPending: !a.RunningKnown}
 }
 
 func (s *UninstallService) emitUninstall(name string, payload interface{}) {

@@ -56,6 +56,7 @@
 | SettingsService | LoadSettings() Settings；SaveSettings(st) string（空串表示成功）；DefaultSettings() Settings |
 | UpdateService | Status()、Check()、Download()、Apply() string（空串表示成功，随后程序退出） |
 | UninstallService | List() AppListDTO；StartScan() string；CancelScan() bool；Uninstall(path, leftovers) UninstallResultDTO；Undo(taskID) bool |
+| AppCatalogService | Info() AppCatalogInfoDTO（当前数据源、记录数、残留路径数、来源署名、只读不联网）；Update() (AppCatalogInfoDTO, error)（拉取清单与数据包，强制 HTTPS 且必须有 SHA-256，缺失即拒绝）；Reset() (AppCatalogInfoDTO, error)（删除远程包，回退内置库） |
 | SystemOptimizationService | Scan() SystemOptimizationCatalogDTO；Preset(scanID, mode) SystemOptimizationPresetDTO（方案期望状态，core 计算，只增不减）；Prepare(scanID, changes) SystemOptimizationPlanDTO；Execute(planID) SystemOptimizationResultDTO |
 | LargeFilesService | SelectFolder() string；Scan(roots, minMB) string（异步，`sysmaint:largefiles:*` 事件）；Filter(scanID, minMB) LargeFilesResultDTO（内存重过滤不重扫）；Cancel() bool；Delete(scanID, paths) FileCleanResultDTO（回收站，可撤销）；Undo(taskID) bool；History() []HistoryDTO |
 | DuplicatesService | SelectFolder() string；Scan(locations, minKB) string（异步，`sysmaint:duplicates:*` 事件）；GetGroups(scanID, offset, limit) DupGroupsPageDTO；Cancel() bool；Delete(scanID, paths) FileCleanResultDTO（服务端强制每组至少保留一份；回收站）；Undo(taskID) bool；History() []HistoryDTO |

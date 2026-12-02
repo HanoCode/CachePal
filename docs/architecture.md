@@ -28,6 +28,11 @@ frontend/src            React 界面：views → stores → services → binding
 - largefiles：大文件扫描（遍历保留 ≥50MiB 候选，阈值内存重过滤不重扫），只读。
 - duplicates：重复文件检测（大小分组 → 硬链接去重 → 采样 → 全量 sha256 → diskusage.Annotate 释放估算），只读；删除由服务层经 clean 管线进回收站。
 - diskusage：磁盘占用语义（稀疏 / APFS 克隆 / 硬链接）与重复组释放估算，只读。
+- appcatalog：软件信息库（Homebrew Cask / winget-pkgs 归一化数据 + 分级匹配 + 描述回退 + 在线更新）。只提供识别数据与上游声明的残留路径候选，不含风险语义、不删除、不 stat 文件系统；删除一律仍走 clean 管线与 safety。
+  - 数据：`internal/core/appcatalog/data/catalog.json.gz`（gzip JSON，约 1.1 MB）随仓库提交，`go:embed` 进二进制；简介在生成阶段统一译为简体中文（覆盖率 96%）。
+  - 校验：同目录的 `catalog.json.gz.sha256` 发布内容哈希（GitHub raw 不提供内容 SHA-256），客户端先读清单再下载数据包比对，缺少校验值一律拒绝。
+  - 更新：「检查更新」默认直连本仓库 raw 地址，无需服务端；换源只需改设置项 `appCatalogURL`（JSON 接口形态亦受支持，便于后续迁官网）。
+  - 生成：`scripts/appcatalog/gen.go`（+ `translate.go`），详见 todo.md 第十七节。
 
 ## 关键流程
 
@@ -62,8 +67,9 @@ TaskService.Undo(taskID) 按 Result.Moved 记录的「原位置 → 回收站名
 ### 设置
 
 - 持久化路径：os.UserConfigDir()/CachePal/settings.json，取不到时回退到 ~/.cachepal/settings.json。
-- LoadSettings 以默认值为底合并文件内容，缺失或损坏时回退默认值。
-- SaveSettings 整体写入。
+- LoadSettings 首次以默认值合并文件并执行迁移，随后返回互斥锁保护的内存快照副本；缺失或损坏时回退默认值。
+- SaveSettings 原子写入成功后更新快照；外部手动修改配置需要重启才能载入。
+- 性能缓存、快照索引与验证边界见 [性能优化记录](performance.md)。
 - 已驱动行为的设置项：keepRecentDays、defaultMethod、customRulesDir、autoCheckUpdates。其余见 todo.md。
 
 ## 事件

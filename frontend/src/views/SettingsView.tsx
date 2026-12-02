@@ -22,11 +22,13 @@ import {
   Copy,
   Check,
   AlertTriangle,
+  Loader2,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { Settings, SourceCategory } from "@/services/types";
 import { ALL_SCAN_CATEGORIES, DEFAULT_SCAN_CATEGORIES } from "@/services/types";
 import { CATEGORY_META, categoryLabel } from "@/lib/vendors";
+import { copyText } from "@/lib/clipboard";
 import { useT } from "@/lib/i18n";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { showToast } from "@/stores/toastStore";
@@ -39,6 +41,10 @@ import {
   exportCleanupSettings,
   previewCleanupSettingsImport,
   applyCleanupSettingsImport,
+  fetchAppCatalogInfo,
+  updateAppCatalog,
+  resetAppCatalog,
+  type AppCatalogInfo,
 } from "@/services/api";
 import { SizeText } from "@/components/SizeText";
 import type {
@@ -50,7 +56,6 @@ import {
   WorkbenchService,
 } from "../../bindings/github.com/HanoCode/CachePal/internal/services";
 import type { MCPSetupDTO } from "../../bindings/github.com/HanoCode/CachePal/internal/services/models.js";
-import { useUpdateStore } from "@/stores/updateStore";
 import { Button } from "@/components/Button";
 import { Modal } from "@/components/Modal";
 import { NumberField, Segmented, Select, Switch, TagInput, TextField } from "@/components/controls";
@@ -85,7 +90,7 @@ const SETTING_INDEX: { section: string; title: string; desc: string }[] = [
   { section: "cleaning", title: "默认删除方式", desc: "永久删除不可恢复，建议默认用废纸篓（§3.3）" },
   { section: "cleaning", title: "保留最近使用项", desc: "最近 N 天内使用过的缓存不会被推荐清理" },
   { section: "cleaning", title: "扫描历史记录数", desc: "每次扫描都记录到清理历史页底部，0 = 不记录" },
-  { section: "cleaning", title: "扫描趋势差分", desc: "默认关；开启后只读持久化每次扫描的大小，在概览展示 7/30 天增长榜，不自动删除" },
+  { section: "cleaning", title: "扫描趋势差分", desc: "默认开；只读持久化每次扫描的大小，在概览展示 7/30 天增长榜，不自动删除" },
   { section: "cleaning", title: "启用定时清理", desc: "按计划自动清理可再生缓存项，不会触碰会话数据" },
   { section: "cleaning", title: "清理频率", desc: "" },
   { section: "performance", title: "启用性能门禁", desc: "当剩余磁盘空间、CPU 负载或内存不足时拒绝扫描与清理" },
@@ -108,14 +113,16 @@ const SETTING_INDEX: { section: string; title: string; desc: string }[] = [
   { section: "ai", title: "超时时间", desc: "毫秒为单位，默认 8000" },
   { section: "ai", title: "批次大小", desc: "每次扫描批量解释的条目上限，默认 20" },
   { section: "ai", title: "自定义请求头", desc: "值支持 {uuid} 与 {timestamp} 占位符，每次请求展开一次" },
-  { section: "ai", title: "启用会话归档", desc: "超出保留期的会话先 gzip 归档到冷目录，原件删除仍走回收站；归档目录不会被任何规则扫描。默认关" },
+  { section: "ai", title: "启用会话归档", desc: "超出保留期的会话先 gzip 归档到冷目录，原件删除仍走回收站；归档目录不会被任何规则扫描。默认开" },
   { section: "ai", title: "最大保留天数", desc: "会话创建超过该天数才可能归档；Codex 默认 14 天，其他 30 天" },
   { section: "ai", title: "不活跃天数", desc: "会话最后活动超过该天数才归档，与保留天数同时满足" },
   { section: "ai", title: "每工具保留会话数", desc: "超出数量时归档最旧的会话" },
-  { section: "ai", title: "启用相似媒体检测", desc: "检测并分组相似的图片和视频文件，默认关" },
+  { section: "ai", title: "启用旧文件归档", desc: "桌面/文档/下载中长期未修改的文件压缩到受保护冷目录；只生成副本，不删除原文件。默认开" },
+  { section: "ai", title: "未修改天数", desc: "超过该天数未修改的普通文件才进入归档预览，默认 90" },
+  { section: "ai", title: "启用相似媒体检测", desc: "检测并分组相似的图片和视频文件，默认开" },
   { section: "ai", title: "相似度阈值", desc: "0-1 之间，数值越高匹配越严格；默认 0.92" },
   { section: "ai", title: "扫描上限", desc: "最多扫描文件数，默认 5000" },
-  { section: "ai", title: "启用应用残留扫描", desc: "检测卸载后遗留的支持文件、缓存和偏好设置，默认关" },
+  { section: "ai", title: "启用应用残留扫描", desc: "检测卸载后遗留的支持文件、缓存和偏好设置，默认开" },
   { section: "ai", title: "启用技能管理", desc: "在侧栏「技能」页列出各 AI 工具技能目录中的技能，支持移除（进回收站）" },
   { section: "ai", title: "自动检查更新", desc: "打开技能页时自动在后台检查技能更新，默认开" },
   { section: "ai", title: "久未使用窗口", desc: "技能清单按调用证据判断「久未使用」的最短天数；窗口过短容易误判" },
@@ -125,6 +132,8 @@ const SETTING_INDEX: { section: string; title: string; desc: string }[] = [
   { section: "sysmaint", title: "进程管理", desc: "列出正在运行的进程，可结束当前用户的进程；结束 AI agent 进程前会额外确认" },
   { section: "sysmaint", title: "开机启动项", desc: "列出用户级开机启动项，可禁用/启用（macOS）；Windows 为只读查看" },
   { section: "sysmaint", title: "应用卸载", desc: "应用本体 + 12 类残留一并列清单，勾选后进回收站；系统应用不可卸载" },
+  { section: "sysmaint", title: "数据来源", desc: "软件信息库的 macOS / Windows 软件记录数与已知残留路径数；简介已译为中文" },
+  { section: "sysmaint", title: "数据包地址", desc: "软件信息库的更新地址，默认指向本仓库；下载必须通过 SHA-256 校验" },
   { section: "sysmaint", title: "注册表清理（Windows）", desc: "只扫文件关联残留，铁证条件全部满足才列出；删除前自动导出 .reg 备份" },
   { section: "sysmaint", title: "右键菜单清理（Windows）", desc: "扫描注册表中指向已卸载软件的失效右键菜单项；三态判定，删除前自动导出 .reg 备份" },
   { section: "sysmaint", title: "系统瘦身（Windows）", desc: "测量休眠文件与 WinSxS 占用，只提供官方命令（powercfg / DISM），不代为执行" },
@@ -140,7 +149,26 @@ const SETTING_INDEX: { section: string; title: string; desc: string }[] = [
   { section: "advanced", title: "允许修改内置规则", desc: "默认关；开启后内置规则可在规则商店编辑，修改以同 ID 覆盖文件保存；远程包也仅在开启时可覆盖内置" },
 ];
 
-const MCP_TOOLS = ["scan", "plan", "explain", "clean", "rules", "projects", "attribution", "history"];
+/** MCP 工具清单与用途；顺序与后端 toolDefs 一致。 */
+const MCP_TOOLS: { name: string; usage: string }[] = [
+  { name: "scan", usage: "只读扫描，列出可清理缓存的大小、风险与再生成本" },
+  { name: "plan", usage: "只读生成清理计划与 planToken；非安全项清理必需" },
+  { name: "explain", usage: "只读解释某规则为何安全或有风险，含重建代价与登录态影响" },
+  { name: "clean", usage: "唯一会删除的工具；移到废纸篓，需 confirm=true" },
+  { name: "rules", usage: "查看内置规则清单，或 lint 检查规则健康度、stats 看命中率" },
+  { name: "projects", usage: "按项目分组构建缓存并附 git 状态，判断哪些仓库可安全清理" },
+  { name: "attribution", usage: "磁盘空间归因：可回收 / 锁定 / 未归因" },
+  { name: "history", usage: "近期扫描摘要与仍可撤销的清理任务" },
+];
+
+/** 可直接复制给 agent 的自然语言提问示例。 */
+const MCP_PROMPT_EXAMPLES = [
+  "扫描一下我的缓存，列出占用最大的前 20 项，并说明各自能不能安全删除。",
+  "帮我腾出 5GB 空间：先生成只含安全项的清理计划，把计划里的项目逐个解释一遍再动手。",
+  "哪些项目构建缓存现在可以安全清理？先看 git 状态，有未提交改动的跳过。",
+  "我的磁盘空间都去哪了？哪些是 CachePal 能解释的，哪些解释不了？",
+  "上次清理的任务还能撤销吗？把历史列出来。",
+];
 
 /** 扫描分类说明文案的键；渲染时交给 t()，语言切换即时生效。 */
 const CATEGORY_HELP_KEY: Record<SourceCategory, string> = {
@@ -167,19 +195,21 @@ function Row({
   title,
   description,
   children,
+  stack = false,
 }: {
   title: string;
   description?: string;
   children: React.ReactNode;
+  stack?: boolean;
 }) {
   const highlightTitle = useContext(HighlightContext);
   return (
-    <div data-setting-row data-setting-label={title} className={`flex min-h-[var(--row-h-lg)] items-center justify-between gap-6 px-5 py-3.5 ${highlightTitle === title ? "bg-accent-soft" : ""}`}>
-      <div className="min-w-0 flex-1">
+    <div data-setting-row data-setting-label={title} className={`flex min-h-[var(--row-h-lg)] px-5 py-3.5 ${stack ? "flex-col gap-3" : "items-center justify-between gap-6"} ${highlightTitle === title ? "bg-accent-soft" : ""}`}>
+      <div className={stack ? "w-full" : "min-w-0 flex-1"}>
         <div className="text-md">{title}</div>
         {description && <div className="mt-0.5 text-xs text-text-muted">{description}</div>}
       </div>
-      <div className="shrink-0">{children}</div>
+      <div className={stack ? "w-full" : "shrink-0"}>{children}</div>
     </div>
   );
 }
@@ -327,7 +357,7 @@ function SessionSyncCard() {
               type="button"
               aria-label={showPass ? t("隐藏口令") : t("显示口令")}
               onClick={() => setShowPass((v) => !v)}
-              className="absolute right-2 top-1/2 -translate-y-1/2 text-text-muted hover:text-text"
+              className="absolute right-2 top-1/2 z-10 -translate-y-1/2 text-text-muted hover:text-text"
             >
               {showPass ? <EyeOff size={14} /> : <Eye size={14} />}
             </button>
@@ -412,14 +442,23 @@ export function SettingsView() {  const scrollRef = useScrollFade<HTMLDivElement
     return () => { alive = false; };
   }, [section]);
   const copyMcp = (key: string, text: string) => {
-    void navigator.clipboard.writeText(text).then(() => {
-      setCopied(key);
-      window.setTimeout(() => setCopied(""), 1500);
-    }).catch(() => setMcpError("复制失败，请手动选中文本复制"));
+    void copyText(text).then((ok) => {
+      if (ok) {
+        setCopied(key);
+        window.setTimeout(() => setCopied(""), 1500);
+      } else {
+        setMcpError("复制失败，请手动选中文本复制");
+      }
+    });
   };
-  const [newIgnore, setNewIgnore] = useState("");
   const [ruleEditConfirm, setRuleEditConfirm] = useState(false);
   const [transferPreview, setTransferPreview] = useState<Awaited<ReturnType<typeof previewCleanupSettingsImport>> | null>(null);
+  // 软件信息库：状态（记录数 / 来源 / 校验值）与在线更新进度。
+  const [catalogInfo, setCatalogInfo] = useState<AppCatalogInfo | null>(null);
+  const [catalogBusy, setCatalogBusy] = useState(false);
+  useEffect(() => {
+    void fetchAppCatalogInfo().then(setCatalogInfo).catch(() => setCatalogInfo(null));
+  }, []);
   // AI 设置：API Key 显隐、高级设置折叠、连接测试状态。
   const [showAIKey, setShowAIKey] = useState(false);
   const [aiAdvanced, setAIAdvanced] = useState(false);
@@ -427,14 +466,11 @@ export function SettingsView() {  const scrollRef = useScrollFade<HTMLDivElement
     state: "idle",
     msg: "",
   });
-  // 版本号来自后端（构建时通过 -ldflags 注入），未取到前显示占位。
-  const version = useUpdateStore((s) => s.status?.current) || "…";
-
   useEffect(() => {
     if (!loaded) void load();
   }, [loaded, load]);
 
-  // 右侧顶部搜索：跨分区匹配设置项标题/描述，结果点击后跳转并高亮目标行。
+  // 左侧栏顶部搜索：跨分区匹配设置项标题/描述，结果点击后跳转并高亮目标行。
   const [searchQuery, setSearchQuery] = useState("");
   const [highlightTitle, setHighlightTitle] = useState<string | null>(null);
   const searchResults = useMemo(() => {
@@ -468,6 +504,30 @@ export function SettingsView() {  const scrollRef = useScrollFade<HTMLDivElement
 
   const set = <K extends keyof Settings>(key: K) => (v: Settings[K]) => update(key, v);
 
+  // 在线更新软件信息库：下载后必须通过 SHA-256 校验才生效，失败保留原数据。
+  const runCatalogUpdate = async () => {
+    setCatalogBusy(true);
+    try {
+      setCatalogInfo(await updateAppCatalog());
+      showToast("软件信息库已更新", "success");
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : String(e), "error");
+    } finally {
+      setCatalogBusy(false);
+    }
+  };
+  const runCatalogReset = async () => {
+    setCatalogBusy(true);
+    try {
+      setCatalogInfo(await resetAppCatalog());
+      showToast("已恢复内置软件信息库", "info");
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : String(e), "error");
+    } finally {
+      setCatalogBusy(false);
+    }
+  };
+
   const jumpToSetting = (item: { section: string; title: string }) => {
     setSection(item.section);
     setSearchQuery("");
@@ -488,6 +548,59 @@ export function SettingsView() {  const scrollRef = useScrollFade<HTMLDivElement
     <div className="flex min-h-0 flex-1">
       {/* Secondary nav */}
       <nav className="flex w-44 shrink-0 flex-col gap-0.5 border-r border-border p-3">
+        {/* 全局设置项搜索：匹配标题/描述/分区名，结果点击跳转并高亮。 */}
+        <div className="relative z-20 mb-3">
+          <div className="relative">
+            <Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 z-10 -translate-y-1/2 text-text-muted" aria-hidden="true" />
+            <input
+              type="search"
+              aria-label="搜索设置项"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") setSearchQuery("");
+              }}
+              placeholder="搜索设置项…"
+              className="focus-ring interactive h-[var(--control-h)] w-full rounded-lg border border-border bg-surface pl-8 pr-9 text-xs text-text shadow-sm placeholder:text-text-muted focus:border-border-strong [&::-webkit-search-cancel-button]:hidden"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                aria-label="清空搜索"
+                onClick={() => setSearchQuery("")}
+                className="focus-ring interactive absolute right-2 top-1/2 z-10 inline-flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full text-text-muted hover:bg-surface-2 hover:text-text"
+              >
+                <X size={13} />
+              </button>
+            )}
+          </div>
+          {searchQuery.trim() && (
+            <div
+              className="dialog-surface absolute left-0 right-0 top-full mt-1 max-h-72 overflow-auto rounded-lg border border-border bg-surface p-1"
+              style={{ boxShadow: "var(--shadow-pop)" }}
+            >
+              {searchResults.length === 0 ? (
+                <div className="px-2 py-4 text-center text-xs text-text-muted">没有匹配的设置项</div>
+              ) : (
+                searchResults.map((item) => (
+                  <button
+                    key={`${item.section}-${item.title}`}
+                    type="button"
+                    onClick={() => jumpToSetting(item)}
+                    className="focus-ring interactive flex w-full flex-col items-start gap-0.5 rounded-md px-2 py-2 text-left hover:bg-surface-2"
+                  >
+                    <span className="w-full truncate text-xs text-text">{item.title}</span>
+                    <span className="line-clamp-1 w-full text-2xs text-text-muted">
+                      {SECTIONS.find((s) => s.key === item.section)?.label}
+                      {item.desc ? ` · ${item.desc}` : ""}
+                    </span>
+                  </button>
+                ))
+              )}
+            </div>
+          )}
+        </div>
+
         {SECTIONS.map(({ key, label, icon: Icon }) => (
           <button
             key={key}
@@ -512,61 +625,6 @@ export function SettingsView() {  const scrollRef = useScrollFade<HTMLDivElement
       {/* Panel（在模态弹窗内随容器宽度自适应） */}
       <div ref={scrollRef} className="scroll-fade flex-1 overflow-auto p-6">
         <div className="mx-auto max-w-[680px]">
-          {/* 全局设置项搜索：匹配标题/描述/分区名，结果点击跳转并高亮。 */}
-          <div className="relative z-20 mb-5">
-            <div className="relative">
-              <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-text-muted" aria-hidden="true" />
-              <input
-                type="search"
-                aria-label="搜索设置项"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Escape") setSearchQuery("");
-                }}
-                placeholder="搜索设置项…"
-                className="focus-ring interactive h-[var(--control-h)] w-full rounded-lg border border-border bg-surface pl-9 pr-9 text-sm text-text shadow-sm placeholder:text-text-muted focus:border-border-strong [&::-webkit-search-cancel-button]:hidden"
-              />
-              {searchQuery && (
-                <button
-                  type="button"
-                  aria-label="清空搜索"
-                  onClick={() => setSearchQuery("")}
-                  className="focus-ring interactive absolute right-2 top-1/2 inline-flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full text-text-muted hover:bg-surface-2 hover:text-text"
-                >
-                  <X size={13} />
-                </button>
-              )}
-            </div>
-            {searchQuery.trim() && (
-              <div
-                className="dialog-surface absolute left-0 right-0 top-full mt-1 max-h-72 overflow-auto rounded-lg border border-border bg-surface p-1"
-                style={{ boxShadow: "var(--shadow-pop)" }}
-              >
-                {searchResults.length === 0 ? (
-                  <div className="px-3 py-4 text-center text-xs text-text-muted">没有匹配的设置项</div>
-                ) : (
-                  searchResults.map((item) => (
-                    <button
-                      key={`${item.section}-${item.title}`}
-                      type="button"
-                      onClick={() => jumpToSetting(item)}
-                      className="focus-ring interactive flex w-full flex-col items-start gap-0.5 rounded-md px-3 py-2 text-left hover:bg-surface-2"
-                    >
-                      <span className="flex w-full items-center justify-between gap-2 text-sm text-text">
-                        <span className="truncate font-medium">{item.title}</span>
-                        <span className="shrink-0 text-2xs text-text-muted">
-                          {SECTIONS.find((s) => s.key === item.section)?.label}
-                        </span>
-                      </span>
-                      {item.desc && <span className="line-clamp-1 text-2xs text-text-muted">{item.desc}</span>}
-                    </button>
-                  ))
-                )}
-              </div>
-            )}
-          </div>
-
           <HighlightContext.Provider value={highlightTitle}>
           {/* ── 通用 ────────────────────────────────────────────────────────── */}
           {section === "general" && (
@@ -688,21 +746,33 @@ export function SettingsView() {  const scrollRef = useScrollFade<HTMLDivElement
                   />
                 </Row>
 
-                <Row title="自定义保护名称" description="额外的 basename 或扩展名 deny glob（回车或点添加）">
+                <Row title="自定义保护名称" description="额外的 basename 或扩展名 deny glob（回车或点添加）" stack>
                   <TagInput
                     value={settings.customProtectedNames}
                     onChange={(v) => update("customProtectedNames", v)}
                     label="自定义保护名称"
                     placeholder="如：*.cache"
+                    className="w-full"
                   />
                 </Row>
 
-                <Row title="自定义保护扩展名" description="额外的文件扩展名 deny glob（回车或点添加，不含点）">
+                <Row title="自定义保护扩展名" description="额外的文件扩展名 deny glob（回车或点添加，不含点）" stack>
                   <TagInput
                     value={settings.customProtectedExts}
                     onChange={(v) => update("customProtectedExts", v)}
                     label="自定义保护扩展名"
                     placeholder="如：cache"
+                    className="w-full"
+                  />
+                </Row>
+
+                <Row title="路径白名单" description="命中的目录及其子目录在所有清理入口都不可删除，内置硬红线仍然生效" stack>
+                  <TagInput
+                    value={settings.customProtectedPaths}
+                    onChange={(v) => update("customProtectedPaths", v)}
+                    label="路径白名单"
+                    placeholder="如：~/Projects/keep"
+                    className="w-full"
                   />
                 </Row>
               </Card>
@@ -752,7 +822,7 @@ export function SettingsView() {  const scrollRef = useScrollFade<HTMLDivElement
                 </Row>
                 <Row
                   title="扫描趋势差分"
-                  description="默认关；开启后只读持久化每次扫描的大小，在概览展示 7/30 天增长榜，不自动删除"
+                  description="默认开；只读持久化每次扫描的大小，在概览展示 7/30 天增长榜，不自动删除"
                 >
                   <Switch
                     checked={settings.scanTrendEnabled}
@@ -931,7 +1001,7 @@ export function SettingsView() {  const scrollRef = useScrollFade<HTMLDivElement
                           type="button"
                           aria-label={showAIKey ? "隐藏 API Key" : "显示 API Key"}
                           onClick={() => setShowAIKey((v) => !v)}
-                          className="focus-ring interactive absolute right-1.5 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-text-muted hover:text-text"
+                          className="focus-ring interactive absolute right-1.5 top-1/2 z-10 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-text-muted hover:text-text"
                         >
                           {showAIKey ? <EyeOff size={14} aria-hidden="true" /> : <Eye size={14} aria-hidden="true" />}
                         </button>
@@ -1105,7 +1175,7 @@ export function SettingsView() {  const scrollRef = useScrollFade<HTMLDivElement
               <Card title="会话归档删除">
                 <Row
                   title="启用会话归档"
-                  description="超出保留期的会话先 gzip 归档到冷目录，原件删除仍走回收站；归档目录不会被任何规则扫描。默认关"
+                  description="超出保留期的会话先 gzip 归档到冷目录，原件删除仍走回收站；归档目录不会被任何规则扫描。默认开"
                 >
                   <Switch
                     checked={settings.sessionArchiveEnabled}
@@ -1148,9 +1218,33 @@ export function SettingsView() {  const scrollRef = useScrollFade<HTMLDivElement
                   </>
                 )}
               </Card>
+              <Card title="旧文件归档">
+                <Row
+                  title="启用旧文件归档"
+                  description="扫描桌面/文档/下载中长期未修改的文件，压缩到受保护的冷目录。只生成副本，不删除原文件；归档目录不会被任何规则扫描。默认开"
+                >
+                  <Switch
+                    checked={settings.fileArchiveEnabled}
+                    onChange={set("fileArchiveEnabled")}
+                    label="启用旧文件归档"
+                  />
+                </Row>
+                {settings.fileArchiveEnabled && (
+                  <Row title="未修改天数" description="超过该天数未修改的普通文件才会出现在归档预览中">
+                    <NumberField
+                      label="未修改天数"
+                      value={settings.fileArchiveMinAgeDays}
+                      onChange={set("fileArchiveMinAgeDays")}
+                      unit="天"
+                      min={30}
+                      max={730}
+                    />
+                  </Row>
+                )}
+              </Card>
               <SessionSyncCard />
               <Card title="相似媒体">
-                <Row title="启用相似媒体检测" description="检测并分组相似的图片和视频文件，默认关">
+                <Row title="启用相似媒体检测" description="检测并分组相似的图片和视频文件，默认开">
                   <Switch
                     checked={settings.similarPhotosEnabled}
                     onChange={set("similarPhotosEnabled")}
@@ -1186,7 +1280,7 @@ export function SettingsView() {  const scrollRef = useScrollFade<HTMLDivElement
               <Card title="应用残留扫描">
                 <Row
                   title="启用应用残留扫描"
-                  description="检测卸载后遗留的支持文件、缓存和偏好设置，默认关"
+                  description="检测卸载后遗留的支持文件、缓存和偏好设置，默认开"
                 >
                   <Switch
                     checked={settings.appResidueEnabled}
@@ -1262,6 +1356,28 @@ export function SettingsView() {  const scrollRef = useScrollFade<HTMLDivElement
               </div>
 
               <section className="mb-5">
+                <h2 className="mb-2 px-1 text-sm font-medium text-text-secondary">从零开始</h2>
+                <div className="card rounded-xl p-4 text-xs leading-relaxed text-text-secondary">
+                  <ol className="space-y-2">
+                    <li>
+                      <span className="font-medium text-text">1. 确认 CachePal 正在运行。</span>
+                      GUI 主程序本身就是 MCP server，退出应用后 agent 将无法连接；无需额外安装 CLI。
+                    </li>
+                    <li>
+                      <span className="font-medium text-text">2. 把下方配置写入你的 agent。</span>
+                      Claude Code 用 <code className="font-mono text-accent">claude mcp add-json</code>，
+                      Cursor 写 MCP 配置文件，Codex 追加到 <code className="font-mono text-accent">~/.codex/config.toml</code>。
+                      「复制 JSON / 复制 TOML」已填好本机可执行文件路径。
+                    </li>
+                    <li>
+                      <span className="font-medium text-text">3. 重启 agent，在对话里直接提需求。</span>
+                      例如「扫描缓存，找出能安全清理的大项」；agent 会自行调用工具。可用示例见下方「示例提问」。
+                    </li>
+                  </ol>
+                </div>
+              </section>
+
+              <section className="mb-5">
                 <h2 className="mb-2 px-1 text-sm font-medium text-text-secondary">服务信息</h2>
                 <div className="card divide-y divide-border overflow-hidden rounded-xl">
                   <div className="px-4 py-3.5">
@@ -1299,15 +1415,23 @@ export function SettingsView() {  const scrollRef = useScrollFade<HTMLDivElement
                       </span>
                     </div>
                     <div className="mt-2 flex flex-wrap gap-1">
-                      {MCP_TOOLS.map((tool) => (
+                      {MCP_TOOLS.map(({ name }) => (
                         <code
-                          key={tool}
+                          key={name}
                           className="rounded-sm bg-surface-2 px-1.5 py-0.5 font-mono text-2xs text-text-muted"
                         >
-                          {tool}
+                          {name}
                         </code>
                       ))}
                     </div>
+                    <dl className="mt-3 space-y-1.5 border-t border-border pt-3">
+                      {MCP_TOOLS.map(({ name, usage }) => (
+                        <div key={name} className="flex gap-2 text-2xs leading-relaxed">
+                          <dt className="w-20 shrink-0 font-mono text-accent">{name}</dt>
+                          <dd className="min-w-0 text-text-muted">{usage}</dd>
+                        </div>
+                      ))}
+                    </dl>
                   </div>
                 </div>
               </section>
@@ -1363,16 +1487,52 @@ export function SettingsView() {  const scrollRef = useScrollFade<HTMLDivElement
               </section>
 
               <section className="mb-5">
+                <h2 className="mb-2 px-1 text-sm font-medium text-text-secondary">示例提问</h2>
+                <p className="mb-2 px-1 text-xs text-text-muted">复制后发给 agent，或照着描述自己的需求。</p>
+                <div className="card divide-y divide-border overflow-hidden rounded-xl">
+                  {MCP_PROMPT_EXAMPLES.map((prompt, i) => (
+                    <div key={prompt} className="flex items-start gap-3 px-4 py-3">
+                      <p className="min-w-0 flex-1 text-xs leading-relaxed text-text-secondary">{prompt}</p>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        icon={copied === `prompt-${i}` ? Check : Copy}
+                        className="shrink-0"
+                        aria-label={`复制示例提问 ${i + 1}`}
+                        onClick={() => copyMcp(`prompt-${i}`, prompt)}
+                      >
+                        {copied === `prompt-${i}` ? "已复制" : "复制"}
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              </section>
+
+              <section className="mb-5">
                 <h2 className="mb-2 px-1 text-sm font-medium text-text-secondary">Agent 的使用顺序</h2>
                 <div className="card rounded-xl p-4 text-xs leading-relaxed text-text-secondary">
-                  <ol className="space-y-1.5">
-                    <li>1. scan — 看能清什么</li>
-                    <li>2. explain — 看为什么建议清理</li>
-                    <li>3. plan — 生成计划与 planToken</li>
-                    <li>4. clean — 只有这一步会删除，且必须显式确认</li>
+                  <ol className="space-y-2">
+                    <li>
+                      <span className="font-medium text-accent">1. scan</span> — 看能清什么。只读，不改文件。
+                    </li>
+                    <li>
+                      <span className="font-medium text-accent">2. explain</span> — 拿不准某项时，问清它是什么、删了会怎样、能否重建。
+                    </li>
+                    <li>
+                      <span className="font-medium text-accent">3. plan</span> — 让 agent 按目标空间生成有序计划并签发 planToken；只读。
+                    </li>
+                    <li>
+                      <span className="font-medium text-accent">4. clean</span> — 只有这一步会删除，且必须显式确认；非安全项要带 planToken，删除走废纸篓可撤销。
+                    </li>
                   </ol>
                   <p className="mt-3 rounded-lg bg-surface-2 p-2.5 text-2xs text-text-muted">
-                    非安全项必须带 planToken；计划签发 15 分钟后失效，磁盘状态变化也会被拒绝。
+                    辅助工具：<code className="font-mono">rules</code> 看规则清单与健康度、
+                    <code className="font-mono">projects</code> 按项目查构建缓存与 git 状态、
+                    <code className="font-mono">attribution</code> 做磁盘空间归因、
+                    <code className="font-mono">history</code> 查扫描与可撤销的清理记录。均可直接使用，无需按上面的顺序。
+                  </p>
+                  <p className="mt-2 rounded-lg bg-surface-2 p-2.5 text-2xs text-text-muted">
+                    计划签发 15 分钟后失效，磁盘状态变化也会被拒绝。
                     这些约束已写进 MCP 的 initialize 指令，客户端会自动收到。
                   </p>
                 </div>
@@ -1414,7 +1574,7 @@ export function SettingsView() {  const scrollRef = useScrollFade<HTMLDivElement
             <>
               <h1 className="mb-5 text-lg font-semibold">系统维护</h1>
               <div className="mb-4 rounded-lg border border-border bg-surface-2 px-4 py-3 text-xs text-text-secondary">
-                这些功能不参与主清理流程，删除一律进回收站；引导类操作只提供官方命令，不会代为执行。全部默认关闭。
+                这些功能不参与主清理流程，删除一律进回收站；引导类操作只提供官方命令，不会代为执行。全部默认开启。
               </div>
               <Card title="菜单栏仪表盘">
                 <Row title="托盘显示磁盘余量" description="托盘菜单每秒展示磁盘可用空间与占用条，仅文案变化时刷新，空闲零开销">
@@ -1471,6 +1631,63 @@ export function SettingsView() {  const scrollRef = useScrollFade<HTMLDivElement
                   />
                 </Row>
               </Card>
+              <Card title="软件信息库">
+                <Row
+                  title="数据来源"
+                  description={
+                    catalogInfo
+                      ? `当前使用${catalogInfo.source === "remote" ? "从仓库更新" : "随安装包自带"}的数据：${catalogInfo.casks.toLocaleString()} 条 macOS 软件记录、${catalogInfo.winget.toLocaleString()} 条 Windows 软件记录、${catalogInfo.zapPaths.toLocaleString()} 条已知残留路径。简介已译为中文，无需联网即可使用。`
+                      : "正在读取软件信息库状态…"
+                  }
+                >
+                  <div className="flex items-center gap-2">
+                    <Button
+                      variant="secondary"
+                      icon={catalogBusy ? Loader2 : CloudDownload}
+                      spinning={catalogBusy}
+                      disabled={catalogBusy}
+                      onClick={() => void runCatalogUpdate()}
+                    >
+                      {catalogBusy ? "更新中…" : "检查更新"}
+                    </Button>
+                    {catalogInfo?.source === "remote" && (
+                      <Button
+                        variant="ghost"
+                        disabled={catalogBusy}
+                        onClick={() => void runCatalogReset()}
+                      >
+                        恢复内置
+                      </Button>
+                    )}
+                  </div>
+                </Row>
+                <Row
+                  title="数据包地址"
+                  description="留空表示使用本仓库（GitHub HanoCode/CachePal）的数据目录。更新内容必须通过 SHA-256 校验，缺少校验值会被拒绝"
+                >
+                  <TextField
+                    value={settings.appCatalogURL}
+                    onChange={(v) => update("appCatalogURL", v)}
+                    label="数据包地址"
+                    placeholder="https://raw.githubusercontent.com/HanoCode/CachePal/main/internal/core/appcatalog/data/"
+                    className="w-72"
+                  />
+                </Row>
+                {catalogInfo && catalogInfo.sources.length > 0 && (
+                  <div className="border-t border-border/60 py-3 text-2xs text-text-muted">
+                    数据来源与许可：
+                    {catalogInfo.sources.map((s, i) => (
+                      <span key={s.id}>
+                        {i > 0 ? "、" : ""}
+                        <a href={s.url} target="_blank" rel="noreferrer" className="underline">
+                          {s.name}
+                        </a>
+                        （{s.license}）
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </Card>
               <Card title="文件清理">
                 <Row title="大文件清理" description="扫描所选目录中 ≥50MB 的文件，勾选后移入回收站；阈值可随时重过滤，不重扫">
                   <Switch
@@ -1484,6 +1701,13 @@ export function SettingsView() {  const scrollRef = useScrollFade<HTMLDivElement
                     checked={settings.duplicateFilesEnabled}
                     onChange={set("duplicateFilesEnabled")}
                     label="启用重复文件清理"
+                  />
+                </Row>
+                <Row title="安装包清理" description="扫描下载目录等位置中的安装包；Windows 只列 14 天以上且校验过的 MSI，勾选后移入回收站，可撤销">
+                  <Switch
+                    checked={settings.installerEnabled}
+                    onChange={set("installerEnabled")}
+                    label="启用安装包清理"
                   />
                 </Row>
                 <Row title="磁盘空间分析" description="du 语义只读扫描任意文件夹：treemap 空间分布 + 快照对比空间变化；条目可入回收站，可撤销">
@@ -1622,55 +1846,6 @@ export function SettingsView() {  const scrollRef = useScrollFade<HTMLDivElement
                   />
                 </Row>
               </Card>
-              <Card title="不再清理的项目">
-                {settings.ignoredRuleIds.length === 0 ? (
-                  <div className="px-5 py-3.5 text-xs text-text-muted">暂无忽略项</div>
-                ) : (
-                  settings.ignoredRuleIds.map((id) => (
-                    <Row key={id} title={id} description="该规则不再出现在扫描结果中">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() =>
-                          update(
-                            "ignoredRuleIds",
-                            settings.ignoredRuleIds.filter((x) => x !== id),
-                          )
-                        }
-                      >
-                        恢复
-                      </Button>
-                    </Row>
-                  ))
-                )}
-                <Row title="添加规则 ID" description="输入规则 ID 后不再扫描该项">
-                  <div className="flex gap-2">
-                    <input
-                      value={newIgnore}
-                      onChange={(e) => setNewIgnore(e.target.value)}
-                      placeholder="例如 npm-cache"
-                      className="focus-ring h-[var(--control-h)] rounded-lg border border-border bg-surface px-2 text-2xs"
-                    />
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      disabled={!newIgnore.trim()}
-                      onClick={() => {
-                        const id = newIgnore.trim();
-                        if (!settings.ignoredRuleIds.includes(id)) {
-                          update("ignoredRuleIds", [...settings.ignoredRuleIds, id]);
-                        }
-                        setNewIgnore("");
-                      }}
-                    >
-                      添加
-                    </Button>
-                  </div>
-                </Row>
-              </Card>
-              <p className="text-xs text-text-muted">
-                关于 CachePal · 版本 {version}（Wails3 + React）。确认策略不会作用于不可恢复的会话数据——这类数据永远需要二次确认。
-              </p>
             </>
           )}
           </HighlightContext.Provider>

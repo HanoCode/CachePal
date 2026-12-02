@@ -56,8 +56,63 @@ var windowsUninstallRoots = []struct {
 
 func PlatformName() string { return "windows" }
 
+// OfficialUninstallArgv 从注册表命令构造受控卸载 argv。
+// 前端只能传扫描得到的 appPath，命令本身来自后端重新读取的注册表，
+// 且只接受绝对路径下的可信卸载器，不接受 cmd/powershell 等任意宿主。
 func OfficialUninstallArgv(app App) ([]string, bool, string) {
-	return nil, false, "Windows 卸载必须由系统应用设置或厂商卸载程序发起，CachePal 不执行注册表命令"
+	raw := strings.TrimSpace(app.UninstallCommand)
+	if raw == "" {
+		return nil, false, "该应用未提供卸载命令，请在系统设置中卸载"
+	}
+	argv, ok := parseWindowsCommand(raw)
+	if !ok || len(argv) == 0 {
+		return nil, false, "卸载命令格式无法安全解析"
+	}
+	exe := argv[0]
+	base := strings.ToLower(filepath.Base(exe))
+	if base == "msiexec.exe" {
+		argv = msiUninstallArgv(argv)
+		if len(argv) == 0 {
+			return nil, false, "MSI 卸载标识缺失或不合法"
+		}
+		exe = argv[0]
+		base = "msiexec.exe"
+	}
+	if !trustedWindowsUninstaller(exe, base) {
+		return nil, false, "卸载器不在可信目录或属于受限宿主，拒绝执行"
+	}
+	return argv, true, ""
+}
+
+// trustedWindowsUninstaller 校验卸载器可执行文件。
+// 允许系统目录、Program Files、ProgramData 与用户 AppData 下的绝对路径；
+// cmd/powershell 等宿主即使位于系统目录也拒绝，防止任意命令执行。
+func trustedWindowsUninstaller(exe, base string) bool {
+	switch base {
+	case "cmd.exe", "cmd", "powershell.exe", "powershell", "pwsh.exe", "pwsh",
+		"reg.exe", "regsvr32.exe", "rundll32.exe", "wscript.exe", "cscript.exe", "mshta.exe":
+		return false
+	}
+	if !filepath.IsAbs(exe) {
+		return false
+	}
+	clean := filepath.Clean(exe)
+	lower := strings.ToLower(clean)
+	if _, err := os.Stat(clean); err != nil {
+		return false
+	}
+	for _, root := range []string{"program files", "program files (x86)", "programdata", "windows"} {
+		if strings.Contains(lower, string(filepath.Separator)+root+string(filepath.Separator)) {
+			return true
+		}
+	}
+	if appData := strings.ToLower(os.Getenv("LOCALAPPDATA")); appData != "" && strings.HasPrefix(lower, strings.ToLower(appData)+string(filepath.Separator)) {
+		return true
+	}
+	if appData := strings.ToLower(os.Getenv("APPDATA")); appData != "" && strings.HasPrefix(lower, strings.ToLower(appData)+string(filepath.Separator)) {
+		return true
+	}
+	return false
 }
 
 // InstalledAppsWithReport 只读枚举 Windows 官方卸载注册表，不执行卸载命令。
@@ -122,23 +177,35 @@ func readWindowsApp(root registry.Key, base, name string, access uint32) (App, b
 	if displayName == "" {
 		return App{}, false
 	}
+	quiet := get("QuietUninstallString")
+	if quiet == "" {
+		quiet = get("UninstallString")
+	}
 	installLocation := get("InstallLocation")
+	registryKey := get("PSChildName")
+	if registryKey == "" {
+		registryKey = name
+	}
 	app := App{
 		Name:            displayName,
 		Path:            installLocation,
-		BundleID:        get("PSChildName"),
+		BundleID:        registryKey,
 		Version:         get("DisplayVersion"),
 		Publisher:       get("Publisher"),
 		InstallSource:   "Windows 注册表卸载清单",
 		InstallLocation: installLocation,
-		UninstallGuide:  []string{"打开 Windows 设置 → 应用 → 已安装的应用", "在应用列表中找到该应用后，使用系统提供的卸载按钮"},
-		UninstallMode:   "guide_only",
-		CanUninstall:    false,
-		RunningKnown:    false,
+		// RegistryKey 与 winget 的 PackageIdentifier 同为注册表子键名，
+		// 用于软件信息库的精确匹配（见 appcatalog.lookupWindows）。
+		RegistryKey:      registryKey,
+		UninstallGuide:   []string{"打开 Windows 设置 → 应用 → 已安装的应用", "在应用列表中找到该应用后，使用系统提供的卸载按钮"},
+		UninstallMode:    "guide_only",
+		CanUninstall:     false,
+		UninstallCommand: quiet,
+		RunningKnown:     false,
 	}
-	if app.BundleID == "" {
-		app.BundleID = name
-	}
+	// 简介由软件信息库（winget 数据）按 RegistryKey / DisplayName / Publisher 补齐；
+	// Windows 扫描器不读任何应用内描述文件，因此这里直接解析。
+	app.Description = ResolveDescription(app)
 	return app, true
 }
 

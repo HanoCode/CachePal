@@ -395,6 +395,21 @@ SenseScrub 在 GUI 之前先把 CLI 跑通，价值是**不依赖 GUI 即可验�
   `sysmaint:winsxs-ready` 补推结果（载荷解包与 scanStore 同款防御）。前端 SlimView
   （复制命令按钮 + 分析中徽章 + 警告文案）+ 侧栏「系统瘦身」入口 + bindings 已
   重新生成。Windows 运行时行为待实机验证；非 Windows 空清单。
+- [x] **WSL2 虚拟磁盘条目（2026-12-02，参考 temp/sifty）**：sifty 的
+  optimize.py「Compact virtual hard disks」操作 + 其官网 WSL2 引导页的移植。
+  `sysmaint/slim` 第四条目 wsl2vhdx（measure_only 引导，不偏离窄约束）：core 新增
+  `scanVHDs` 跨平台发现逻辑（递归 + .vhdx/.vhd 过滤 + 大小降序，macOS 可直测），
+  Windows 侧根目录定点收集：LOCALAPPDATA\Packages\*\LocalState\ext4.vhdx（glob 展开
+  WSL 发行版盘）+ LOCALAPPDATA\Docker\wsl（Docker Desktop WSL2 后端）+
+  ProgramData\Microsoft\Windows\Virtual Hard Disks + Public\Documents\Hyper-V。
+  Item 新增 VHDs 清单字段（路径 + 宿主机占用，大小后端计算随 DTO 下发）；
+  Guide 三段：wsl --shutdown 先行（sifty 文档明确警示：不关 WSL 压缩会因盘被占用
+  失败）→ Dism.exe /Online /Optimize-VHD:<path> /Mode:Full（每块盘各执行一次，管理员
+  终端）；Warning 提示压缩不可逆但不动文件内容。services SlimItemDTO 加 vhds 字段，
+  bindings 已重新生成；前端 SlimView 抽屉展示磁盘清单（路径 + 大小），空态文案补齐。
+  单测 slim_scan_test.go（收集/过滤/排序/不可读根目录）macOS 全绿。提权执行留作二期
+  （需对 elevate 通道的动态路径约束做偏离记录，届时先记录再改）。Windows 运行时
+  行为待实机验证。
 - [x] **应用卸载**（2026-12-01 落地，macOS）：`internal/core/sysmaint/uninstall`。
   清单 = /Applications + ~/Applications 的 .app，bundle ID 经 plutil 读 Info.plist
   （二进制 plist 转 XML 后键提取）；运行中检测走 osascript System Events bundle
@@ -417,9 +432,9 @@ SenseScrub 在 GUI 之前先把 CLI 跑通，价值是**不依赖 GUI 即可验�
   用户进程（属主不匹配/未知一律 fail-closed 拒绝）；CachePal 自身 PID 拒绝。macOS
   实测坑：不存在 PID 的 signal 返回 os.ErrProcessDone（errorString 非 SyscallError），
   错误分类两路都要查。前端 ProcessView（搜索过滤/agent 徽章/确认 Modal）+ 侧栏
-  「进程」入口（sysmaintProcess 开关控制渲染）+ bindings 已重新生成。端口过滤
-  （lsof）未做，留待后续；Windows 侧单测缺位，仅 GOOS=windows build+vet 通过，
-  运行时行为待实机验证。
+  「进程」入口（sysmaintProcess 开关控制渲染）+ bindings 已重新生成。端口列 +
+  `port:` 过滤（lsof）已落地；witr 只读溯源已移除，进程页只保留端口展示/过滤。
+  Windows 侧单测缺位，仅 GOOS=windows build+vet 通过，运行时行为待实机验证。
 - [x] **开机启动项管理**（2026-12-01 落地）：`internal/core/sysmaint/startup`。
   macOS：枚举 `~/Library/LaunchAgents` + `/Library/LaunchAgents`（系统级只读），
   plist 解析用简单 XML 键提取（Label/RunAtLoad `<true/>` 布尔标签/Program/
@@ -528,3 +543,111 @@ watcher 接线（v1 仅 Index + 24h MaxCacheAge 兜底）。
   对同一批 `agent-*-logs` 规则 ID 重复定义，LoadBuiltin 仍校验失败，`go test
   ./internal/core/rule/ ./internal/core/scan/` 因此红——属在途编辑的语义冲突，
   本模块不动。
+
+## 十七、软件信息库（Homebrew Cask + winget-pkgs 集成，2026-12-02）
+
+用户要求评估并落地「以文件仓库形式维护的软件元数据数据库」（homebrew-cask 与
+winget-pkgs），用于完善本软件的软件信息库，并要求考虑体积、过大时支持在线下载。
+本节是调研结论与实施记录。
+
+**调研结论（全部为实测，非文档推断）**：
+
+| 数据 | 规模 | 归一化后 gzip |
+|---|---|---|
+| homebrew-cask（去掉废弃项） | 7,869 → 6,957 条 | 0.37 MB |
+| cask 可操作子集（有 app 或 zap） | 4,108 条 | **约 0.97 MB** |
+| winget-pkgs（16k 包，每包取最高版本） | 15,672 条 | 0.95 MB |
+| 内置库合计 | cask + winget | **995 KB（实测二进制 +984 KB，+3.1%）** |
+
+体积结论：**不需要在线下载即可全局可用**。对比现有二进制 18.7 MB，内置库增加
+3.1%，属可接受范围；在线更新因此定位为「跟上上游数据变化」的可选能力，而非
+首次可用条件。若做成在线下载反而有隐私代价（需要把用户安装清单外传匹配）
+与分发成本，故不采用。
+
+**真正的价值点不是简介，是 cask 的 `zap` 块**：99.3% 的 cask 带 zap，
+23,968 条残留路径声明，其中 68% 是反 DNS 形式的精确路径。这些是维护者人工审核
+过的「某应用专属」路径，正好补上 `uninstall` 原有 11 类位置「靠拼接猜」的盲区
+（如 `~/Library/Application Support/<公司名>/` 这类猜不到的目录）。清洗后入库
+**17,812 条**。
+
+**匹配实测（macOS 本机 /Applications，77 个应用）**：
+- 最终匹配 50/77（65%），全部为 high/exact 置信度，其中 41 个带可用残留路径；
+- 关键教训：**bundle ID 与 cask token 几乎从不相等**（AlDente 的 bundle ID 是
+  `com.apphousekitchen.aldente-pro`，token 是 `aldente`），按 bundle ID 匹配命中率 0%，
+  只能作辅助；
+- **名称「包含」匹配在真实数据上必然误配**：ClashX 的分词是 `[clash, x]`，
+  FlClashX 是 `[fl, clash, x]`，按词边界也是包含关系；Cursor 会被 CursorSense 冒认。
+  因此**刻意不做任何名称模糊匹配**——宁可漏配，不可错配。开发中曾实现子串/整词
+  包含两级，均在实测中误配，已移除并留下回归测试
+  `TestContainsMatchingRespectsWordBoundaries`。
+- Windows 侧 winget 的 `PackageName` 与注册表 `DisplayName` 高度一致，
+  `PackageIdentifier` 与 Uninstall 子键名精确相等（ProductCode 只覆盖约 32% 的
+  installer.yaml，不足以独立作为主键）。
+
+**实施内容**：
+- `internal/core/appcatalog`（新包）：数据模型 + 清洗 + 多级匹配 + 描述回退链 +
+  内置库加载 + 远程包 SHA-256 校验安装。纯函数为主，不 stat 文件系统。
+- `scripts/appcatalog/gen.go`（生成器，`//go:build ignore`）：读 cask.json 与
+  winget manifests，执行与运行时相同的清洗，输出 gzip JSON 字节切片
+  `internal/core/appcatalog/catalogdata.go`。不引入 YAML 依赖（自写固定 schema
+  的行解析）。实测 3.18 MB → 995 KB（26%）。**上游数据每日变动，两次生成结果
+  会不同**，属预期（非确定性 bug）。
+- P0：`uninstall.findLeftovers` 增加上游声明路径作为**额外候选来源**，排在本地
+  推断之后（同名路径以本地结论为准），固定 `medium` 置信度，Kind=`catalog`，
+  **默认不勾选**（`AutoSelect`）；兄弟安装位守卫同样生效；只采纳 `~/` 下且真实
+  存在、不越出家目录的路径。删除仍走原有 clean 管线与 safety，**未新增任何删除旁路**。
+- P1：原 `descriptions.go` 的硬编码 map 迁移为 `appcatalog.CuratedDescription`，
+  `LookupDescription` / `ResolveDescription` 签名与行为保持不变（plist 优先 → 中文库）。
+- P2：Windows 扫描器新增 `App.RegistryKey`（PSChildName），winget 按
+  「注册表子键名 → DisplayName → 发布商前缀 + 名称」分级匹配。
+- P3：`services.AppCatalogService`（Info/Update/Reset），语义对齐 rule_store 与
+  AGENTS.md 硬约束 9：只允许 HTTPS、拒绝重定向到非 HTTPS、**缺少 SHA-256 一律拒绝**、
+  包体 ≤16 MB、校验通过才替换内存索引并落盘。设置页「软件信息库」卡片提供
+  「检查更新 / 恢复内置」、数据包地址与来源署名（BSD-2-Clause / MIT）。
+- 设置项新增 `appCatalogEnglishDesc`（默认关）与 `appCatalogURL`（默认空）。
+
+**决策记录**：① 默认只显示中文简介，英文作为可选档——把 16k 条英文
+ShortDescription 直接顶上会让卸载页整体变英文，属体验回归；② 上游声明的残留
+路径默认不勾选，第三方数据在经 safety 复核前不应获得比本地推断更高的信任级别；
+③ 不做名称模糊匹配（见上）；④ 内置而非在线下载（见上）。
+
+**数据清洗规则（`appcatalog.CleanZapPath`）**：丢弃通配符/变量/`..` 穿越/控制字符/
+过浅路径/通用末段（cache、logs、config 等）；丢弃共享目录
+（`com.apple.sharedfilelist`、`Group Containers`、`CrashReporter` 等）与用户文档目录
+（`~/Documents`、`~/Desktop`、`/Users/Shared` 等）。实测 23,968 → 17,812。
+
+**第二轮改造（2026-12-03，用户要求「下载到本仓库 + 翻译为中文 + 检查更新走本仓库」）**：
+
+- **数据落地方式改为仓库内数据文件**：原方案把数据编译成 6 MB 的 Go 字节切片源码
+  （`catalogdata.go`）；现改为 `internal/core/appcatalog/data/catalog.json.gz` 直接
+  提交，运行时 `go:embed`。好处：diff 能看出是数据变化而非几万行十六进制、可直接
+  从 GitHub 下载审阅、不拖慢编辑器。已删除 `catalogdata.go`。
+- **中文翻译**：17,462 条去重后的英文简介统一译为简体中文，覆盖 **96.0%**
+  （18,785 / 19,563 条记录）。翻译结果按原文缓存在
+  `data/zh-cache.json`（2.5 MB，进仓库），可增量续译、可人工校对。
+  - 走过三条路：Google 免密接口（约 5k 条后被限流）、LibreTranslate（官方站
+    需 API key，镜像全不可用）、**DeepL Free**（最终采用，批量 50 条/请求，
+    48 条/秒，质量最佳）。
+  - DeepL Free 额度 100 万字符**已恰好用尽**，剩余 778 条记录仍为英文。
+    额度下月重置后可重跑生成器继续翻译（已译条目命中缓存不重复消耗）。
+  - 设置项 `appCatalogEnglishDesc` 随之废弃（数据本身已是中文），已从 Go/前端移除。
+    极少数未译条目照常显示英文，不再由开关控制。
+- **检查更新改为走本仓库**：默认数据源改为
+  `https://raw.githubusercontent.com/HanoCode/CachePal/main/internal/core/appcatalog/data/`。
+  GitHub raw 不提供内容 SHA-256（API 的 `sha` 是 Git blob 哈希，不能用于校验），
+  因此把内容哈希单独发布为 `catalog.json.gz.sha256`（`sha256sum` 格式），
+  与数据包同目录、同提交更新。客户端先读清单再下载数据包比对，
+  继续满足硬约束 9「缺少校验值一律拒绝」。
+  - 新增第二种源形态：以 `/` 结尾视为仓库目录，否则按 JSON 接口
+    `{"current":{"url","sha256"}}` 处理——后续迁官网只需换 URL，不改代码。
+  - 生成器同时产出清单（`-out` 后自动写 `.sha256`）。
+  - 已是最新时不重复下载（比对 `SHA256`）。
+
+**有意不做 / 待办**：
+- Linux 侧未接入（Debian/Fedora 包库体积与匹配价值不成比例）；
+- 剩余 778 条英文简介：DeepL 额度重置后用
+  `go run scripts/appcatalog/gen.go`（带 `-deepl-key`）增量补齐；
+- 已知从人工中文库移除 1 条：ArcZip（`com.maczang.arczip`）。该应用无官方中文
+  依据，原条目无法核实且可能与同名软件混淆，未收录时回退到平台描述。
+- Windows 运行时行为仍待实机验证（与既有 Windows 模块一致，仅 GOOS=windows
+  build+vet 通过）。

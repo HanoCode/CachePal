@@ -65,6 +65,36 @@ func TestUninstallListReportsUnsupportedPlatform(t *testing.T) {
 	}
 }
 
+func TestCachedListEnrichesDescriptionForOldCache(t *testing.T) {
+	// 模拟 12-01 旧缓存：JSON 里没有 description 字段，读取时应按内置库补齐。
+	oldDir, oldPath := uninstallUndoDir, uninstallAppsCachePath
+	dir := t.TempDir()
+	uninstallUndoDir = dir
+	uninstallAppsCachePath = filepath.Join(dir, "apps-cache.json")
+	defer func() { uninstallUndoDir, uninstallAppsCachePath = oldDir, oldPath }()
+
+	raw := `{"savedAt":"2026-12-01T20:16:01+08:00","apps":[{"name":"AlDente","bundleId":"com.apphousekitchen.aldente-pro","path":"/Applications/AlDente.app"},{"name":"Google Chrome","bundleId":"com.google.Chrome","path":"/Applications/Google Chrome.app"}]}`
+	if err := os.WriteFile(uninstallAppsCachePath, []byte(raw), 0o600); err != nil {
+		t.Fatalf("write cache: %v", err)
+	}
+
+	ss := &SettingsService{path: filepath.Join(dir, "settings.json")}
+	st := ss.DefaultSettings()
+	st.SysmaintUninstall = true
+	if msg := ss.SaveSettings(st); msg != "" {
+		t.Fatalf("SaveSettings: %s", msg)
+	}
+	got := (&UninstallService{Settings: ss}).CachedList()
+	if len(got.Apps) != 2 {
+		t.Fatalf("CachedList apps = %d, want 2", len(got.Apps))
+	}
+	for _, app := range got.Apps {
+		if app.Description == "" {
+			t.Errorf("CachedList 未补齐 %s 的简介", app.Name)
+		}
+	}
+}
+
 func TestUninstallUndoRecordRoundTrip(t *testing.T) {
 	oldDir := uninstallUndoDir
 	uninstallUndoDir = t.TempDir()

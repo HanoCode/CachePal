@@ -19,8 +19,9 @@ import (
 // Field names mirror frontend/src/services/types.ts `Settings` exactly, so the
 // generated bindings round-trip without a translation layer.
 type SettingsService struct {
-	path string
-	mu   sync.Mutex
+	path     string
+	mu       sync.RWMutex
+	snapshot *Settings
 }
 
 // AiHeader 是一条自定义请求头（mangodisk AiCustomHeader 同构）。
@@ -81,7 +82,7 @@ type Settings struct {
 	HistoryRetentionDays int      `json:"historyRetentionDays"`
 	// ScanHistoryCount 扫描历史保留条数：每次扫描都记录，0 = 不记录。
 	ScanHistoryCount int `json:"scanHistoryCount"`
-	// ScanTrendEnabled 扫描快照差分（默认关）：只读持久化按来源大小，展示增长榜。
+	// ScanTrendEnabled 扫描快照差分（默认开）：只读持久化按来源大小，展示增长榜。
 	ScanTrendEnabled bool  `json:"scanTrendEnabled"`
 	ShowUnknownItems bool  `json:"showUnknownItems"`
 	TimeBuckets      []int `json:"timeBuckets"`
@@ -96,6 +97,9 @@ type Settings struct {
 	SessionArchiveMaxAge   int  `json:"sessionArchiveMaxAgeDays"`
 	SessionArchiveInactive int  `json:"sessionArchiveMaxInactivityDays"`
 	SessionArchiveMaxCount int  `json:"sessionArchiveMaxSessionsPerAgent"`
+	// FileArchive* 驱动通用旧文件归档。默认关；只压缩不删除原文件。
+	FileArchiveEnabled    bool `json:"fileArchiveEnabled"`
+	FileArchiveMinAgeDays int  `json:"fileArchiveMinAgeDays"`
 	// Per-agent retention overrides (P1-1b): map[agent]maxAgeDays.
 	SessionArchivePerAgent map[string]int `json:"sessionArchivePerAgent"`
 	SkillsManagement       bool           `json:"skillsManagement"`
@@ -109,7 +113,7 @@ type Settings struct {
 	LargeFilesEnabled bool     `json:"largeFilesEnabled"`
 	LargeFileMinMB    int      `json:"largeFileMinMB"`
 	LargeFilesRoots   []string `json:"largeFilesRoots"`
-	// DuplicateFiles* 驱动重复文件清理（系统维护模块）。默认关；
+	// DuplicateFiles* 驱动重复文件清理（系统维护模块）。默认开；
 	// MinKB 单位为 KB（mangodisk 预设 200KB/1MB/10MB/100MB/500MB）。
 	DuplicateFilesEnabled bool     `json:"duplicateFilesEnabled"`
 	DuplicateFileMinKB    int      `json:"duplicateFileMinKB"`
@@ -122,16 +126,21 @@ type Settings struct {
 	PhotoScanLimit       int     `json:"photoScanLimit"`
 	AppResidueEnabled    bool    `json:"appResidueEnabled"`
 
-	// 系统维护模块开关（docs/sysmaint-design.md §4）：全部默认关，开启后
+	// 系统维护模块开关（docs/sysmaint-design.md §4）：全部默认开，开启后
 	// 才渲染对应侧栏入口与服务方法可用；不进主清理链路。
 	SysmaintMetrics     bool `json:"sysmaintMetrics"`
 	SysmaintProcess     bool `json:"sysmaintProcess"`
 	SysmaintStartup     bool `json:"sysmaintStartup"`
 	SysmaintUninstall   bool `json:"sysmaintUninstall"`
 	SysmaintRegistry    bool `json:"sysmaintRegistry"`
-	SysmaintContextMenu bool `json:"sysmaintContextMenu"` // Windows 右键菜单残留清理，默认关
+	SysmaintContextMenu bool `json:"sysmaintContextMenu"` // Windows 右键菜单残留清理，默认开
 	SysmaintSlim        bool `json:"sysmaintSlim"`
-	SysmaintDisk        bool `json:"sysmaintDisk"` // 磁盘空间分析（只读分析 + 回收站删除）
+	SysmaintDisk        bool `json:"sysmaintDisk"`     // 磁盘空间分析（只读分析 + 回收站删除）
+	InstallerEnabled    bool `json:"installerEnabled"` // 安装包清理（默认开；只读扫描 + 回收站删除）
+
+	// 软件信息库（随仓库分发的 Homebrew Cask / winget 元数据，简介已译为中文）
+	// AppCatalogURL 是「检查更新」的数据源地址；为空时使用本仓库的默认地址。
+	AppCatalogURL string `json:"appCatalogURL"`
 
 	// AI analysis
 	AIExplain   bool   `json:"aiExplain"`
@@ -161,6 +170,9 @@ type Settings struct {
 	AllowUserDirsCleanup bool     `json:"allowUserDirsCleanup"`
 	CustomProtectedNames []string `json:"customProtectedNames"`
 	CustomProtectedExts  []string `json:"customProtectedExts"`
+	// CustomProtectedPaths 是用户自定义路径白名单（前缀匹配）：命中的路径及其
+	// 子路径在任何清理入口都不可删除，优先级低于内置硬红线但高于所有规则。
+	CustomProtectedPaths []string `json:"customProtectedPaths"`
 	LinuxTrashBackend    string   `json:"linuxTrashBackend"`
 
 	// Performance
@@ -204,9 +216,12 @@ func (s *SettingsService) ServiceStartup(ctx context.Context, _ application.Serv
 			return nil // nowhere to persist; Load returns defaults
 		}
 		s.path = filepath.Join(home, ".cachepal", "settings.json")
-		return nil
+	} else {
+		s.path = filepath.Join(cfgDir, "CachePal", "settings.json")
 	}
-	s.path = filepath.Join(cfgDir, "CachePal", "settings.json")
+	// 启动时即发布路径白名单：各服务的 executor 在 ServiceStartup 装配策略快照，
+	// 若等到前端首次 LoadSettings，启动窗口内的策略会漏掉用户白名单。
+	_ = s.LoadSettings()
 	return nil
 }
 
@@ -217,6 +232,7 @@ func (s *SettingsService) DefaultSettings() Settings {
 		Language:             "zh-CN",
 		Theme:                "light",
 		CloseAction:          "tray",
+		AutoStart:            true,
 		DefaultMethod:        "trash",
 		AutoClean:            false,
 		AutoCleanSchedule:    "weekly",
@@ -226,7 +242,7 @@ func (s *SettingsService) DefaultSettings() Settings {
 		CustomRulesDir:       "~/.cachepal/rules",
 		AllowBuiltinRuleEdit: false,
 		RuleStoreURL:         "",
-		MouseHaloEnabled:     true,
+		MouseHaloEnabled:     false,
 		ConfirmPolicy:        "non-regenerable",
 		ScanSystemCaches:     false,
 		AutoScanOnLaunch:     false,
@@ -239,7 +255,7 @@ func (s *SettingsService) DefaultSettings() Settings {
 		IgnoredRuleIDs:       []string{},
 		HistoryRetentionDays: 90,
 		ScanHistoryCount:     5,
-		ScanTrendEnabled:     false,
+		ScanTrendEnabled:     true,
 		ShowUnknownItems:     true,
 		TimeBuckets:          []int{0, 1, 3, 7, 14, 30, 90, 180, 365},
 		TargetFreeGB:         0,
@@ -247,10 +263,12 @@ func (s *SettingsService) DefaultSettings() Settings {
 		AgentDeepClean:         false,
 		AgentRetentionDays:     30,
 		AgentKeepArchived:      true,
-		SessionArchiveEnabled:  false,
+		SessionArchiveEnabled:  true,
 		SessionArchiveMaxAge:   30,
 		SessionArchiveInactive: 7,
 		SessionArchiveMaxCount: 10,
+		FileArchiveEnabled:     true,
+		FileArchiveMinAgeDays:  90,
 		SessionArchivePerAgent: map[string]int{"codex": 14, "claude": 30},
 		SkillsManagement:       true,
 		SkillsAutoCheckUpdates: true,
@@ -259,28 +277,31 @@ func (s *SettingsService) DefaultSettings() Settings {
 
 		SizeAccounting:        "reclaimable",
 		SpaceReconcile:        true,
-		LargeFilesEnabled:     false,
+		LargeFilesEnabled:     true,
 		LargeFileMinMB:        100,
 		LargeFilesRoots:       []string{},
-		DuplicateFilesEnabled: false,
+		DuplicateFilesEnabled: true,
 		DuplicateFileMinKB:    200,
 		DuplicateFilesRoots:   []string{},
 		DuplicateKeeperRule:   "shortestPath",
-		SimilarPhotosEnabled:  false,
+		SimilarPhotosEnabled:  true,
 		PhotoSimilarity:       0.92,
 		PhotoScanLimit:        5000,
-		AppResidueEnabled:     false,
+		AppResidueEnabled:     true,
 
-		// 系统维护模块：仪表盘为纯展示、无删除能力，默认开以保持既有托盘行为；
-		// 其余六项涉及删除/系统操作，默认关（docs/sysmaint-design.md 硬约束 2）。
+		// 系统维护模块：全部默认开（覆盖 docs/sysmaint-design.md 原「默认关」硬约束 2）。
 		SysmaintMetrics:     true,
-		SysmaintProcess:     false,
-		SysmaintStartup:     false,
-		SysmaintUninstall:   false,
-		SysmaintRegistry:    false,
-		SysmaintContextMenu: false,
-		SysmaintSlim:        false,
-		SysmaintDisk:        false,
+		SysmaintProcess:     true,
+		SysmaintStartup:     true,
+		SysmaintUninstall:   true,
+		SysmaintRegistry:    true,
+		SysmaintContextMenu: true,
+		SysmaintSlim:        true,
+		SysmaintDisk:        true,
+		InstallerEnabled:    true,
+
+		// 软件信息库：数据源地址留空表示用本仓库默认地址。
+		AppCatalogURL: "",
 
 		AIExplain:       false,
 		AIProvider:      "ollama",
@@ -304,6 +325,7 @@ func (s *SettingsService) DefaultSettings() Settings {
 		AllowUserDirsCleanup: false,
 		CustomProtectedNames: []string{},
 		CustomProtectedExts:  []string{},
+		CustomProtectedPaths: []string{},
 		LinuxTrashBackend:    "auto",
 
 		// 性能门禁默认关闭：由用户在「设置 → 性能」中主动开启。
@@ -332,6 +354,86 @@ func (s *SettingsService) DefaultSettings() Settings {
 // partially-written or older file never leaves a field empty. A missing or
 // corrupt file falls back to defaults rather than erroring the UI.
 func (s *SettingsService) LoadSettings() Settings {
+	s.mu.RLock()
+	if s.snapshot != nil {
+		st := cloneSettings(*s.snapshot)
+		s.mu.RUnlock()
+		publishProtectedPaths(st)
+		return st
+	}
+	s.mu.RUnlock()
+	s.mu.Lock()
+	if s.snapshot == nil {
+		st := s.loadSettingsFromDisk()
+		s.snapshot = &st
+	}
+	st := cloneSettings(*s.snapshot)
+	s.mu.Unlock()
+	publishProtectedPaths(st)
+	return st
+}
+
+// cloneSettings 隔离切片、映射和指针，调用方修改返回值不会污染内存快照。
+func cloneSettings(st Settings) Settings {
+	st.ScanCategories = cloneSettingSlice(st.ScanCategories)
+	st.ScanRoots = cloneSettingSlice(st.ScanRoots)
+	st.IgnoredRuleIDs = cloneSettingSlice(st.IgnoredRuleIDs)
+	st.TimeBuckets = cloneSettingSlice(st.TimeBuckets)
+	st.SkillDirs = cloneSettingSlice(st.SkillDirs)
+	st.LargeFilesRoots = cloneSettingSlice(st.LargeFilesRoots)
+	st.DuplicateFilesRoots = cloneSettingSlice(st.DuplicateFilesRoots)
+	st.AICustomHeaders = cloneSettingSlice(st.AICustomHeaders)
+	st.ProductionGlobs = cloneSettingSlice(st.ProductionGlobs)
+	st.CustomProtectedNames = cloneSettingSlice(st.CustomProtectedNames)
+	st.CustomProtectedExts = cloneSettingSlice(st.CustomProtectedExts)
+	st.CustomProtectedPaths = cloneSettingSlice(st.CustomProtectedPaths)
+	if st.SessionArchivePerAgent != nil {
+		m := make(map[string]int, len(st.SessionArchivePerAgent))
+		for k, v := range st.SessionArchivePerAgent {
+			m[k] = v
+		}
+		st.SessionArchivePerAgent = m
+	}
+	if st.AITemperature != nil {
+		v := *st.AITemperature
+		st.AITemperature = &v
+	}
+	if st.AIMaxTokens != nil {
+		v := *st.AIMaxTokens
+		st.AIMaxTokens = &v
+	}
+	return st
+}
+
+func cloneSettingSlice[T any](v []T) []T {
+	if v == nil {
+		return nil
+	}
+	return append(make([]T, 0, len(v)), v...)
+}
+
+// 当前生效的路径白名单只读副本。newSkillsPolicy 等不接收 Settings 的
+// 策略构造函数从这里取值，保证主清理、大文件、重复文件、安装包、隔离区
+// 等所有删除入口共用同一份白名单；LoadSettings / SaveSettings 负责发布。
+var (
+	protectedPathsMu     sync.RWMutex
+	activeProtectedPaths []string
+)
+
+func publishProtectedPaths(st Settings) {
+	protectedPathsMu.Lock()
+	activeProtectedPaths = cloneSettingSlice(st.CustomProtectedPaths)
+	protectedPathsMu.Unlock()
+}
+
+func currentProtectedPaths() []string {
+	protectedPathsMu.RLock()
+	defer protectedPathsMu.RUnlock()
+	return cloneSettingSlice(activeProtectedPaths)
+}
+
+// loadSettingsFromDisk 仅在首次读取时调用；后续修改统一通过 SaveSettings 发布。
+func (s *SettingsService) loadSettingsFromDisk() Settings {
 	def := s.DefaultSettings()
 	if s.path == "" {
 		return def
@@ -421,6 +523,9 @@ func (s *SettingsService) SaveSettings(st Settings) string {
 	if err := os.Chmod(s.path, 0o600); err != nil {
 		return err.Error()
 	}
+	cached := cloneSettings(st)
+	s.snapshot = &cached
+	publishProtectedPaths(cached)
 	if err := SyncAutostart(st.AutoStart); err != nil {
 		log.Println("autostart:", err)
 	}

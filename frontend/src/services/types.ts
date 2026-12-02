@@ -544,12 +544,15 @@ export interface Settings {
   agentDeepClean: boolean;
   agentRetentionDays: number;
   agentKeepArchived: boolean;
-  /** 会话归档：默认关；原件删除仍走回收站管线。 */
+  /** 会话归档：默认开；原件删除仍走回收站管线。 */
   sessionArchiveEnabled: boolean;
   sessionArchiveMaxAgeDays: number;
   sessionArchiveMaxInactivityDays: number;
   sessionArchiveMaxSessionsPerAgent: number;
   sessionArchivePerAgent: Record<string, number>;
+  /** 旧文件归档：默认开；只压缩到冷目录，不删除原文件。 */
+  fileArchiveEnabled: boolean;
+  fileArchiveMinAgeDays: number;
   skillsManagement: boolean;
   skillsAutoCheckUpdates: boolean;
   skillDirs: string[];
@@ -580,6 +583,9 @@ export interface Settings {
   sysmaintContextMenu: boolean;
   sysmaintSlim: boolean;
   sysmaintDisk: boolean; // 磁盘空间分析（只读分析 + 回收站删除）
+  installerEnabled: boolean; // 安装包清理（只读扫描 + 回收站删除）
+  /** 软件信息库在线更新的清单地址；空字符串使用内置地址。 */
+  appCatalogURL: string;
 
   // AI analysis（默认关；启用后 provider 默认 ollama，不是 rule）
   aiExplain: boolean;
@@ -605,6 +611,7 @@ export interface Settings {
   allowUserDirsCleanup: boolean;
   customProtectedNames: string[];
   customProtectedExts: string[];
+  customProtectedPaths: string[];
   linuxTrashBackend: "auto" | "gio" | "trash-put";
 
   // Performance

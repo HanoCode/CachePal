@@ -30,12 +30,29 @@ type App struct {
 	MetadataError string `json:"metadataError,omitempty"`
 	// UninstallMode 描述该条目是否能由 CachePal 直接移入回收站。
 	// guide_only 仅展示系统官方卸载入口，禁止把安装目录当作可清理路径。
-	UninstallMode   string   `json:"uninstallMode"`
-	InstallSource   string   `json:"installSource,omitempty"`
-	Publisher       string   `json:"publisher,omitempty"`
-	InstallLocation string   `json:"installLocation,omitempty"`
-	UninstallGuide  []string `json:"uninstallGuide,omitempty"`
-	CanUninstall    bool     `json:"canUninstall"`
+	UninstallMode   string `json:"uninstallMode"`
+	InstallSource   string `json:"installSource,omitempty"`
+	Publisher       string `json:"publisher,omitempty"`
+	InstallLocation string `json:"installLocation,omitempty"`
+	// RegistryKey 是 Windows 注册表 Uninstall 子键名（PSChildName），
+	// 用于与 winget 的 PackageIdentifier 精确比对；其他平台为空。
+	RegistryKey string `json:"registryKey,omitempty"`
+	// UninstallCommand 是 Windows 注册表 UninstallString / QuietUninstallString 的原始命令。
+	// json:"-" 保证它不会下发到前端：卸载命令只能由后端按稳定扫描结果构造。
+	UninstallCommand string `json:"-"`
+	// Description 应用简介：由 ResolveDescription 计算得出
+	//（平台自带描述 → 人工中文库 → 软件信息库）。仅供展示，不参与卸载判定。
+	Description string `json:"description,omitempty"`
+	// PlistDescription 是应用自带（Info.plist 的 NSHumanReadableDescription）的原始文本。
+	// 与 Description 分开保存，让 ResolveDescription 能判断「平台是否真有描述」，
+	// 而不会把已解析过的结果误当成平台原文。
+	PlistDescription string `json:"plistDescription,omitempty"`
+	// DescriptionSource 标注 Description 的来源：plist / curated / upstream / empty。
+	DescriptionSource string `json:"descriptionSource,omitempty"`
+	// CatalogMatch 是命中的上游记录标识（cask token / winget 包 ID），空表示未命中。
+	CatalogMatch   string   `json:"catalogMatch,omitempty"`
+	UninstallGuide []string `json:"uninstallGuide,omitempty"`
+	CanUninstall   bool     `json:"canUninstall"`
 }
 
 // ScanReport 描述应用发现过程，避免把失败误报成空结果。
@@ -51,13 +68,29 @@ type ScanReport struct {
 type Leftover struct {
 	Path       string `json:"path"`
 	Location   string `json:"location"` // 所在目录类别（Preferences/Caches/...）
-	Kind       string `json:"kind"`     // bundle（精确 bundle ID 匹配）| name（名称变体）| group（Group Containers）
+	Kind       string `json:"kind"`     // bundle（精确 bundle ID 匹配）| name（名称变体）| group（Group Containers）| catalog（上游声明）
 	Confidence string `json:"confidence"`
 	Reason     string `json:"reason"`
 }
 
+// CatalogLeftoverKind 标识「上游软件信息库声明」的残留路径。
+// 与本地推断的 Kind 区分开，供 AutoSelect 与前端决定默认勾选。
+const CatalogLeftoverKind = "catalog"
+
+// AutoSelect 报告一条残留是否应在卸载确认页默认勾选。
+//
+// 只有上游声明的路径（catalog）默认不勾选：第三方数据在经 safety 复核前
+// 不应获得比本地推断更高的信任级别。其余种类保持旧版本「默认全选」的
+// 行为，不因为引入第三方数据而改变既有交互。
+func AutoSelect(l Leftover) bool {
+	return l.Kind != CatalogLeftoverKind
+}
+
 // ErrUnsupported 无平台实现时返回。
 var ErrUnsupported = fmt.Errorf("uninstall: not supported on this platform")
+
+// runtimeGOOS 是 runtime.GOOS 的窄封装，便于测试替换。
+var runtimeGOOS = func() string { return runtime.GOOS }
 
 // PlatformSupported 报告当前构建是否提供真实的应用清单扫描器。
 func PlatformSupported() bool {

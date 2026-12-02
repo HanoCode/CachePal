@@ -15,6 +15,7 @@ import {
   TaskService,
   SettingsService,
   RuleStoreService,
+  AppCatalogService,
   SystemOptimizationService,
   SystemStatusService,
   QuarantineService,
@@ -405,6 +406,71 @@ export async function setRulePackEnabled(id: string, enabled: boolean): Promise<
   return (await RuleStoreService.SetRulePackEnabled(id, enabled)) as unknown as string;
 }
 
+// ── 软件信息库（Homebrew Cask / winget 元数据）──────────────────────────────
+
+/** 软件信息库的数据来源与许可署名。 */
+export interface AppCatalogSource {
+  id: string;
+  name: string;
+  url: string;
+  license: string;
+  copyright: string;
+}
+
+/** 软件信息库状态。 */
+export interface AppCatalogInfo {
+  source: "builtin" | "remote" | string;
+  builtAt: string;
+  casks: number;
+  winget: number;
+  zapPaths: number;
+  sha256?: string;
+  fetchedAt?: string;
+  feed: string;
+  sources: AppCatalogSource[];
+}
+
+/** 与 Go 端 appcatalog.Source 对应的 DTO（Wails 生成类型）。 */
+interface AppCatalogSourceDTO {
+  id?: string; name?: string; url?: string; license?: string; copyright?: string;
+}
+
+function mapCatalogInfo(dto: {
+  source?: string; builtAt?: string; casks?: number; winget?: number; zapPaths?: number;
+  sha256?: string; fetchedAt?: string; feed?: string;
+  sources?: (AppCatalogSourceDTO | null)[] | null;
+}): AppCatalogInfo {
+  return {
+    source: dto?.source || "builtin",
+    builtAt: dto?.builtAt || "",
+    casks: dto?.casks ?? 0,
+    winget: dto?.winget ?? 0,
+    zapPaths: dto?.zapPaths ?? 0,
+    sha256: dto?.sha256 || undefined,
+    fetchedAt: dto?.fetchedAt || undefined,
+    feed: dto?.feed || "",
+    sources: (dto?.sources ?? []).filter((s): s is AppCatalogSourceDTO => !!s).map((s) => ({
+      id: s.id || "", name: s.name || "", url: s.url || "",
+      license: s.license || "", copyright: s.copyright || "",
+    })),
+  };
+}
+
+/** 读取当前生效的软件信息库状态（只读，不发网络请求）。 */
+export async function fetchAppCatalogInfo(): Promise<AppCatalogInfo> {
+  return mapCatalogInfo(await AppCatalogService.Info());
+}
+
+/** 在线更新软件信息库；下载内容必须通过 SHA-256 校验才会生效。 */
+export async function updateAppCatalog(): Promise<AppCatalogInfo> {
+  return mapCatalogInfo(await AppCatalogService.Update());
+}
+
+/** 删除已下载的数据包，回退到随安装包分发的中文内置库。 */
+export async function resetAppCatalog(): Promise<AppCatalogInfo> {
+  return mapCatalogInfo(await AppCatalogService.Reset());
+}
+
 /** 本地累计的规则命中率（来自 GUI 扫描，不影响清理决策）。 */
 export interface RuleStat {
   ruleId: string;
@@ -618,7 +684,7 @@ export const defaultSettings: Settings = {
   language: "zh-CN",
   theme: "light",
   closeAction: "tray",
-  autoStart: false,
+  autoStart: true,
 
   defaultMethod: "trash",
   autoClean: false,
@@ -633,7 +699,7 @@ export const defaultSettings: Settings = {
   ruleStoreURL: "",
 
   confirmPolicy: "non-regenerable",
-  mouseHaloEnabled: true,
+  mouseHaloEnabled: false,
   scanSystemCaches: false,
 
   autoScanOnLaunch: false,
@@ -647,7 +713,7 @@ export const defaultSettings: Settings = {
   ignoredRuleIds: [],
   historyRetentionDays: 90,
   scanHistoryCount: 5,
-  scanTrendEnabled: false,
+  scanTrendEnabled: true,
   showUnknownItems: true,
   timeBuckets: [0, 1, 3, 7, 14, 30, 90, 180, 365],
   targetFreeGB: 0,
@@ -655,11 +721,13 @@ export const defaultSettings: Settings = {
   agentDeepClean: false,
   agentRetentionDays: 30,
   agentKeepArchived: true,
-  sessionArchiveEnabled: false,
+  sessionArchiveEnabled: true,
   sessionArchiveMaxAgeDays: 30,
   sessionArchiveMaxInactivityDays: 7,
   sessionArchiveMaxSessionsPerAgent: 10,
   sessionArchivePerAgent: { codex: 14, claude: 30 },
+  fileArchiveEnabled: true,
+  fileArchiveMinAgeDays: 90,
   skillsManagement: true,
   skillsAutoCheckUpdates: true,
   skillDirs: [
@@ -673,27 +741,29 @@ export const defaultSettings: Settings = {
 
   sizeAccounting: "reclaimable",
   spaceReconcile: true,
-  largeFilesEnabled: false,
+  largeFilesEnabled: true,
   largeFileMinMB: 100,
   largeFilesRoots: [],
-  duplicateFilesEnabled: false,
+  duplicateFilesEnabled: true,
   duplicateFileMinKB: 200,
   duplicateFilesRoots: [],
   duplicateKeeperRule: "shortestPath",
-  similarPhotosEnabled: false,
+  similarPhotosEnabled: true,
   photoSimilarity: 0.92,
   photoScanLimit: 5000,
-  appResidueEnabled: false,
+  appResidueEnabled: true,
 
-  // 系统维护模块：仪表盘纯展示默认开；其余默认关（docs/sysmaint-design.md 硬约束 2）
+  // 系统维护模块：全部默认开（覆盖 docs/sysmaint-design.md 原「默认关」约束）
   sysmaintMetrics: true,
-  sysmaintProcess: false,
-  sysmaintStartup: false,
-  sysmaintUninstall: false,
-  sysmaintRegistry: false,
-  sysmaintContextMenu: false,
-  sysmaintSlim: false,
-  sysmaintDisk: false,
+  sysmaintProcess: true,
+  sysmaintStartup: true,
+  sysmaintUninstall: true,
+  sysmaintRegistry: true,
+  sysmaintContextMenu: true,
+  sysmaintSlim: true,
+  sysmaintDisk: true,
+  installerEnabled: true,
+  appCatalogURL: "",
 
   aiExplain: false,
   aiProvider: "ollama",
@@ -717,6 +787,7 @@ export const defaultSettings: Settings = {
   allowUserDirsCleanup: false,
   customProtectedNames: [],
   customProtectedExts: [],
+  customProtectedPaths: [],
   linuxTrashBackend: "auto",
 
   perfGate: false,
@@ -785,7 +856,8 @@ export async function previewCleanupSettingsImport(): Promise<CleanupSettingsPre
 
 /** Apply an already confirmed cleanup-settings preview. */
 export async function applyCleanupSettingsImport(preview: CleanupSettingsPreview): Promise<string> {
-  return (await SettingsService.ApplyCleanupSettingsImport(preview)) as unknown as string;
+  // CleanupSettingsPreview 的可选字段用 null 表未设置；绑定 DTO 用 []，两侧语义一致，仅类型不同。
+  return (await SettingsService.ApplyCleanupSettingsImport(preview as never)) as unknown as string;
 }
 
 /* ── 技能管理（SkillsService）───────────────────────────────────────────────── */
@@ -1043,6 +1115,7 @@ export interface ProcessInfo {
   rssBytes: number;
   startTime: string;
   user: string;
+  ports: number[] | null;
   appName?: string;
   iconDataUrl?: string;
   agentId?: string;
@@ -1148,19 +1221,31 @@ export interface InstalledApp {
   installSource?: string;
   publisher?: string;
   installLocation?: string;
+  description?: string;
+  /** 简介来源：curated（内置中文库）/ plist（应用自带）/ upstream（上游英文）/ empty。 */
+  descriptionSource?: "curated" | "plist" | "upstream" | "empty" | string;
+  /** 命中的上游记录标识（cask token / winget 包 ID），空表示未命中。 */
+  catalogMatch?: string;
   uninstallGuide?: string[];
   canUninstall: boolean;
   uninstallMode: string;
+  registryKey?: string;
   leftovers: AppLeftover[];
+  /** shell / hook / MCP 配置中的文本引用，只提示不修改。 */
+  configRefs?: { file: string; line: number; kind: string }[];
+  /** 可能属于该应用的开机启动项，卸载前可先禁用。 */
+  startupRefs?: { label: string; path: string; program: string; disabled: boolean }[];
 }
 
 /** 应用残留。 */
 export interface AppLeftover {
   path: string;
   location: string;
-  kind: string; // bundle | name | group
+  kind: string; // bundle | name | group | catalog（上游软件信息库声明）
   confidence?: string;
   reason?: string;
+  /** 确认页是否默认勾选：上游声明的路径默认不勾选，需用户显式选择。 */
+  autoSelect: boolean;
 }
 
 /** 应用清单响应；denied=true 表示 sysmaintUninstall 未启用。 */
@@ -1254,7 +1339,7 @@ import {
 
 /** 前端侧瘦身条目（对齐 Go SlimItemDTO）。 */
 export interface SlimItem {
-  id: string; // hibernation | pagefile | winsxs
+  id: string; // hibernation | pagefile | winsxs | wsl2vhdx
   name: string;
   description: string;
   warning: string;
@@ -1262,6 +1347,14 @@ export interface SlimItem {
   statusText: string;
   guide: string; // 官方命令原文，只复制不执行
   analyzing: boolean;
+  /** 发现的虚拟磁盘清单（仅 wsl2vhdx 条目）。 */
+  vhds?: SlimVHDDisk[];
+}
+
+/** 一块虚拟磁盘（路径 + 宿主机文件占用）。 */
+export interface SlimVHDDisk {
+  path: string;
+  sizeBytes: number;
 }
 
 /** 瘦身清单响应；denied=true 表示 sysmaintSlim 未启用。 */

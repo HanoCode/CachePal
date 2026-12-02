@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { CheckCircle2, ChevronRight, Copy, Loader2, RefreshCw, Search, Trash2, Undo2, PackageOpen } from "lucide-react";
+import { CheckCircle2, ChevronRight, Copy, ExternalLink, Loader2, RefreshCw, Search, Trash2, Undo2, PackageOpen } from "lucide-react";
 import { Button } from "@/components/Button";
 import { Drawer } from "@/components/Drawer";
 import { EmptyState } from "@/components/EmptyState";
@@ -7,6 +7,8 @@ import { ToolEmptyState } from "@/components/FileScanIntro";
 import { ToolPageShell, toolRowBase, toolTabClass } from "@/components/ToolPageShell";
 import { ScanState } from "@/components/ScanState";
 import { formatBytes } from "@/lib/format";
+import { copyText } from "@/lib/clipboard";
+import { openExternal, websiteFromBundleId } from "@/lib/links";
 import { useT } from "@/lib/i18n";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useToastStore } from "@/stores/toastStore";
@@ -42,6 +44,7 @@ function normalizeInstalledApp(value: Partial<InstalledApp> | null | undefined):
     installSource: value?.installSource,
     publisher: value?.publisher,
     installLocation: value?.installLocation,
+    description: value?.description,
     uninstallGuide: value?.uninstallGuide ?? [],
     canUninstall: value?.canUninstall === true,
     uninstallMode: value?.uninstallMode ?? "unsupported",
@@ -231,8 +234,8 @@ export function UninstallView() {
 
   const copyGuide = useCallback(async (app: InstalledApp) => {
     const guide = app.uninstallGuide?.filter(Boolean).join("\n") || "打开系统设置中的应用卸载入口";
-    await navigator.clipboard.writeText(guide);
-    showToast(tt("官方卸载指引已复制"), "success");
+    const copied = await copyText(guide);
+    if (copied) showToast(tt("官方卸载指引已复制"), "success");
   }, [showToast, tt]);
 
   /** 惰性取大小：首次展开或点击统计时调用。 */
@@ -248,7 +251,9 @@ export function UninstallView() {
   const openConfirm = useCallback(
     (app: InstalledApp) => {
       setTarget(app);
-      setChecked(new Set(app.leftovers.map((l) => l.path))); // 残留默认全选，可逐项取消
+      // 默认勾选规则由后端下发（LeftoverDTO.autoSelect）：本地推断的残留默认
+      // 勾选；上游软件信息库声明的路径默认不勾选，需用户显式选择。
+      setChecked(new Set(app.leftovers.filter((l) => l.autoSelect).map((l) => l.path)));
       void loadSize(app.path);
     },
     [loadSize],
@@ -455,7 +460,27 @@ export function UninstallView() {
       )}
     </ToolPageShell>
     <Drawer open={detail !== null} onClose={() => setDetail(null)} title={tt("应用详情")}>
-        {detail && <div className="space-y-5"><div className="flex items-center gap-3"><span className="flex size-12 items-center justify-center overflow-hidden rounded-xl border border-border bg-surface-2">{detail.iconDataUrl ? <img src={detail.iconDataUrl} alt="" className="size-full object-cover" /> : <PackageOpen size={22} className="text-text-muted" />}</span><div><h2 className="font-semibold">{detail.name}</h2><p className="text-xs text-text-muted">{detail.bundleId}{detail.version ? ` · ${tt("版本")} ${detail.version}` : ""}</p></div></div><dl className="grid grid-cols-[90px_1fr] gap-y-3 text-sm"><dt className="text-text-muted">{tt("安装路径")}</dt><dd className="break-all font-mono text-xs">{detail.path}</dd><dt className="text-text-muted">{tt("安装来源")}</dt><dd>{detail.installSource || tt("应用程序")}</dd><dt className="text-text-muted">{tt("安装于")}</dt><dd>{detail.installedAt || "—"}</dd><dt className="text-text-muted">{tt("上次使用")}</dt><dd>{detail.lastUsedAt || "—"}</dd><dt className="text-text-muted">{tt("安装位置")}</dt><dd>{detail.installLocation || tt("未提供")}</dd></dl>{detail.metadataError && <div className="rounded-lg bg-redownload-soft px-3 py-3 text-sm text-redownload">{detail.metadataError}</div>}<div><h3 className="mb-2 text-xs font-medium text-text-muted">{tt("残留数据")}（{detail.leftovers.length}）</h3>{detail.leftovers.length ? <div className="space-y-2">{detail.leftovers.map((leftover) => <div key={leftover.path} className="rounded-lg bg-surface-2 px-2.5 py-2"><div className="text-xs">{leftover.location}</div><code className="mt-1 block break-all text-2xs text-text-secondary">{leftover.path}</code></div>)}</div> : <p className="text-sm text-text-muted">{tt("未发现残留")}</p>}</div><div className="flex flex-wrap gap-2">{!(detail.running || detail.protected || !detail.canUninstall) && <Button variant="secondary" icon={Trash2} onClick={() => { setDetail(null); openConfirm(detail); }}>{tt("卸载")}</Button>}{detail.uninstallMode === "guide_only" && <Button variant="ghost" icon={Copy} onClick={() => void copyGuide(detail)}>{tt("复制官方指引")}</Button>}</div></div>}
+        {detail && <div className="space-y-5"><div className="flex items-center gap-3"><span className="flex size-12 items-center justify-center overflow-hidden rounded-xl border border-border bg-surface-2">{detail.iconDataUrl ? <img src={detail.iconDataUrl} alt="" className="size-full object-cover" /> : <PackageOpen size={22} className="text-text-muted" />}</span><div><h2 className="font-semibold">{detail.name}</h2><p className="text-xs text-text-muted">{detail.bundleId}{detail.version ? ` · ${tt("版本")} ${detail.version}` : ""}</p></div></div><div className="rounded-lg bg-surface-2 px-3 py-2.5"><p className="flex items-center gap-2 text-xs font-medium text-text-muted">{tt("简介")}{detail.descriptionSource === "upstream" && <span className="ml-2 rounded bg-surface-3 px-1.5 py-0.5 text-2xs">{tt("软件信息库")}</span>}{websiteFromBundleId(detail.bundleId) && <button type="button" className="focus-ring interactive ml-auto inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-2xs text-text-secondary hover:bg-accent-soft hover:text-accent" onClick={() => void openExternal(websiteFromBundleId(detail.bundleId))} title={tt("访问官网")} aria-label={tt("访问官网")}><ExternalLink size={12} />{tt("官网")}</button>}</p><p className="mt-1 text-sm leading-6 text-text-secondary">{detail.description || tt("暂无简介")}</p></div><dl className="grid grid-cols-[90px_1fr] gap-y-3 text-sm"><dt className="text-text-muted">{tt("安装路径")}</dt><dd className="break-all font-mono text-xs">{detail.path}</dd><dt className="text-text-muted">{tt("安装来源")}</dt><dd>{detail.installSource || tt("应用程序")}</dd><dt className="text-text-muted">{tt("安装于")}</dt><dd>{detail.installedAt || "—"}</dd><dt className="text-text-muted">{tt("上次使用")}</dt><dd>{detail.lastUsedAt || "—"}</dd><dt className="text-text-muted">{tt("安装位置")}</dt><dd>{detail.installLocation || tt("未提供")}</dd></dl>{detail.metadataError && <div className="rounded-lg bg-redownload-soft px-3 py-3 text-sm text-redownload">{detail.metadataError}</div>}<div><h3 className="mb-2 text-xs font-medium text-text-muted">{tt("残留数据")}（{detail.leftovers.length}）</h3>{detail.leftovers.length ? <div className="space-y-2">{detail.leftovers.map((leftover) => <div key={leftover.path} className="rounded-lg bg-surface-2 px-2.5 py-2"><div className="text-xs">{leftover.location}</div><code className="mt-1 block break-all text-2xs text-text-secondary">{leftover.path}</code></div>)}</div> : <p className="text-sm text-text-muted">{tt("未发现残留")}</p>}</div><div className="flex flex-wrap gap-2">{!(detail.running || detail.protected || !detail.canUninstall) && <Button variant="secondary" icon={Trash2} onClick={() => { setDetail(null); openConfirm(detail); }}>{tt("卸载")}</Button>}{detail.uninstallMode === "guide_only" && <Button variant="ghost" icon={Copy} onClick={() => void copyGuide(detail)}>{tt("复制官方指引")}</Button>}</div>{detail && detail.startupRefs && detail.startupRefs.length > 0 && (
+          <div className="rounded-lg border border-border bg-surface-2 px-3 py-2.5">
+            <div className="text-xs font-medium text-text-secondary">{tt("关联启动项")}</div>
+            {detail.startupRefs.map((s) => (
+              <div key={s.path} className="mt-1.5 text-xs text-text-muted">
+                <span className="font-medium text-text">{s.label}</span>
+                <span className="ml-2">{s.disabled ? tt("已禁用") : tt("开机启动")}</span>
+                <span className="ml-2 break-all">{s.program}</span>
+              </div>
+            ))}
+          </div>
+        )}{detail && detail.configRefs && detail.configRefs.length > 0 && (
+          <div className="rounded-lg border border-border bg-surface-2 px-3 py-2.5">
+            <div className="text-xs font-medium text-text-secondary">{tt("配置引用（只提示，不自动修改）")}</div>
+            {detail.configRefs.map((r, i) => (
+              <div key={`${r.file}:${r.line}:${i}`} className="mt-1.5 break-all text-2xs text-text-muted" title={r.file}>
+                {r.file}:{r.line}
+              </div>
+            ))}
+          </div>
+        )}</div>}
       </Drawer>
 
       {/* 确认抽屉：本体 + 勾选残留（与主清理清单同款交互；destructive 语义由文案承担）。 */}
@@ -496,8 +521,16 @@ export function UninstallView() {
                     aria-label={l.path}
                   />
                   <span className="min-w-0">
-                    <span className="block text-sm">{l.location}</span>
+                    <span className="block text-sm">
+                      {l.location}
+                      {l.kind === "catalog" && (
+                        <span className="ml-2 rounded bg-surface-3 px-1.5 py-0.5 text-2xs text-text-muted">
+                          {tt("软件信息库")}
+                        </span>
+                      )}
+                    </span>
                     <code className="block truncate text-2xs text-text-muted">{l.path}</code>
+                    {l.reason && <span className="mt-0.5 block text-2xs text-text-muted">{l.reason}</span>}
                   </span>
                 </label>
               ))}
@@ -518,7 +551,7 @@ export function UninstallView() {
               >
                 {running ? tt("卸载中…") : tt("卸载（{n} 项）", { n: 1 + checked.size })}
               </Button>
-              {target.uninstallMode === "guide_only" && (target.installSource?.startsWith("Flatpak") || target.installSource === "Snap") && (
+              {target.uninstallMode === "guide_only" && (target.installSource?.startsWith("Flatpak") || target.installSource === "Snap" || target.installSource?.startsWith("Windows")) && (
                 <Button variant="primary" icon={officialRunning ? Loader2 : Trash2} spinning={officialRunning} disabled={officialRunning} onClick={() => void runOfficialUninstall()}>
                   {officialRunning ? tt("官方卸载中…") : tt("执行官方卸载")}
                 </Button>
