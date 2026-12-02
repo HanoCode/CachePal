@@ -101,6 +101,8 @@ func SettingBool(ss *SettingsService, key string) bool {
 		return st.SysmaintUninstall
 	case "sysmaintRegistry":
 		return st.SysmaintRegistry
+	case "sysmaintContextMenu":
+		return st.SysmaintContextMenu
 	case "sysmaintSlim":
 		return st.SysmaintSlim
 	case "sysmaintDisk":

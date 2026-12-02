@@ -755,6 +755,9 @@ func (s *SkillsService) ListSkillOrigins() []SkillUpdate {
 
 // CheckSkillUpdates 对有来源的技能与上游做比对（GitHub 目录树各列一次）。
 func (s *SkillsService) CheckSkillUpdates() []SkillUpdate {
+	if err := s.skillsEnabled(); err != nil {
+		return []SkillUpdate{}
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s.checkCancelMu.Lock()
 	s.checkCancel = cancel
@@ -942,6 +945,9 @@ func firstGitLine(out []byte, err error) string {
 // UpgradeSkills 升级请求的文件夹到其来源。升级前先快照到版本历史；有本地
 // 改动时仅 Force 才覆盖。归档按仓库缓存一次。
 func (s *SkillsService) UpgradeSkills(reqs []SkillUpgradeRequest) []SkillUpgradeResult {
+	if err := s.skillsEnabled(); err != nil {
+		return []SkillUpgradeResult{{Error: err.Error()}}
+	}
 	results := []SkillUpgradeResult{}
 	archives := map[string]skillArchive{}
 	defer func() {
@@ -1248,6 +1254,9 @@ func (s *SkillsService) catalogMatches(name string, origin SkillOrigin, exact bo
 
 // BrowseSkillRepository 浏览 GitHub 仓库中含 SKILL.md 的技能目录（只列目录树，不下载执行）。
 func (s *SkillsService) BrowseSkillRepository(repo, ref, subdir string) ([]SkillCatalogEntryDTO, error) {
+	if err := s.skillsEnabled(); err != nil {
+		return nil, err
+	}
 	origin, err := catalogCoordinates(repo, ref, subdir)
 	if err != nil {
 		return nil, err
@@ -1289,6 +1298,9 @@ func (s *SkillsService) BrowseSkillRepository(repo, ref, subdir string) ([]Skill
 
 // SearchSkillCatalog 搜索 skills.sh 并标注本地安装情况。
 func (s *SkillsService) SearchSkillCatalog(query string) ([]SkillDiscoveryEntryDTO, error) {
+	if err := s.skillsEnabled(); err != nil {
+		return nil, err
+	}
 	query = strings.TrimSpace(query)
 	if len(query) < 2 || len(query) > 200 {
 		return nil, errInvalidQuery
@@ -1425,6 +1437,9 @@ func checkCatalogCopy(source string, allowLinks bool) error {
 
 // InstallCatalogSkill 把选中的、校验过的技能树安装到所选技能根目录。
 func (s *SkillsService) InstallCatalogSkill(chosen SkillOrigin, dirs []string) ([]SkillCatalogInstallResultDTO, error) {
+	if err := s.skillsEnabled(); err != nil {
+		return nil, err
+	}
 	targets := s.ListSkillInstallTargets()
 	chosenSet := map[string]bool{}
 	for _, d := range dirs {
@@ -1524,6 +1539,9 @@ func (s *SkillsService) installCatalogCopy(src, name string, origin SkillOrigin,
 
 // BindCatalogSkillSource 给现有技能目录绑定并校验上游来源（内容保持原样）。
 func (s *SkillsService) BindCatalogSkillSource(folder string, chosen SkillOrigin) (SkillUpdate, error) {
+	if err := s.skillsEnabled(); err != nil {
+		return SkillUpdate{}, err
+	}
 	folder = filepath.Clean(folder)
 	if err := s.knownSkillFolder(folder); err != nil {
 		return SkillUpdate{}, err

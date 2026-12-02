@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"errors"
 	"log"
 	"path/filepath"
 	"strings"
@@ -94,6 +95,15 @@ func (s *SkillsService) settings() *Settings {
 	}
 	st := s.Settings.LoadSettings()
 	return &st
+}
+
+// skillsEnabled 在功能总开关关闭时拒绝破坏性/网络操作；无设置时保持兼容。
+func (s *SkillsService) skillsEnabled() error {
+	st := s.settings()
+	if st != nil && !st.SkillsManagement {
+		return errors.New("技能管理已关闭")
+	}
+	return nil
 }
 
 // List 扫描全部技能目录，返回清单。
@@ -208,6 +218,11 @@ type SkillTrashItemDTO struct {
 //   - 回收站不可用时整体拒绝，绝不硬删。
 func (s *SkillsService) Trash(paths []string) SkillTrashResultDTO {
 	result := SkillTrashResultDTO{TaskID: newTaskID(), Items: []SkillTrashItemDTO{}}
+	if err := s.skillsEnabled(); err != nil {
+		result.Items = append(result.Items, SkillTrashItemDTO{Status: "failed", Note: err.Error()})
+		result.FailedCount++
+		return result
+	}
 
 	s.mu.Lock()
 	sum := s.lastSummary

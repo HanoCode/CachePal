@@ -31,7 +31,7 @@ type SkillVersion struct {
 
 type skillVersionState struct {
 	SkillVersion
-	Hash   string     `json:"hash"`
+	Hash   string      `json:"hash"`
 	Origin SkillOrigin `json:"origin"`
 }
 
@@ -237,6 +237,9 @@ func readSkillVersion(id string) (skillVersionState, error) {
 // RestoreSkillVersion 把保存的版本恢复到原始路径。路径被占用时需要显式
 // replace 确认；当前内容会先存入历史再被替换。
 func (s *SkillsService) RestoreSkillVersion(id string, replace bool) error {
+	if err := s.skillsEnabled(); err != nil {
+		return err
+	}
 	state, err := readSkillVersion(id)
 	if err != nil {
 		return err

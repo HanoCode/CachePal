@@ -6,6 +6,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"sync"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
@@ -19,6 +20,7 @@ import (
 // generated bindings round-trip without a translation layer.
 type SettingsService struct {
 	path string
+	mu   sync.Mutex
 }
 
 // AiHeader 是一条自定义请求头（mangodisk AiCustomHeader 同构）。
@@ -47,7 +49,11 @@ type Settings struct {
 	LowDiskThresholdGb int  `json:"lowDiskThresholdGb"`
 
 	// Rules
-	CustomRulesDir   string `json:"customRulesDir"`
+	CustomRulesDir string `json:"customRulesDir"`
+	// AllowBuiltinRuleEdit 默认关闭；开启后同 ID 的自定义规则或远程规则包可覆盖内置规则。
+	AllowBuiltinRuleEdit bool `json:"allowBuiltinRuleEdit"`
+	// RuleStoreURL 是远程规则商店清单地址；为空时使用本地缓存或内置空清单。
+	RuleStoreURL     string `json:"ruleStoreURL"`
 	MouseHaloEnabled bool   `json:"mouseHaloEnabled"`
 
 	// Updates
@@ -118,13 +124,14 @@ type Settings struct {
 
 	// 系统维护模块开关（docs/sysmaint-design.md §4）：全部默认关，开启后
 	// 才渲染对应侧栏入口与服务方法可用；不进主清理链路。
-	SysmaintMetrics   bool `json:"sysmaintMetrics"`
-	SysmaintProcess   bool `json:"sysmaintProcess"`
-	SysmaintStartup   bool `json:"sysmaintStartup"`
-	SysmaintUninstall bool `json:"sysmaintUninstall"`
-	SysmaintRegistry  bool `json:"sysmaintRegistry"`
-	SysmaintSlim      bool `json:"sysmaintSlim"`
-	SysmaintDisk      bool `json:"sysmaintDisk"` // 磁盘空间分析（只读分析 + 回收站删除）
+	SysmaintMetrics     bool `json:"sysmaintMetrics"`
+	SysmaintProcess     bool `json:"sysmaintProcess"`
+	SysmaintStartup     bool `json:"sysmaintStartup"`
+	SysmaintUninstall   bool `json:"sysmaintUninstall"`
+	SysmaintRegistry    bool `json:"sysmaintRegistry"`
+	SysmaintContextMenu bool `json:"sysmaintContextMenu"` // Windows 右键菜单残留清理，默认关
+	SysmaintSlim        bool `json:"sysmaintSlim"`
+	SysmaintDisk        bool `json:"sysmaintDisk"` // 磁盘空间分析（只读分析 + 回收站删除）
 
 	// AI analysis
 	AIExplain   bool   `json:"aiExplain"`
@@ -207,23 +214,25 @@ func (s *SettingsService) ServiceStartup(ctx context.Context, _ application.Serv
 // api.ts `defaultSettings` so a fresh install matches the mock behaviour.
 func (s *SettingsService) DefaultSettings() Settings {
 	return Settings{
-		Language:           "zh-CN",
-		Theme:              "light",
-		CloseAction:        "tray",
-		DefaultMethod:      "trash",
-		AutoClean:          false,
-		AutoCleanSchedule:  "weekly",
-		KeepRecentDays:     30,
-		NotifyOnComplete:   true,
-		LowDiskThresholdGb: 20,
-		CustomRulesDir:     "~/.cachepal/rules",
-		MouseHaloEnabled:   true,
-		ConfirmPolicy:      "non-regenerable",
-		ScanSystemCaches:   false,
-		AutoScanOnLaunch:   false,
-		ScanCategories:     append([]string{}, defaultScanCategories...),
-		ScanRoots:          []string{},
-		AutoCheckUpdates:   true,
+		Language:             "zh-CN",
+		Theme:                "light",
+		CloseAction:          "tray",
+		DefaultMethod:        "trash",
+		AutoClean:            false,
+		AutoCleanSchedule:    "weekly",
+		KeepRecentDays:       30,
+		NotifyOnComplete:     true,
+		LowDiskThresholdGb:   20,
+		CustomRulesDir:       "~/.cachepal/rules",
+		AllowBuiltinRuleEdit: false,
+		RuleStoreURL:         "",
+		MouseHaloEnabled:     true,
+		ConfirmPolicy:        "non-regenerable",
+		ScanSystemCaches:     false,
+		AutoScanOnLaunch:     false,
+		ScanCategories:       append([]string{}, defaultScanCategories...),
+		ScanRoots:            []string{},
+		AutoCheckUpdates:     true,
 
 		MinItemMB:            0,
 		MaxItemMB:            0,
@@ -264,13 +273,14 @@ func (s *SettingsService) DefaultSettings() Settings {
 
 		// 系统维护模块：仪表盘为纯展示、无删除能力，默认开以保持既有托盘行为；
 		// 其余六项涉及删除/系统操作，默认关（docs/sysmaint-design.md 硬约束 2）。
-		SysmaintMetrics:   true,
-		SysmaintProcess:   false,
-		SysmaintStartup:   false,
-		SysmaintUninstall: false,
-		SysmaintRegistry:  false,
-		SysmaintSlim:      false,
-		SysmaintDisk:      false,
+		SysmaintMetrics:     true,
+		SysmaintProcess:     false,
+		SysmaintStartup:     false,
+		SysmaintUninstall:   false,
+		SysmaintRegistry:    false,
+		SysmaintContextMenu: false,
+		SysmaintSlim:        false,
+		SysmaintDisk:        false,
 
 		AIExplain:       false,
 		AIProvider:      "ollama",
@@ -372,19 +382,43 @@ func equalStrings(a, b []string) bool {
 // needed. It returns an error string (not error) because Wails bindings
 // surface a Go error as a rejected promise; the frontend prefers a message.
 func (s *SettingsService) SaveSettings(st Settings) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.path == "" {
 		return "settings path unavailable"
 	}
 	// 任何显式保存都视为最新版，避免用户主动选择后被再次迁移。
 	st.SettingsVersion = 3
-	if err := os.MkdirAll(filepath.Dir(s.path), 0o755); err != nil {
+	dir := filepath.Dir(s.path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err.Error()
 	}
 	raw, err := json.MarshalIndent(st, "", "  ")
 	if err != nil {
 		return err.Error()
 	}
-	if err := os.WriteFile(s.path, raw, 0o644); err != nil {
+	// 设置包含 AI API Key 等敏感值：临时文件与最终文件均使用 0600，
+	// 写入后 rename，避免半截文件或可读权限残留。
+	tmp, err := os.CreateTemp(dir, ".settings-*.tmp")
+	if err != nil {
+		return err.Error()
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	if _, err := tmp.Write(raw); err != nil {
+		tmp.Close()
+		return err.Error()
+	}
+	if err := tmp.Close(); err != nil {
+		return err.Error()
+	}
+	if err := os.Chmod(tmpName, 0o600); err != nil {
+		return err.Error()
+	}
+	if err := os.Rename(tmpName, s.path); err != nil {
+		return err.Error()
+	}
+	if err := os.Chmod(s.path, 0o600); err != nil {
 		return err.Error()
 	}
 	if err := SyncAutostart(st.AutoStart); err != nil {
