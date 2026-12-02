@@ -331,7 +331,7 @@ func cmdSkillsList(args []string) int {
 	sum, err := skills.Scanner{Dirs: dirs, Home: pickHome(*home)}.Scan()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "cachepal skills list: %v\n", err)
-		return 1
+		return 4
 	}
 	return emit(sum)
 }
@@ -361,7 +361,7 @@ func cmdSkillsTrash(args []string) int {
 	sum, err := skills.Scanner{Dirs: dirs, Home: pickHome(*home)}.Scan()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "cachepal skills trash: %v\n", err)
-		return 1
+		return 4
 	}
 	valid := map[string]skills.Info{}
 	for _, si := range sum.Skills {
@@ -371,7 +371,7 @@ func cmdSkillsTrash(args []string) int {
 	e, err := newEngine()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "cachepal: %v\n", err)
-		return 1
+		return 4
 	}
 	ctx := context.Background()
 
@@ -399,17 +399,37 @@ func cmdSkillsTrash(args []string) int {
 		})
 	}
 	if len(cands) == 0 {
-		return emit(out)
+		if code := emit(out); code != 0 {
+			return code
+		}
+		return 5
 	}
 
 	results := e.executor.Execute(ctx, cands, !*yes, clean.MethodTrash)
 	out.Results = results
+	allRejected := true
+	failed := false
 	for _, r := range results {
 		for _, m := range r.Moved {
 			out.Reclaimed += m.Size
 		}
+		if r.Err != nil {
+			failed = true
+		}
+		if len(r.Moved) > 0 {
+			allRejected = false
+		}
 	}
-	return emit(out)
+	if code := emit(out); code != 0 {
+		return code
+	}
+	if failed {
+		return 4
+	}
+	if allRejected {
+		return 5
+	}
+	return 0
 }
 
 // pickHome 返回 CLI 指定的主目录；未指定时用真实 home。
@@ -804,7 +824,7 @@ func cmdUndo(args []string) int {
 	j, err := clean.LoadJournal(filepath.Join(dir, taskID+".json"))
 	if err != nil || j == nil {
 		fmt.Fprintf(os.Stderr, "cachepal undo: 任务 %q 不存在或台账损坏\n", taskID)
-		return 1
+		return 4
 	}
 
 	moved := j.MovedEntries()
@@ -836,13 +856,20 @@ func cmdUndo(args []string) int {
 	out.Restored = len(rep.Restored)
 	out.Missing = len(rep.Missing)
 	out.Failed = len(rep.Failed)
-	out.Success = out.Failed == 0
+	// 台账中存在移动记录但全部 Missing，说明无法从回收站恢复，不算成功。
+	out.Success = out.Failed == 0 && out.Missing == 0 && out.Restored > 0
 
 	// 与 GUI 同语义：恢复后清除台账。失败项保留台账供再次尝试。
 	if out.Success {
 		_ = clean.DiscardJournal(filepath.Join(dir, taskID+".json"))
 	} else {
-		out.Note = "部分条目恢复失败，台账保留以供重试"
+		out.Note = "部分条目恢复失败或回收站条目已丢失，台账保留以供核对"
 	}
-	return emit(out)
+	if code := emit(out); code != 0 {
+		return code
+	}
+	if !out.Success {
+		return 4
+	}
+	return 0
 }

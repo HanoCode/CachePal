@@ -93,6 +93,7 @@ func Run(assets embed.FS) {
 	dupSvc := &services.DuplicatesService{Settings: settingsSvc, CustomCleanup: customCleanupSvc}
 	taskSvc := &services.TaskService{Settings: settingsSvc, Uninstall: uninstallSvc, LargeFiles: largeFilesSvc, Duplicates: dupSvc, CustomCleanup: customCleanupSvc}
 	skillsSvc := &services.SkillsService{Settings: settingsSvc}
+	ruleStoreSvc := &services.RuleStoreService{Settings: settingsSvc}
 	aiAgentsSvc := &services.AIAgentsService{}
 	// 会话隔离区：发现/聚合/确认清单/隔离/恢复/清除闭环。
 	quarantineSvc := &services.QuarantineService{Settings: settingsSvc}
@@ -101,10 +102,12 @@ func Run(assets embed.FS) {
 	startupSvc := &services.StartupService{Settings: settingsSvc}
 	slimSvc := &services.SlimService{Settings: settingsSvc}
 	registrySvc := &services.RegistryService{Settings: settingsSvc}
+	contextMenuSvc := &services.ContextMenuService{Settings: settingsSvc}
 	optimizationSvc := &services.SystemOptimizationService{Settings: settingsSvc}
 	privacySvc := &services.PrivacyService{Settings: settingsSvc}
 	diskSvc := &services.DiskAnalysisService{Settings: settingsSvc, CustomCleanup: customCleanupSvc}
 	aiExplainSvc := services.NewAiExplainService(settingsSvc)
+	restoreSvc := &services.RestoreCenterService{Settings: settingsSvc, Task: taskSvc}
 	// 磁盘分析历史并入 TaskService.GetHistory 的统一「空间变化历史」时间线。
 	taskSvc.DiskAnalysis = diskSvc
 	statusSvc := services.NewSystemStatusService()
@@ -128,6 +131,7 @@ func Run(assets embed.FS) {
 			application.NewService(customCleanupSvc),
 			application.NewService(taskSvc),
 			application.NewService(skillsSvc),
+			application.NewService(ruleStoreSvc),
 			application.NewService(aiAgentsSvc),
 			application.NewService(quarantineSvc),
 			application.NewService(processSvc),
@@ -138,9 +142,11 @@ func Run(assets embed.FS) {
 			application.NewService(dupSvc),
 			application.NewService(slimSvc),
 			application.NewService(registrySvc),
+			application.NewService(contextMenuSvc),
 			application.NewService(optimizationSvc),
 			application.NewService(privacySvc),
 			application.NewService(diskSvc),
+			application.NewService(restoreSvc),
 			application.NewService(aiExplainSvc),
 			application.NewService(statusSvc),
 			application.NewService(workbenchSvc),
