@@ -16,7 +16,7 @@ frontend/src            React 界面：views → stores → services → binding
 
 ## core 子包
 
-- rule：Rule 与 Registry，TOML 加载（内置 embed + 自定义目录），7 级 Risk，Selectable / DefaultSelected 在此强制。
+- rule：Rule 与 Registry，TOML 加载（内置 embed + 自定义目录 + 已启用远程规则包），7 级 Risk，Selectable / DefaultSelected 在此强制。
 - scan：并行扫描、glob 展开、去重、硬链接去重、MinAge 过滤、ListChildren 子项、进度回调、context 取消。
 - safety：Policy，包含 protected deny-list、deny glob、符号链接越狱检测、Judge（24 小时 recency）。
 - identity：FileIdentity（dev、inode、size、ctime），Verify 用于 TOCTOU 复检。
@@ -33,7 +33,7 @@ frontend/src            React 界面：views → stores → services → binding
 
 ### 扫描
 
-1. TaskService.Scan 调用 loadRegistry，合并内置规则与 customRulesDir 下的 TOML，内置优先，按 ID 去重。
+1. TaskService.Scan 调用 loadRegistry，合并内置规则、已启用远程规则包与 customRulesDir 下的 TOML；默认内置优先，开启「允许修改内置规则」后同 ID 远程包/自定义规则可覆盖。
 2. scan.New(reg, policy, home).WithMinAge(keepRecentDays).Scan(ctx) 生成 Plan。
 3. 转为 SummaryDTO 返回。进度经 task:scan:progress 推送。
 
