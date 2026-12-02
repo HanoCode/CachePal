@@ -37,6 +37,7 @@ type UpdateService struct {
 	Settings *SettingsService
 
 	mu        sync.Mutex
+	applyMu   sync.Mutex
 	st        UpdateStatusDTO
 	latest    *update.Release
 	staged    string
@@ -178,7 +179,11 @@ func (s *UpdateService) runDownload(rel *update.Release) {
 }
 
 // Apply 安装已下载的新版本并重启。成功时返回空字符串，随后程序退出。
+// applyMu 保证同一时刻只有一个安装进程，避免并发重启冲突。
 func (s *UpdateService) Apply() string {
+	s.applyMu.Lock()
+	defer s.applyMu.Unlock()
+
 	s.mu.Lock()
 	if s.st.State != "ready" || s.staged == "" {
 		s.mu.Unlock()

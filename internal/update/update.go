@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -60,12 +61,41 @@ type Asset struct {
 	SHA256 string `json:"sha256"`
 }
 
-var client = &http.Client{Timeout: 10 * time.Minute}
+var client = &http.Client{
+	Timeout: 10 * time.Minute,
+	CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 5 {
+			return errors.New("更新下载重定向次数过多")
+		}
+		if req.URL.Scheme != "https" || req.URL.Host == "" {
+			return fmt.Errorf("更新下载必须使用 HTTPS，拒绝重定向到 %q", req.URL.Redacted())
+		}
+		return nil
+	},
+}
+
+// validateHTTPSURL 要求更新源/资产地址为带主机的 HTTPS URL。
+func validateHTTPSURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return err
+	}
+	if u.Scheme != "https" || u.Host == "" {
+		return errors.New("更新源必须使用 HTTPS")
+	}
+	if u.User != nil {
+		return errors.New("更新源地址不得内嵌用户名或密码")
+	}
+	return nil
+}
 
 // Latest 向更新源询问最新版本。
 func Latest(ctx context.Context) (*Release, error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
+	if err := validateHTTPSURL(Feed()); err != nil {
+		return nil, err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, Feed(), nil)
 	if err != nil {
 		return nil, err
@@ -213,6 +243,9 @@ func Download(ctx context.Context, a Asset, path string, progress func(done, tot
 	}
 	if a.SHA256 == "" {
 		return errors.New("更新源未提供校验值，已拒绝安装")
+	}
+	if err := validateHTTPSURL(a.URL); err != nil {
+		return err
 	}
 	var err error
 	for try := 0; try < 3; try++ {
@@ -398,11 +431,15 @@ func moveWithRetry(from, to string) error {
 func Self() (string, error) { return selfPath() }
 
 // Relaunch 启动 self 指向的新版本（安装前取得的路径）。调用方随后退出当前进程。
-// macOS 上等当前进程退出后再打开 .app，避免两个实例同时运行。
+// macOS 上直接打开 .app；旧进程退出前启动新版是 OS 的正常行为，不再用 shell
+// 等待循环，避免路径中的 shell 元字符被解释。
 func Relaunch(self string) error {
+	bundle := bundleOf(self)
+	if bundle == "" {
+		bundle = self
+	}
 	if runtime.GOOS == "darwin" {
-		script := fmt.Sprintf(`while kill -0 %d 2>/dev/null; do sleep 0.2; done; open %q`, os.Getpid(), bundleOf(self))
-		return exec.Command("/bin/sh", "-c", script).Start()
+		return exec.Command("open", bundle).Start()
 	}
 	return exec.Command(self).Start()
 }

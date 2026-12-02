@@ -259,12 +259,12 @@ type auAppcastEnclosure struct {
 }
 
 type auAppcastItem struct {
-	Version   string              `xml:"http://www.andymatuschak.org/xml-namespaces/sparkle version"`
-	Short     string              `xml:"http://www.andymatuschak.org/xml-namespaces/sparkle shortVersionString"`
-	MinOS     string              `xml:"http://www.andymatuschak.org/xml-namespaces/sparkle minimumSystemVersion"`
-	Channel   string              `xml:"http://www.andymatuschak.org/xml-namespaces/sparkle channel"`
-	Notes     string              `xml:"http://www.andymatuschak.org/xml-namespaces/sparkle releaseNotesLink"`
-	FullNotes string              `xml:"http://www.andymatuschak.org/xml-namespaces/sparkle fullReleaseNotesLink"`
+	Version   string               `xml:"http://www.andymatuschak.org/xml-namespaces/sparkle version"`
+	Short     string               `xml:"http://www.andymatuschak.org/xml-namespaces/sparkle shortVersionString"`
+	MinOS     string               `xml:"http://www.andymatuschak.org/xml-namespaces/sparkle minimumSystemVersion"`
+	Channel   string               `xml:"http://www.andymatuschak.org/xml-namespaces/sparkle channel"`
+	Notes     string               `xml:"http://www.andymatuschak.org/xml-namespaces/sparkle releaseNotesLink"`
+	FullNotes string               `xml:"http://www.andymatuschak.org/xml-namespaces/sparkle fullReleaseNotesLink"`
 	Enclosure []auAppcastEnclosure `xml:"enclosure"`
 }
 
@@ -396,12 +396,12 @@ func auParseITunesLookup(data []byte) (version string, trackID int64, notesURL s
 // ---- installed bundle ----------------------------------------------------------
 
 type auAppBundle struct {
-	id, path, bundleID             string
-	short, build                   string
-	feed                           string
-	name, exec                     string
-	mas                            bool
-	electron                       map[string]string
+	id, path, bundleID string
+	short, build       string
+	feed               string
+	name, exec         string
+	mas                bool
+	electron           map[string]string
 }
 
 // auPlistValues reads top-level string keys from an XML plist.
