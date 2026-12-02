@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Events } from "@wailsio/runtime";
+import * as Tooltip from "@radix-ui/react-tooltip";
 import { useMouseHalo } from "@/lib/mouseHaloEffect";
 import { useScrollFade } from "@/lib/useScrollFade";
 import {
@@ -8,8 +9,10 @@ import {
   Blocks,
   Activity,
   PackageOpen,
+  HardDrive,
   HardDriveDownload,
   FileCog,
+  FolderGit2,
   Power,
   History,
   Settings as SettingsIcon,
@@ -35,6 +38,8 @@ import {
   Copy,
   PieChart,
   Bot,
+  ArchiveRestore,
+  ShieldCheck,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useScanStore } from "@/stores/scanStore";
@@ -75,6 +80,8 @@ import { PageShell } from "@/components/PageShell";
 import { ScanCoverageNotice } from "@/components/ScanCoverageNotice";
 import { SkillsView } from "@/views/SkillsView";
 import { AiHubView } from "@/views/AiHubView";
+import { QuarantineView } from "@/views/QuarantineView";
+import { PrivacyView } from "@/views/PrivacyView";
 import { ProcessView } from "@/views/ProcessView";
 import { StartupView } from "@/views/StartupView";
 import { AppManagementView } from "@/views/AppManagementView";
@@ -83,15 +90,19 @@ import { RegistryView } from "@/views/RegistryView";
 import { LargeFilesView } from "@/views/LargeFilesView";
 import { DuplicatesView } from "@/views/DuplicatesView";
 import { DiskAnalysisView } from "@/views/DiskAnalysisView";
+import { ProjectsView } from "@/views/ProjectsView";
 import { Modal } from "@/components/Modal";
 import { SystemMaintenanceView } from "@/views/SystemMaintenanceView";
 import { SystemOptimizationView } from "@/views/SystemOptimizationView";
+import { CommandPalette, type CommandItem } from "@/components/CommandPalette";
 
 type View =
   | { name: "overview" }
   | { name: "dashboard" }
   | { name: "skills" }
   | { name: "aihub" }
+  | { name: "quarantine" }
+  | { name: "privacy" }
   | { name: "process" }
   | { name: "startup" }
   | { name: "uninstall" }
@@ -100,75 +111,85 @@ type View =
   | { name: "largefiles" }
   | { name: "dupes" }
   | { name: "disk" }
+  | { name: "projects" }
   | { name: "maintenance" }
   | { name: "optimization" }
   | { name: "history" }
   | { name: "source"; id: string };
 
-/** 侧边栏主导航，参考 mangodisk 分组展示：存储空间 / 隐私与安全 / 系统工具。
- *  labelKey 为 null 的组不渲染分组标题（概览置顶、清理历史作为次级入口垫底）。
- *  sysmaint 键标记系统维护模块入口：由对应设置开关决定是否渲染（§15），
- *  整组条目都被开关关掉时，分组标题一并隐藏。
- *  大文件/重复文件清理复用该机制，开关是既有的 largeFilesEnabled 与新增的
- *  duplicateFilesEnabled（默认关，docs/sysmaint-design.md §4）。 */
+/** 侧边栏主导航：概览 / 清理 / 分析 / AI 工作区 / 隐私与安全 / 系统工具。
+ *
+ *  可见性规则（重要）：**导航入口一律常驻**，不受设置开关控制。
+ *  设置里的 sysmaint* / largeFilesEnabled 等开关决定的是「模块是否参与
+ *  自动清理、是否在托盘出现」，不是「入口是否存在」——把入口藏在默认关闭
+ *  的开关后面，用户会以为功能被删掉了（这正是之前菜单「消失」的原因）。
+ *  模块自身的启用状态由页面内提示与设置项表达。
+ *
+ *  labelKey 为 null 的组不渲染分组标题（清理置顶、清理历史垫底）。
+ *  系统工具条目多，可折叠但默认展开；进入组内页面时自动展开。 */
 type NavItem = {
   key: string;
   labelKey: string;
   icon: LucideIcon;
   view: View;
-  sysmaint?:
-    | "sysmaintMetrics"
-    | "sysmaintProcess"
-    | "sysmaintStartup"
-    | "sysmaintUninstall"
-    | "sysmaintRegistry"
-    | "sysmaintSlim"
-    | "sysmaintDisk"
-    | "largeFilesEnabled"
-    | "duplicateFilesEnabled";
 };
 
-const NAV_GROUPS: { labelKey: string | null; items: NavItem[] }[] = [
-  // 不分组：概览
+type NavGroup = {
+  labelKey: string | null;
+  /** 是否可折叠；只有条目多的系统工具组使用。 */
+  collapsible?: boolean;
+  items: NavItem[];
+};
+
+const NAV_GROUPS: NavGroup[] = [
+  // 概览：设备状态，独立分类置于最顶部。
   {
-    labelKey: null,
+    labelKey: "nav.group.overview",
     items: [{ key: "overview", labelKey: "nav.overview", icon: Home, view: { name: "overview" } }],
   },
-  // 存储空间：深度清理（扫描）、大文件、重复文件、磁盘分析
+  // 清理：唯一默认首页，空间优先。
   {
-    labelKey: "nav.group.storage",
+    labelKey: null,
+    items: [{ key: "dashboard", labelKey: "nav.scan", icon: LayoutDashboard, view: { name: "dashboard" } }],
+  },
+  // 分析：只读，不删除。
+  {
+    labelKey: "nav.group.analyze",
     items: [
-      { key: "dashboard", labelKey: "nav.scan", icon: LayoutDashboard, view: { name: "dashboard" } },
-      { key: "largefiles", labelKey: "nav.largefiles", icon: FileSearch, view: { name: "largefiles" }, sysmaint: "largeFilesEnabled" },
-      { key: "dupes", labelKey: "nav.dupes", icon: Copy, view: { name: "dupes" }, sysmaint: "duplicateFilesEnabled" },
-      { key: "disk", labelKey: "nav.disk", icon: PieChart, view: { name: "disk" }, sysmaint: "sysmaintDisk" },
+      { key: "disk", labelKey: "nav.disk", icon: PieChart, view: { name: "disk" } },
+      { key: "projects", labelKey: "nav.projects", icon: FolderGit2, view: { name: "projects" } },
+      { key: "largefiles", labelKey: "nav.largefiles", icon: FileSearch, view: { name: "largefiles" } },
+      { key: "dupes", labelKey: "nav.dupes", icon: Copy, view: { name: "dupes" } },
     ],
   },
-  // AI 工具：已安装 agent 的扫描与清理（总览 → 详情，页面内面包屑返回）+ 技能
+  // AI 工作区：按 Agent 组织会话、缓存、技能与隔离区。
   {
     labelKey: "nav.group.ai",
     items: [
       { key: "aihub", labelKey: "nav.aihub", icon: Bot, view: { name: "aihub" } },
       { key: "skills", labelKey: "nav.skills", icon: Blocks, view: { name: "skills" } },
+      { key: "quarantine", labelKey: "nav.quarantine", icon: ArchiveRestore, view: { name: "quarantine" } },
     ],
   },
-  // 隐私与安全：注册表残留清理
+  // 隐私与安全：隐私清理 + 注册表残留。
   {
     labelKey: "nav.group.privacy",
     items: [
-      { key: "registry", labelKey: "nav.registry", icon: FileCog, view: { name: "registry" }, sysmaint: "sysmaintRegistry" },
+      { key: "privacy", labelKey: "nav.privacy", icon: ShieldCheck, view: { name: "privacy" } },
+      { key: "registry", labelKey: "nav.registry", icon: FileCog, view: { name: "registry" } },
     ],
   },
-  // 系统工具：应用、启动项、进程、优化、瘦身、维护
+  // 系统工具：设备状态、应用、启动项、进程、优化、瘦身。条目多，可折叠但默认展开。
   {
     labelKey: "nav.group.system",
+    collapsible: true,
     items: [
-      { key: "uninstall", labelKey: "nav.uninstall", icon: PackageOpen, view: { name: "uninstall" }, sysmaint: "sysmaintUninstall" },
-      { key: "startup", labelKey: "nav.startup", icon: Power, view: { name: "startup" }, sysmaint: "sysmaintStartup" },
-      { key: "process", labelKey: "nav.process", icon: Activity, view: { name: "process" }, sysmaint: "sysmaintProcess" },
+      { key: "maintenance", labelKey: "nav.maintenance", icon: Wrench, view: { name: "maintenance" } },
+      { key: "uninstall", labelKey: "nav.uninstall", icon: PackageOpen, view: { name: "uninstall" } },
+      { key: "startup", labelKey: "nav.startup", icon: Power, view: { name: "startup" } },
+      { key: "process", labelKey: "nav.process", icon: Activity, view: { name: "process" } },
       { key: "optimization", labelKey: "nav.optimization", icon: Rocket, view: { name: "optimization" } },
-      { key: "slim", labelKey: "nav.slim", icon: HardDriveDownload, view: { name: "slim" }, sysmaint: "sysmaintSlim" },
-      { key: "maintenance", labelKey: "nav.maintenance", icon: Wrench, view: { name: "maintenance" }, sysmaint: "sysmaintMetrics" },
+      { key: "slim", labelKey: "nav.slim", icon: HardDriveDownload, view: { name: "slim" } },
     ],
   },
   // 不分组：清理历史（次级导航，位于分组之后）
@@ -178,34 +199,58 @@ const NAV_GROUPS: { labelKey: string | null; items: NavItem[] }[] = [
   },
 ];
 
-/** 侧边栏 / 顶栏通用的导航按钮：统一的 hover、按压反馈，且不参与窗口拖拽。 */
+/** 侧边栏导航按钮：展开时显示文字，折叠时仅显示图标并在 hover 时给出提示。 */
 function SidebarAction({
   icon: Icon,
   label,
   onClick,
   active = false,
   disabled = false,
+  collapsed = false,
 }: {
   icon: LucideIcon;
   label: string;
   onClick: () => void;
   active?: boolean;
   disabled?: boolean;
+  collapsed?: boolean;
 }) {
-  return (
+  const button = (
     <button
       type="button"
+      aria-label={label}
       onClick={onClick}
       disabled={disabled}
-      className={`icon-tilt focus-ring interactive flex h-[var(--control-h-lg)] items-center gap-2.5 rounded-lg px-3 text-sm disabled:cursor-not-allowed disabled:opacity-40 ${
+      className={`icon-tilt focus-ring interactive flex h-[var(--control-h-lg)] items-center rounded-lg text-sm disabled:cursor-not-allowed disabled:opacity-40 ${
+        collapsed ? "w-full justify-center px-0" : "gap-2.5 px-3"
+      } ${
         active
           ? "bg-accent-soft font-medium text-accent"
           : "text-text-secondary hover:bg-surface-2 hover:text-text"
       }`}
     >
-      <Icon size={16} />
-      {label}
+      <Icon size={16} className="shrink-0" />
+      {!collapsed && <span className="truncate">{label}</span>}
     </button>
+  );
+
+  if (!collapsed) return button;
+
+  return (
+    <Tooltip.Root>
+      <Tooltip.Trigger asChild>{button}</Tooltip.Trigger>
+      <Tooltip.Portal>
+        <Tooltip.Content
+          side="right"
+          sideOffset={10}
+          collisionPadding={8}
+          className="z-50 select-none rounded-sm bg-text px-3 py-1.5 text-xs font-medium text-surface shadow-card"
+        >
+          {label}
+          <Tooltip.Arrow className="fill-text" width={10} height={5} />
+        </Tooltip.Content>
+      </Tooltip.Portal>
+    </Tooltip.Root>
   );
 }
 
@@ -236,103 +281,183 @@ function ChromeButton({
 function Sidebar({
   view,
   onNavigate,
+  collapsed,
   onCollapse,
+  onExpand,
   onOpenSettings,
   onOpenAbout,
   onOpenCommunity,
 }: {
   view: View;
   onNavigate: (v: View) => void;
+  collapsed: boolean;
   onCollapse: () => void;
+  onExpand: () => void;
   onOpenSettings: () => void;
   onOpenAbout: () => void;
   onOpenCommunity: () => void;
 }) {
   const t = useT();
+  // 可折叠分组（系统工具）默认展开；用户手动收起后，跳转进组内页面时自动展开。
+  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set());
+  useEffect(() => {
+    for (const group of NAV_GROUPS) {
+      if (!group.collapsible || !group.labelKey) continue;
+      const containsActive = group.items.some(
+        (item) =>
+          item.key === view.name || (item.key === "dashboard" && view.name === "source"),
+      );
+      if (!containsActive) continue;
+      setCollapsedGroups((prev) => {
+        if (!prev.has(group.labelKey as string)) return prev;
+        const next = new Set(prev);
+        next.delete(group.labelKey as string);
+        return next;
+      });
+    }
+  }, [view.name]);
+
   return (
-    <nav className="material flex w-56 shrink-0 flex-col border-r border-border">
-      {/* 顶部标题栏：左侧 88px 留给 macOS 红绿灯，右端只保留收起按钮。整行可拖动窗口。 */}
-      <div
-        className="flex h-[var(--titlebar-h)] shrink-0 items-center pt-2 pr-2"
-        style={{ ["--wails-draggable" as string]: "drag" }}
-      >
-        <span className="w-[88px] shrink-0" aria-hidden="true" />
-        <div className="flex-1" />
-        <ChromeButton label={t("top.collapse")} onClick={onCollapse}>
-          <PanelLeftClose size={16} />
-        </ChromeButton>
-      </div>
-
-      {/* 品牌区：Logo + 名称，位于标题栏下方的侧栏顶部。 */}
-      <div className="flex min-w-0 items-center gap-2.5 px-5 pt-3">
-        <BrandMark variant="breathe" size={32} title={t("CachePal 吉祥物")} />
-        <div className="min-w-0 leading-tight">
-          <div className="truncate text-md font-semibold">CachePal</div>
-          <div className="truncate text-2xs text-text-muted">{t("AI 缓存管家")}</div>
-        </div>
-      </div>
-
-      {/* 主导航：存储空间 / 隐私与安全 / 系统工具 分组（对齐 mangodisk） */}
-      <div className="flex flex-col p-3 pt-2">
-        {NAV_GROUPS.map(({ labelKey, items }, groupIdx) => {
-          // 系统维护入口由设置开关控制渲染（默认关 → 隐藏）。
-          const visible = items.filter(({ sysmaint }) => {
-            if (!sysmaint) return true;
-            return useSettingsStore.getState().settings[sysmaint] === true;
-          });
-          // 整组被开关关掉时，分组标题一并隐藏。
-          if (visible.length === 0) return null;
-          return (
-            <div key={labelKey ?? `plain-${groupIdx}`} className="flex flex-col gap-0.5">
-              {labelKey && (
-                <div className="px-3 pb-1 pt-3 text-2xs font-medium text-text-muted">{t(labelKey)}</div>
-              )}
-              {visible.map(({ key, labelKey, icon, view: target }) => {
-                // 钻取到来源详情时，始终高亮扫描入口。
-                const isActive =
-                  key === "dashboard"
-                    ? view.name === "dashboard" || view.name === "source"
-                    : view.name === key;
-                return (
-                  <SidebarAction
-                    key={key}
-                    icon={icon}
-                    label={t(labelKey)}
-                    active={isActive}
-                    onClick={() => onNavigate(target)}
-                  />
-                );
-              })}
-            </div>
-          );
-        })}
-      </div>
-
-      <div className="flex-1" />
-
-      {/* 底部：左「用户社群」右「设置/关于」一行。磁盘余量已移到顶栏左侧。 */}
-      <div className="border-t border-border p-3">
-        <div className="flex items-center justify-between gap-1">
-          <button
-            type="button"
-            onClick={onOpenCommunity}
-            className="icon-tilt focus-ring interactive group flex h-[var(--control-h-lg)] min-w-0 items-center gap-2 rounded-lg px-2 text-sm text-text-secondary hover:bg-surface-2 hover:text-accent"
+    <Tooltip.Provider delayDuration={300} skipDelayDuration={100} disableHoverableContent>
+      <div className="relative shrink-0">
+        <nav
+          className={`material flex h-full flex-col border-r border-border ${
+            collapsed
+              ? "w-[var(--layout-sidebar-collapsed-width)]"
+              : "w-[var(--layout-sidebar-expanded-width)]"
+          }`}
+        >
+          {/* 顶部标题栏只负责窗口拖拽与红绿灯占位；折叠按钮独立放在侧栏外。 */}
+          <div
+            className="flex h-[var(--titlebar-h)] shrink-0 items-center pt-2 pr-2"
+            style={{ ["--wails-draggable" as string]: "drag" }}
           >
-            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-accent-soft text-accent">
-              <Users size={14} />
-            </span>
-            <span className="truncate">{t("用户群")}</span>
-            <ChevronRight size={13} className="shrink-0 opacity-60 transition-colors duration-[var(--motion-fast)]" />
-          </button>
-          <ChromeButton label={t("设置")} onClick={onOpenSettings}>
-            <SettingsIcon size={16} />
-          </ChromeButton>
-          <ChromeButton label={t("关于")} onClick={onOpenAbout}>
-            <Info size={16} />
+            <span className="w-[88px] shrink-0" aria-hidden="true" />
+          </div>
+
+          {/* 品牌区：展开时显示 Logo 与名称，折叠时只保留居中 Logo。 */}
+          <div
+            className={`min-w-0 items-center pt-3 ${
+              collapsed ? "flex justify-center px-2" : "flex gap-2.5 px-5"
+            }`}
+          >
+            <BrandMark variant="breathe" size={32} title={t("CachePal 吉祥物")} />
+            {!collapsed && (
+              <div className="min-w-0 leading-tight">
+                <div className="truncate text-md font-semibold">CachePal</div>
+                <div className="truncate text-2xs text-text-muted">{t("AI 缓存管家")}</div>
+              </div>
+            )}
+          </div>
+
+          {/* 主导航：概览 / 清理 / 分析 / AI 工作区 / 隐私与安全 / 系统工具。
+            入口常驻，不随设置开关隐藏；条目多于窗口高度时本区域独立滚动。 */}
+          <div
+            className={`flex min-h-0 flex-1 flex-col overflow-y-auto ${
+              collapsed ? "gap-1 p-2 pt-1" : "p-3 pt-2"
+            }`}
+          >
+            {NAV_GROUPS.map((group, groupIdx) => {
+              const { labelKey, items, collapsible } = group;
+              if (items.length === 0) return null;
+              const groupKey = labelKey ?? `plain-${groupIdx}`;
+              const isCollapsed = !collapsed && labelKey ? collapsedGroups.has(labelKey) : false;
+              return (
+                <div key={groupKey} className={`flex flex-col gap-0.5 ${collapsed ? "pb-2 last:pb-0" : ""}`}>
+                  {!collapsed && labelKey &&
+                    (collapsible ? (
+                      <button
+                        type="button"
+                        aria-expanded={!isCollapsed}
+                        onClick={() =>
+                          setCollapsedGroups((prev) => {
+                            const next = new Set(prev);
+                            if (next.has(labelKey)) next.delete(labelKey);
+                            else next.add(labelKey);
+                            return next;
+                          })
+                        }
+                        className="focus-ring interactive flex items-center justify-between rounded-lg px-3 pb-1 pt-3 text-2xs font-medium text-text-muted hover:text-text"
+                      >
+                        <span>{t(labelKey)}</span>
+                        <span className="flex items-center gap-1">
+                          {isCollapsed && <span className="tabular">{items.length}</span>}
+                          <ChevronDown
+                            size={12}
+                            className={`transition-transform duration-[var(--motion-fast)] ${
+                              isCollapsed ? "-rotate-90" : ""
+                            }`}
+                          />
+                        </span>
+                      </button>
+                    ) : (
+                      <div className="px-3 pb-1 pt-3 text-2xs font-medium text-text-muted">{t(labelKey)}</div>
+                    ))}
+                  {!isCollapsed &&
+                    items.map(({ key, labelKey: itemLabelKey, icon, view: target }) => {
+                      // 钻取到来源详情时，始终高亮扫描入口。
+                      const isActive =
+                        key === "dashboard"
+                          ? view.name === "dashboard" || view.name === "source"
+                          : view.name === key;
+                      return (
+                        <SidebarAction
+                          key={key}
+                          icon={icon}
+                          label={t(itemLabelKey)}
+                          active={isActive}
+                          collapsed={collapsed}
+                          onClick={() => onNavigate(target)}
+                        />
+                      );
+                    })}
+                </div>
+              );
+            })}
+          </div>
+
+          {/* 底部：展开时左「用户社群」右「设置/关于」；折叠时全部收成图标。 */}
+          <div className="border-t border-border p-2">
+            {collapsed ? (
+              <div className="flex flex-col items-center gap-1">
+                <SidebarAction icon={Users} label={t("用户群")} collapsed onClick={onOpenCommunity} />
+                <SidebarAction icon={SettingsIcon} label={t("设置")} collapsed onClick={onOpenSettings} />
+                <SidebarAction icon={Info} label={t("关于")} collapsed onClick={onOpenAbout} />
+              </div>
+            ) : (
+              <div className="flex items-center justify-between gap-1">
+                <button
+                  type="button"
+                  onClick={onOpenCommunity}
+                  className="icon-tilt focus-ring interactive group flex h-[var(--control-h-lg)] min-w-0 items-center gap-2 rounded-lg px-2 text-sm text-text-secondary hover:bg-surface-2 hover:text-accent"
+                >
+                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-accent-soft text-accent">
+                    <Users size={14} />
+                  </span>
+                  <span className="truncate">{t("用户群")}</span>
+                  <ChevronRight size={13} className="shrink-0 opacity-60 transition-colors duration-[var(--motion-fast)]" />
+                </button>
+                <ChromeButton label={t("设置")} onClick={onOpenSettings}>
+                  <SettingsIcon size={16} />
+                </ChromeButton>
+                <ChromeButton label={t("关于")} onClick={onOpenAbout}>
+                  <Info size={16} />
+                </ChromeButton>
+              </div>
+            )}
+          </div>
+        </nav>
+        {/* 贴在侧栏右边缘外侧，与红绿灯垂直对齐，不参与侧栏宽度与折叠。 */}
+        <div className="absolute left-full top-[11px] z-20 ml-2">
+          <ChromeButton
+            label={collapsed ? t("top.expand") : t("top.collapse")}
+            onClick={collapsed ? onExpand : onCollapse}
+          >
+            {collapsed ? <PanelLeft size={16} /> : <PanelLeftClose size={16} />}
           </ChromeButton>
         </div>
       </div>
-    </nav>
+    </Tooltip.Provider>
   );
 }
 
@@ -365,7 +490,10 @@ function DiskSummary() {
       title={`${disk.label} · ${t("已使用")} ${formatBytes(d.usedBytes)}/${formatBytes(d.totalBytes)}`}
     >
       <div className="flex items-baseline justify-between gap-2 leading-none">
-        <span className="truncate text-2xs text-text-secondary">{disk.label}</span>
+        <span className="flex min-w-0 items-center gap-1 truncate text-2xs text-text-secondary">
+          <HardDrive size={12} className="shrink-0 text-accent" aria-hidden="true" />
+          <span className="truncate">{disk.label}</span>
+        </span>
         <span className="tabular shrink-0 text-2xs font-medium tabular-nums">
           {t("已使用")} {formatBytes(d.usedBytes)}/{formatBytes(d.totalBytes)}
         </span>
@@ -375,10 +503,8 @@ function DiskSummary() {
   );
 }
 
-/** 主区域顶栏：收起侧边栏时在左侧露出红绿灯位与展开按钮；右侧为更新 / 主题 / 语言。 */
+/** 主区域顶栏：右侧为更新 / 主题 / 语言；侧栏折叠入口独立悬浮在侧栏右边缘外侧。 */
 function TopBar({
-  sidebarOpen,
-  onExpandSidebar,
   theme,
   onToggleTheme,
   lang,
@@ -388,8 +514,6 @@ function TopBar({
   onOpenGuide,
   updateAvailable,
 }: {
-  sidebarOpen: boolean;
-  onExpandSidebar: () => void;
   theme: "light" | "dark";
   onToggleTheme: () => void;
   lang: "zh" | "en";
@@ -405,14 +529,6 @@ function TopBar({
       className="material relative flex h-[var(--titlebar-h)] shrink-0 items-center gap-1 border-b border-border pt-2 pr-3"
       style={{ ["--wails-draggable" as string]: "drag" }}
     >
-      {!sidebarOpen && (
-        <>
-          <span className="w-[88px] shrink-0" aria-hidden="true" />
-          <ChromeButton label={t("top.expand")} onClick={onExpandSidebar}>
-            <PanelLeft size={16} />
-          </ChromeButton>
-        </>
-      )}
       {/* 磁盘余量：顶栏水平垂直居中（绝对定位，不受 pt-2 影响）。 */}
       <div className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2">
         <DiskSummary />
@@ -480,9 +596,10 @@ function TopBar({
 export function App() {
   const mouseHaloEnabled = useSettingsStore((s) => s.settings.mouseHaloEnabled);
   useMouseHalo(mouseHaloEnabled);
-  // 首页保留为产品介绍页；系统状态概览是独立导航页。
-  // 概览同时承担产品首页和系统状态页，避免启动时落到已废弃的 home 路由。
+  // 默认落在「清理」页：首屏先回答“空间去哪了、能清多少”。
+  // 设备状态概览移入维护分组，不再占据启动首屏。
   const [view, setView] = useState<View>({ name: "overview" });
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [drawerOpen, setDrawerOpen] = useState(false);
   // 勾选「仅测量」项时的确认：确认前先撤销勾选，确认后再放回清单。
@@ -506,6 +623,7 @@ export function App() {
   // 语言切换目前只改变按钮状态，界面文案尚未国际化。
   const lang = useSettingsStore((s) => s.settings.language) === "en" ? "en" : "zh";
   const { theme, toggle } = useTheme();
+  const tHook = useT();
 
   const {
     summary,
@@ -526,6 +644,59 @@ export function App() {
   const { selected, clear } = useSelectionStore();
   const loadSettings = useSettingsStore((s) => s.load);
   const task = useTaskStore();
+
+  // 命令面板：与侧栏共用同一份 NAV_GROUPS，避免出现第二套导航真相源。
+  const commandItems = useMemo<CommandItem[]>(() => {
+    const nav: CommandItem[] = NAV_GROUPS.flatMap((group) =>
+      group.items.map((item) => ({
+        id: `nav:${item.key}`,
+        label: tHook(item.labelKey),
+        hint: group.labelKey ? tHook(group.labelKey) : undefined,
+        group: tHook("导航"),
+        icon: item.icon,
+        keywords: item.key,
+        run: () => setView(item.view),
+      })),
+    );
+    return [
+      ...nav,
+      {
+        id: "action:scan",
+        label: tHook("开始扫描"),
+        group: tHook("操作"),
+        icon: RefreshCw,
+        keywords: "scan clean",
+        run: () => {
+          setView({ name: "dashboard" });
+          void startScan();
+        },
+      },
+      {
+        id: "action:settings",
+        label: tHook("打开设置"),
+        group: tHook("操作"),
+        icon: SettingsIcon,
+        keywords: "settings preferences",
+        run: () => setSettingsOpen(true),
+      },
+      {
+        id: "action:theme",
+        label: theme === "light" ? tHook("切换到深色模式") : tHook("切换到浅色模式"),
+        group: tHook("操作"),
+        icon: theme === "light" ? Moon : Sun,
+        keywords: "theme dark light",
+        run: toggle,
+      },
+      {
+        id: "action:guide",
+        label: tHook("操作指南"),
+        group: tHook("帮助"),
+        icon: CircleHelp,
+        keywords: "guide help",
+        run: () => setGuideOpen(true),
+      },
+    ];
+  }, [tHook, theme, toggle, startScan]);
 
   // 更新：启动后开始轮询后端状态（自动检查由后端每天完成）；顶栏按钮打开弹窗。
   const openUpdate = useUpdateStore((s) => s.openDialog);
@@ -615,6 +786,18 @@ export function App() {
         e.preventDefault();
         setSidebarOpen((v) => !v);
       }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  // ⌘K / Ctrl+K 打开命令面板。清理进行中不打开，避免遮住唯一进度信号。
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== "k") return;
+      e.preventDefault();
+      if (useTaskStore.getState().phase === "cleaning") return;
+      setPaletteOpen((v) => !v);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -776,21 +959,19 @@ export function App() {
   return (
     <div className="flex h-full">
       <StartupSplash ready={settingsLoaded} />
-      {sidebarOpen && (
-        <Sidebar
-          view={view}
-          onNavigate={setView}
-          onCollapse={() => setSidebarOpen(false)}
-          onOpenSettings={() => setSettingsOpen(true)}
-          onOpenAbout={() => setAboutOpen(true)}
-          onOpenCommunity={() => setCommunityOpen(true)}
-        />
-      )}
+      <Sidebar
+        view={view}
+        onNavigate={setView}
+        collapsed={!sidebarOpen}
+        onCollapse={() => setSidebarOpen(false)}
+        onExpand={() => setSidebarOpen(true)}
+        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenAbout={() => setAboutOpen(true)}
+        onOpenCommunity={() => setCommunityOpen(true)}
+      />
 
       <div className="flex min-w-0 flex-1 flex-col">
         <TopBar
-          sidebarOpen={sidebarOpen}
-          onExpandSidebar={() => setSidebarOpen(true)}
           theme={theme}
           onToggleTheme={toggle}
           lang={lang}
@@ -802,7 +983,11 @@ export function App() {
         />
 
         <PageShell
-          notice={scanCoverage && scanCoverage.skippedCount > 0 ? <ScanCoverageNotice coverage={scanCoverage} /> : undefined}
+          notice={
+            view.name === "dashboard" && scanCoverage && scanCoverage.skippedCount > 0
+              ? <ScanCoverageNotice coverage={scanCoverage} />
+              : undefined
+          }
         >
           <RecoveryNotice />
           {view.name === "overview" && (
@@ -818,6 +1003,8 @@ export function App() {
           )}
           {view.name === "skills" && <SkillsView />}
           {view.name === "aihub" && <AiHubView />}
+          {view.name === "quarantine" && <QuarantineView />}
+          {view.name === "privacy" && <PrivacyView />}
           {view.name === "optimization" && <SystemOptimizationView />}
           {view.name === "maintenance" && <SystemMaintenanceView onNavigate={(next) => setView(next as View)} onOpenSettings={() => setSettingsOpen(true)} />}
           {view.name === "process" && <ProcessView />}
@@ -828,6 +1015,7 @@ export function App() {
           {view.name === "largefiles" && <LargeFilesView />}
           {view.name === "dupes" && <DuplicatesView />}
           {view.name === "disk" && <DiskAnalysisView />}
+          {view.name === "projects" && <ProjectsView />}
           {view.name === "source" && source && (
             <SourceDetail
               source={source}
@@ -1115,6 +1303,8 @@ export function App() {
           </Button>
         </div>
       </Drawer>
+
+      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} items={commandItems} />
 
       <Toast />
     </div>

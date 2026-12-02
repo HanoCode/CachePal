@@ -146,6 +146,33 @@
     ::selection {
         background: var(--accent-soft);
     }
+
+    /* Compact app-wide scrollbars: thin track, theme-aware thumb, no hardcoded colors. */
+    * {
+        scrollbar-width: thin;
+        scrollbar-color: color-mix(in srgb, var(--text-muted) 38%, transparent) transparent;
+    }
+
+    ::-webkit-scrollbar {
+        width: var(--layout-scrollbar-width);
+        height: var(--layout-scrollbar-width);
+    }
+
+    ::-webkit-scrollbar-track,
+    ::-webkit-scrollbar-corner {
+        background: transparent;
+    }
+
+    ::-webkit-scrollbar-thumb {
+        border: 2px solid transparent;
+        border-radius: 999px;
+        background-color: color-mix(in srgb, var(--text-muted) 38%, transparent);
+        background-clip: padding-box;
+    }
+
+    ::-webkit-scrollbar-thumb:hover {
+        background-color: color-mix(in srgb, var(--text-muted) 55%, transparent);
+    }
 }
 
 /* Focus rings only during keyboard navigation (§5 edge cases). */
@@ -569,6 +596,27 @@
     opacity: 0;
     animation: hub-item-drop 2.2s ease-in-out infinite;
 }
+
+/* 行内扫描指示：三个小点依次点亮，用于工具栏/副标题旁，不占版面。 */
+@keyframes scan-inline-dot {
+    0%, 60%, 100% { opacity: 0.25; transform: scale(0.8); }
+    30% { opacity: 1; transform: scale(1); }
+}
+.scan-inline-dots {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+}
+.scan-inline-dots > span {
+    display: block;
+    width: 3px;
+    height: 3px;
+    border-radius: 999px;
+    background: var(--accent);
+    animation: scan-inline-dot 1.2s ease-in-out infinite;
+}
+.scan-inline-dots > span:nth-child(2) { animation-delay: 0.18s; }
+.scan-inline-dots > span:nth-child(3) { animation-delay: 0.36s; }
 
 /* 复制按钮状态切换：内容重挂载时淡入微弹，勾图标单独弹一下。 */
 @keyframes copy-swap-in {

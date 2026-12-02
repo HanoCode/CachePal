@@ -34,11 +34,12 @@ type TaskService struct {
 	// Settings 由 app.go 注入；Scan/Clean 每次读取最新值，
 	// 使 keepRecentDays / confirmPolicy / defaultMethod / customRulesDir
 	// 等设置即时生效，无需重启。
-	Settings     *SettingsService
-	Uninstall    *UninstallService
-	LargeFiles   *LargeFilesService
-	Duplicates   *DuplicatesService
-	DiskAnalysis *DiskAnalysisService
+	Settings      *SettingsService
+	Uninstall     *UninstallService
+	LargeFiles    *LargeFilesService
+	Duplicates    *DuplicatesService
+	DiskAnalysis  *DiskAnalysisService
+	CustomCleanup *CustomCleanupService
 
 	mu       sync.Mutex
 	executor clean.Executor
@@ -56,6 +57,9 @@ type TaskService struct {
 	history  []HistoryDTO
 	// childRefs 保存最近一次 ListChildren 登记的子项快照（键 -> 快照）。清理时只信任这里。
 	childRefs map[string]childRef
+	// customRefs 保存自定义清理扫描命中的文件（itemID -> 候选），使自定义项
+	// 与标准项走同一条 clean 闸门与撤销管线。
+	customRefs map[string]scan.Candidate
 	// activeCleanTasks 是本进程正在执行的清理 taskID。崩溃恢复只处理
 	// 不在此集合中的台账，避免撤销同进程内并发的定时/手动清理。
 	activeCleanTasks map[string]bool
@@ -64,6 +68,11 @@ type TaskService struct {
 	progressMu   sync.RWMutex
 	progressRun  uint64
 	scanProgress ScanProgressSnapshot
+
+	// cancelMu / scanCancel 保存当前扫描的取消句柄。取消是协作式的：
+	// CancelScan 只取消 ctx，core/scan 在每个 worker 里检查 ctx.Done()。
+	cancelMu   sync.Mutex
+	scanCancel context.CancelFunc
 }
 
 var _ interface {
@@ -295,11 +304,39 @@ func (t *TaskService) ScanProgress() ScanProgressSnapshot {
 	return t.scanProgress
 }
 
+// CancelScan 中断当前扫描。无扫描在跑时返回 false。取消后 Scan 返回
+// Cancelled 摘要，不落盘、不写历史、不发 done 事件，保留上次结果。
+func (t *TaskService) CancelScan() bool {
+	t.cancelMu.Lock()
+	defer t.cancelMu.Unlock()
+	if t.scanCancel == nil {
+		return false
+	}
+	t.scanCancel()
+	return true
+}
+
 // Scan measures all cleanup candidates on the real filesystem via core/scan,
 // streaming a REAL per-rule progress tick as each measurement finishes (the
 // scanner runs rules 8-at-a-time; done/total is an atomic counter), then
 // returns the dashboard summary.
 func (t *TaskService) Scan() (SummaryDTO, error) {
+	// Per-run context so CancelScan can abort this run only (not the app ctx).
+	base := t.ctx
+	if base == nil {
+		base = context.Background()
+	}
+	ctx, cancel := context.WithCancel(base)
+	t.cancelMu.Lock()
+	t.scanCancel = cancel
+	t.cancelMu.Unlock()
+	defer func() {
+		cancel()
+		t.cancelMu.Lock()
+		t.scanCancel = nil
+		t.cancelMu.Unlock()
+	}()
+
 	run := t.beginScanProgress()
 	defer t.endScanProgress(run)
 	scanStarted := timeNow()
@@ -343,11 +380,18 @@ func (t *TaskService) Scan() (SummaryDTO, error) {
 		scanner = scanner.WithScope(st.ScanRoots)
 	}
 
-	plan, err := scanner.Scan(t.ctx)
+	plan, err := scanner.Scan(ctx)
+	// 用户中断优先于任何扫描错误：丢弃本次结果，不替换 lastPlan、不落盘、
+	// 不写历史、不 emit done。
+	if ctx.Err() != nil {
+		return SummaryDTO{Cancelled: true}, nil
+	}
 	if err != nil {
 		t.emit(EventError, err.Error())
 		return SummaryDTO{}, err
 	}
+	// 只看实际参与本次扫描的规则；测量事实先于 UI 过滤保存。
+	t.recordRuleStats(reg, plan, scanStarted)
 
 	t.mu.Lock()
 	t.lastPlan = plan
@@ -376,8 +420,9 @@ func (t *TaskService) Scan() (SummaryDTO, error) {
 func (t *TaskService) selectedCandidates(ids []string) []scan.Candidate {
 	t.mu.Lock()
 	plan := t.lastPlan
+	custom := t.customRefs
 	t.mu.Unlock()
-	if plan == nil {
+	if plan == nil && len(custom) == 0 {
 		return nil
 	}
 	whole := make(map[string]bool, len(ids))
@@ -414,12 +459,20 @@ func (t *TaskService) selectedCandidates(ids []string) []scan.Candidate {
 	}
 
 	var out []scan.Candidate
-	for _, c := range plan.Candidates {
-		if whole[c.RuleID] {
+	if plan != nil {
+		for _, c := range plan.Candidates {
+			if whole[c.RuleID] {
+				out = append(out, c)
+			}
+		}
+		out = append(out, t.selectedFromChildKeys(plan, childKeys, whole)...)
+	}
+	// Custom rule items are resolved only from the current scan session.
+	for _, id := range ids {
+		if c, ok := custom[id]; ok {
 			out = append(out, c)
 		}
 	}
-	out = append(out, t.selectedFromChildKeys(plan, childKeys, whole)...)
 	return out
 }
 
@@ -508,16 +561,16 @@ func (t *TaskService) Clean(ids []string, confirmMeasureOnly bool) CleanResultDT
 			RuleID: sk.RuleID, Status: "skipped", Note: sk.Reason,
 		})
 	}
+	cleanMethod := clean.MethodTrash
+	if st != nil && st.DefaultMethod == "permanent" {
+		cleanMethod = clean.MethodPermanent
+	}
 	// total/cands[0] 在授权之后取值：授权可能清空候选列表。
 	total := len(cands)
 	if total > 0 {
 		t.emit(EventCleanStart, CleanProgressDTO{TaskID: taskID, Current: cands[0].Name, Done: 0, Total: total})
 		// 崩溃恢复台账：只登记通过全部闸门的候选，写入失败不阻断清理。
-		journalMethod := clean.MethodTrash
-		if st := t.settings(); st != nil && st.DefaultMethod == "permanent" {
-			journalMethod = clean.MethodPermanent
-		}
-		t.startCleanJournal(taskID, cands, journalMethod)
+		t.startCleanJournal(taskID, cands, cleanMethod)
 	}
 
 	var allFreed int64
@@ -530,11 +583,7 @@ func (t *TaskService) Clean(ids []string, confirmMeasureOnly bool) CleanResultDT
 		})
 
 		// Execute one candidate: full safety gate + TOCTOU re-check + trash.
-		method := clean.MethodTrash
-		if st := t.settings(); st != nil && st.DefaultMethod == "permanent" {
-			method = clean.MethodPermanent
-		}
-		results := t.executor.Execute(t.ctx, []scan.Candidate{c}, false, method)
+		results := t.executor.Execute(t.ctx, []scan.Candidate{c}, false, cleanMethod)
 		r := results[0]
 		allResults = append(allResults, r)
 		// 崩溃恢复：无论成功/失败/跳过都标记该项已处理；Moved 非空时落盘，
@@ -583,6 +632,15 @@ func (t *TaskService) Clean(ids []string, confirmMeasureOnly bool) CleanResultDT
 	// 下次启动由 PendingCleans 暴露给前端。
 	t.finishCleanJournal(taskID)
 
+	// Persist the moved-entry ledger before publishing history. Without it,
+	// Undo would only work until this process exits. The ledger is separate
+	// from the history file so clearing history does not strand files in trash.
+	if movedCount > 0 {
+		if err := saveCleanSnapshot(taskID, allResults); err != nil {
+			t.emit(EventError, "保存清理快照失败："+err.Error())
+		}
+	}
+
 	// Remember this run's results so Undo can reverse exactly this clean.
 	t.mu.Lock()
 	t.taskRuns[taskID] = allResults
@@ -593,9 +651,11 @@ func (t *TaskService) Clean(ids []string, confirmMeasureOnly bool) CleanResultDT
 		DeletedCount:   movedCount,
 		SkippedCount:   result.SkippedCount,
 		FailedCount:    result.FailedCount,
-		Method:         "trash",
+		Method:         string(cleanMethod),
 		Results:        result.Results,
+		SpaceReconcile: result.SpaceReconcile,
 		Undoable:       movedCount > 0,
+		Source:         "clean",
 	}}, t.history...)
 	saveCleanHistory(t.history)
 	t.mu.Unlock()
@@ -606,37 +666,57 @@ func (t *TaskService) Clean(ids []string, confirmMeasureOnly bool) CleanResultDT
 }
 
 // Undo reverses one clean run identified by its task id, restoring every moved
-// path from the OS trash back to its original location.
+// path from the OS trash back to its original location. It first uses the
+// in-memory ledger, then falls back to the persisted snapshot so undo survives
+// an app restart. Both paths call the same clean.Executor.Undo.
 func (t *TaskService) Undo(taskID string) bool {
 	t.mu.Lock()
 	results := t.taskRuns[taskID]
 	t.mu.Unlock()
 	if results == nil {
-		return false
+		loaded, err := loadCleanSnapshot(taskID)
+		if err != nil || len(loaded) == 0 {
+			return false
+		}
+		results = loaded
 	}
 	rep := t.executor.Undo(results)
-	ok := len(rep.Failed) == 0
-
-	t.mu.Lock()
-	for i := range t.history {
-		if t.history[i].ID == taskID {
-			t.history[i].Undoable = false
-			t.history[i].DeletedCount = 0
-			t.history[i].ReclaimedBytes = 0
-		}
+	if rep == nil {
+		return false
 	}
-	delete(t.taskRuns, taskID)
-	t.mu.Unlock()
-
-	return ok && len(rep.Restored) > 0
+	// A failed rename leaves the ledger intact for a retry. An empty trash
+	// (all entries Missing) is terminal: nothing can be restored later.
+	restored := len(rep.Restored) > 0
+	if len(rep.Failed) == 0 {
+		t.mu.Lock()
+		for i := range t.history {
+			if t.history[i].ID == taskID {
+				t.history[i].Undoable = false
+				t.history[i].DeletedCount = 0
+				t.history[i].ReclaimedBytes = 0
+				t.history[i].Snapshot = nil
+				t.history[i].SnapshotCount = 0
+			}
+		}
+		delete(t.taskRuns, taskID)
+		saveCleanHistory(t.history)
+		t.mu.Unlock()
+		discardCleanSnapshot(taskID)
+	}
+	return restored
 }
 
 // GetHistory returns recent clean runs for the History view (most recent first).
 func (t *TaskService) GetHistory() []HistoryDTO {
 	t.mu.Lock()
-	defer t.mu.Unlock()
 	all := make([]HistoryDTO, len(t.history))
 	copy(all, t.history)
+	inMemoryUndo := make(map[string]bool, len(t.taskRuns))
+	for id, results := range t.taskRuns {
+		inMemoryUndo[id] = len(results) > 0
+	}
+	t.mu.Unlock()
+
 	// historyRetentionDays：超期历史从列表隐藏（回收站本身由 OS 管理）。
 	st := t.settings()
 	days := 90
@@ -667,6 +747,24 @@ func (t *TaskService) GetHistory() []HistoryDTO {
 	}
 	if t.Uninstall != nil || t.LargeFiles != nil || t.Duplicates != nil || t.DiskAnalysis != nil {
 		sort.SliceStable(out, func(i, j int) bool { return out[i].StartedAt > out[j].StartedAt })
+	}
+
+	// 快照单独存放，读取历史时回填。旧记录没有快照文件且本进程也没有内存
+	// 台账时，不再显示无法执行的撤销入口。
+	for i := range out {
+		if out[i].Source != "" && out[i].Source != "clean" {
+			continue
+		}
+		snapshot, err := loadCleanSnapshot(out[i].ID)
+		if err == nil && len(snapshot) > 0 {
+			entries := cleanSnapshotEntries(snapshot)
+			out[i].Snapshot = entries
+			out[i].SnapshotCount = len(entries)
+			continue
+		}
+		if !inMemoryUndo[out[i].ID] {
+			out[i].Undoable = false
+		}
 	}
 	return out
 }

@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Check, CircleHelp, Download, RefreshCw, Search } from "lucide-react";
+import { Check, CircleHelp, Download, Loader2, RefreshCw, Search } from "lucide-react";
 import { Events } from "@wailsio/runtime";
 import { Button } from "@/components/Button";
 import { EmptyState } from "@/components/EmptyState";
-import { ToolPageShell, toolEmptyClass, toolIconClass, toolRowClass, toolTabClass } from "@/components/ToolPageShell";
+import { ToolEmptyState } from "@/components/FileScanIntro";
+import { ToolPageShell, toolIconClass, toolRowClass, toolTabClass } from "@/components/ToolPageShell";
 import { useT } from "@/lib/i18n";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useToastStore } from "@/stores/toastStore";
@@ -172,11 +173,21 @@ export function AppUpdatesView() {
   return <>
     <ToolPageShell
       title={tt("应用更新")}
-      subtitle={error ? <span className="text-redownload">{error}</span> : loading && progress ? tt("正在检查更新 {done}/{total}：{current}", { done: progress.done, total: progress.total || "…", current: progress.current }) : tt("扫描已安装应用，检查 Mac App Store、Homebrew、Sparkle 与 Electron 的可用更新")}
+      subtitle={error
+        ? <span className="text-redownload">{error}</span>
+        : loading && progress
+          ? <span className="inline-flex min-w-0 items-center gap-2">
+            <Loader2 size={13} className="shrink-0 animate-spin text-accent" />
+            <span className="truncate">{tt("正在检查更新 {done}/{total}：{current}", { done: progress.done, total: progress.total || "…", current: progress.current })}</span>
+            <span className="h-1 w-20 shrink-0 overflow-hidden rounded-full bg-surface-2" role="progressbar" aria-valuenow={progress.done} aria-valuemin={0} aria-valuemax={progress.total || undefined}>
+              <span className="block h-full rounded-full bg-accent transition-[width] duration-300 ease-out" style={{ width: `${progress.total > 0 ? Math.min(100, Math.round((progress.done / progress.total) * 100)) : 0}%` }} />
+            </span>
+          </span>
+          : tt("扫描已安装应用，检查 Mac App Store、Homebrew、Sparkle 与 Electron 的可用更新")}
       divided={false}
       actions={loading
-        ? <Button variant="secondary" icon={RefreshCw} size="sm" onClick={() => void cancelAppUpdateScan()}>{tt("取消检查")}</Button>
-        : <Button variant="primary" icon={RefreshCw} size="sm" onClick={() => void scan()}>{tt("扫描更新")}</Button>}
+        ? <Button variant="secondary" icon={Loader2} spinning size="sm" onClick={() => void cancelAppUpdateScan()}>{tt("取消检查")}</Button>
+        : visible.length > 0 && <Button variant="primary" icon={RefreshCw} size="sm" onClick={() => void scan()}>{tt("扫描更新")}</Button>}
       toolbar={<div className="flex w-full flex-wrap items-center gap-2">
         {([["all", tt("全部"), updates.length], ["update", tt("有更新"), counts.update], ["current", tt("已是最新"), counts.current], ["other", tt("未识别"), counts.other]] as const).map(([key, label, count]) => (
           <button key={key} type="button" onClick={() => setFilter(key)} className={toolTabClass(filter === key)}>
@@ -216,7 +227,13 @@ export function AppUpdatesView() {
           </div>
         </div>;
       })}
-      {!loading && visible.length === 0 && <div className={toolEmptyClass()}>{updates.length === 0 ? tt("点击「扫描更新」开始检查已安装应用") : tt("没有符合条件的应用")}</div>}
+      {!loading && visible.length === 0 && (
+        <ToolEmptyState
+          title={tt(updates.length === 0 ? "点击「扫描更新」开始检查已安装应用" : "没有符合条件的应用")}
+          description={tt("重新扫描或调整筛选条件后查看结果。")}
+          action={<Button variant="primary" icon={RefreshCw} onClick={() => void scan()}>{tt("扫描更新")}</Button>}
+        />
+      )}
     </ToolPageShell>
   </>;
 }

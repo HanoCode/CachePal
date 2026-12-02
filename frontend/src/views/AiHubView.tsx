@@ -3,15 +3,30 @@ import {
   ArrowLeft,
   Bot,
   ChevronRight,
-  Code2,
-  Gem,
   RefreshCw,
-  Sparkles,
   Trash2,
   Undo2,
   AlertTriangle,
   FolderOpen,
 } from "lucide-react";
+import antigravityLogo from "@/assets/agents/antigravity.svg";
+import claudeLogo from "@/assets/agents/claude.svg";
+import codebuddyLogo from "@/assets/agents/codebuddy.svg";
+import codexLogo from "@/assets/agents/codex.svg";
+import crushLogo from "@/assets/agents/crush.png";
+import cursorLogo from "@/assets/agents/cursor.svg";
+import droidLogo from "@/assets/agents/droid.svg";
+import geminiLogo from "@/assets/agents/gemini.svg";
+import gooseLogo from "@/assets/agents/goose.svg";
+import jcodeLogo from "@/assets/agents/jcode.svg";
+import minimaxLogo from "@/assets/agents/minimax.svg";
+import opencodeLogo from "@/assets/agents/opencode.svg";
+import qoderLogo from "@/assets/agents/qoder.svg";
+import traeLogo from "@/assets/agents/trae.svg";
+import vscodeLogo from "@/assets/agents/vscode.svg";
+import windsurfLogo from "@/assets/agents/windsurf.svg";
+import workbuddyLogo from "@/assets/agents/workbuddy.svg";
+import zcodeLogo from "@/assets/agents/zcode.png";
 import type { AiAgentItem, AiAgentScan, AiTrashResult } from "@/services/types";
 import { useAiAgentsStore } from "@/stores/aiAgentsStore";
 import { trashAiItems, undoAiTrash, openPath } from "@/services/api";
@@ -20,8 +35,10 @@ import { SizeText } from "@/components/SizeText";
 import { Button } from "@/components/Button";
 import { Drawer } from "@/components/Drawer";
 import { Modal } from "@/components/Modal";
-import { ToolPageShell, toolEmptyClass, toolRowClass } from "@/components/ToolPageShell";
+import { ToolEmptyState } from "@/components/FileScanIntro";
+import { ToolPageShell, toolRowClass } from "@/components/ToolPageShell";
 import { TriStateCheckbox } from "@/components/TriStateCheckbox";
+import { ScanState } from "@/components/ScanState";
 import { formatBytes } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 
@@ -54,36 +71,51 @@ function RiskPill({ risk }: { risk: string }) {
   );
 }
 
-/** agent 图标映射：根据 agent key / icon 字段渲染对应 logo。 */
-function AgentIcon({ agent, size = 16 }: { agent: AiAgentScan; size?: number }) {
-  const key = agent.key.toLower();
-  const icon = agent.icon?.toLowerCase();
+/** agent key/icon → 品牌 logo 资产（与后端 Registry 的 Icon 字段对齐）。 */
+const AGENT_LOGOS: Record<string, string> = {
+  antigravity: antigravityLogo,
+  claude: claudeLogo,
+  codebuddy: codebuddyLogo,
+  codex: codexLogo,
+  crush: crushLogo,
+  cursor: cursorLogo,
+  droid: droidLogo,
+  gemini: geminiLogo,
+  goose: gooseLogo,
+  jcode: jcodeLogo,
+  minimax: minimaxLogo,
+  opencode: opencodeLogo,
+  qoder: qoderLogo,
+  trae: traeLogo,
+  vscode: vscodeLogo,
+  windsurf: windsurfLogo,
+  workbuddy: workbuddyLogo,
+  zcode: zcodeLogo,
+};
 
-  // Claude Code - 紫色星火
-  if (key === "claude" || icon === "sparkles") {
+/** aiidelist.com 图标的本地镜像，按文件名（去掉扩展名）建立索引。 */
+const SITE_LOGOS: Record<string, string> = Object.fromEntries(
+  Object.entries(
+    import.meta.glob("../assets/agents/site/*", { eager: true, import: "default" }) as Record<string, string>,
+  ).map(([path, url]) => [path.split("/").pop()!.replace(/\.[^.]+$/, ""), url]),
+);
+
+/** agent 图标：本地品牌 SVG 优先，其次网站图标本地镜像，最后通用机器人兜底。 */
+function AgentIcon({ agent, size = 16 }: { agent: AiAgentScan; size?: number }) {
+  const key = agent.key?.toLowerCase() ?? "";
+  const name = agent.icon?.toLowerCase() ?? "";
+  const logo = AGENT_LOGOS[key] ?? AGENT_LOGOS[name] ?? SITE_LOGOS[agent.logo ?? ""];
+  if (logo) {
     return (
-      <span className="flex shrink-0 items-center justify-center rounded-md bg-[#D97757]/15 text-[#D97757]" style={{ width: size + 10, height: size + 10 }}>
-        <Sparkles size={size} />
+      <span
+        className="flex shrink-0 items-center justify-center overflow-hidden rounded-md bg-surface-2"
+        style={{ width: size + 10, height: size + 10 }}
+      >
+        <img src={logo} alt="" width={size} height={size} className="object-contain" />
       </span>
     );
   }
-  // Codex / OpenAI - 深色代码
-  if (key === "codex" || key.startsWith("trae")) {
-    return (
-      <span className="flex shrink-0 items-center justify-center rounded-md bg-text/10 text-text" style={{ width: size + 10, height: size + 10 }}>
-        <Code2 size={size} />
-      </span>
-    );
-  }
-  // Gemini - 蓝色宝石
-  if (key === "gemini" || icon === "gem") {
-    return (
-      <span className="flex shrink-0 items-center justify-center rounded-md bg-blue-500/15 text-blue-500" style={{ width: size + 10, height: size + 10 }}>
-        <Gem size={size} />
-      </span>
-    );
-  }
-  // 默认
+  // 没有 logo 的 agent 用通用机器人图标兜底，绝不造假图标。
   return (
     <span className="flex shrink-0 items-center justify-center rounded-md bg-surface-2 text-text-muted" style={{ width: size + 10, height: size + 10 }}>
       <Bot size={size} />
@@ -109,44 +141,36 @@ function AgentCard({
   const selectable = agent.items.filter((i) => isSelectable(i.risk));
   const selectableBytes = selectable.reduce((a, i) => a + i.sizeBytes, 0);
   return (
-    <div className="relative flex flex-col rounded-xl border border-border bg-surface p-4 transition-colors hover:bg-surface-2/40">
-      <div className="flex items-start gap-3">
-        <div className="mt-0.5">
-          <AgentIcon agent={agent} size={16} />
-          <TriStateCheckbox
-            checked={checked}
-            indeterminate={indeterminate}
-            disabled={selectable.length === 0}
-            onChange={() => onToggle(!(checked && !indeterminate))}
-            label={tt("全选 {name} 的可清理项", { name: agent.name })}
-          />
-        </div>
-        <button
-          type="button"
-          onClick={onOpen}
-          className="focus-ring interactive min-w-0 flex-1 rounded-lg text-left"
-        >
-          <div className="flex items-center gap-2">
-            <Bot size={16} className="shrink-0 text-text-muted" />
-            <span className="truncate text-sm font-medium">{agent.name}</span>
-          </div>
-          <div className="mt-0.5 truncate text-2xs text-text-muted">
-            {agent.homePath}
-          </div>
-        </button>
-        <ChevronRight size={14} className="mt-1 shrink-0 text-text-muted" />
+    // 紧凑单行布局：大 logo 作视觉锚点，名称与体积左右对齐，详情箭头贴右缘。
+    <div className="relative flex min-h-[84px] items-center gap-3 rounded-xl border border-border bg-surface px-3 py-2.5 transition-colors hover:bg-surface-2/40">
+      <div className="flex w-4 shrink-0 justify-center">
+        <TriStateCheckbox
+          checked={checked}
+          indeterminate={indeterminate}
+          disabled={selectable.length === 0}
+          onChange={() => onToggle(!(checked && !indeterminate))}
+          label={tt("全选 {name} 的可清理项", { name: agent.name })}
+        />
       </div>
       <button
         type="button"
         onClick={onOpen}
-        className="focus-ring interactive mt-3 rounded-lg text-left"
+        className="focus-ring interactive flex min-w-0 flex-1 items-center gap-3 rounded-lg text-left"
       >
-        <div className="flex items-baseline gap-2">
-          <span className="text-lg font-medium tabular">{formatBytes(agent.totalBytes)}</span>
-          <span className="text-2xs text-text-muted">
-            {tt("{n} 类可清理 · 可回收 {size}", { n: selectable.length, size: formatBytes(selectableBytes) })}
+        <AgentIcon agent={agent} size={34} />
+        <span className="min-w-0 flex-1">
+          <span className="flex items-baseline justify-between gap-2">
+            <span className="truncate text-sm font-medium">{agent.name}</span>
+            <span className="tabular shrink-0 text-sm font-semibold">{formatBytes(agent.totalBytes)}</span>
           </span>
-        </div>
+          <span className="mt-1 flex items-baseline justify-between gap-2">
+            <span className="truncate text-2xs text-text-muted">{agent.homePath}</span>
+            <span className="shrink-0 text-2xs text-text-muted">
+              {tt("{n} 类可清理 · 可回收 {size}", { n: selectable.length, size: formatBytes(selectableBytes) })}
+            </span>
+          </span>
+        </span>
+        <ChevronRight size={14} aria-hidden="true" className="shrink-0 text-text-muted" />
       </button>
     </div>
   );
@@ -257,6 +281,21 @@ function ItemDetailDrawer({ item, onClose }: { item: AiAgentItem | null; onClose
   );
 }
 
+function AiToolsScanState({
+  tt,
+}: {
+  tt: (k: string, p?: Record<string, string | number>) => string;
+}) {
+  return (
+    <ScanState
+      tone="compact"
+      title={tt("正在扫描 AI 工具目录")}
+      description={tt("正在检查本机已安装的工具、配置目录与缓存位置")}
+      className="mx-auto max-w-2xl"
+    />
+  );
+}
+
 /**
  * AI 工具页：总览（agent 卡片 + 外层勾选）→ 点击卡片进详情（面包屑返回，
  * 内层条目部分/全选）。清理统一走回收站；勾选中含危险项（非 safe）时
@@ -281,7 +320,6 @@ export function AiHubView() {
 
   const agents = useMemo(() => list?.agents ?? [], [list]);
   const installed = useMemo(() => agents.filter((a) => a.installed), [agents]);
-  const missing = useMemo(() => agents.filter((a) => !a.installed), [agents]);
   const active = agents.find((a) => a.key === activeKey) ?? null;
 
   /** 全部已扫描条目（跨 agent），勾选与危险判定都在这上面做。 */
@@ -399,7 +437,7 @@ export function AiHubView() {
   ) : null;
 
   const rescanButton = (
-    <Button variant="secondary" icon={RefreshCw} size="sm" disabled={loading} onClick={() => void load()}>
+    <Button variant="primary" icon={RefreshCw} size="sm" disabled={loading} onClick={() => void load()}>
       {loading ? tt("扫描中…") : tt("重新扫描")}
     </Button>
   );
@@ -439,11 +477,12 @@ export function AiHubView() {
             <span className="hover:underline">{tt("AI 工具")}</span>
             <ChevronRight size={12} className="text-text-muted" />
             <span className="font-medium text-text">{active.name}</span>
+            <AgentIcon agent={active} size={12} />
           </button>
         }
         actions={<>
           {undoButton}
-          {rescanButton}
+          {active.items.length > 0 && rescanButton}
         </>}
         toolbar={<div className="flex w-full items-center justify-between gap-3">
           <label className="flex w-fit cursor-pointer items-center gap-2 text-xs text-text-secondary">
@@ -464,10 +503,11 @@ export function AiHubView() {
         footer={footer}
       >
         {active.items.length === 0 ? (
-          <div className={toolEmptyClass()}>
-            <Bot size={20} className="mx-auto mb-2 text-text-muted" />
-            <div>{tt("没有可清理的项目")}</div>
-          </div>
+          <ToolEmptyState
+            title={tt("没有可清理的项目")}
+            description={tt("重新扫描或调整筛选条件后查看结果。")}
+            action={<Button variant="primary" icon={RefreshCw} onClick={() => void load()}>{tt("重新扫描")}</Button>}
+          />
         ) : (
           active.items.map((it) => (
             <ItemRow
@@ -501,21 +541,19 @@ export function AiHubView() {
       subtitle={loading
         ? tt("正在扫描 AI 工具目录…")
         : tt("{n} 个已安装 · 共占用 {size}", { n: installed.length, size: formatBytes(agents.reduce((a, x) => a + x.totalBytes, 0)) })}
-      actions={<>{undoButton}{rescanButton}</>}
+      actions={<>{undoButton}{(loading || installed.length > 0) && rescanButton}</>}
       divided={false}
       footer={footer}
     >
       <div className="p-4">
-        {loading && !list ? (
-          <div className={toolEmptyClass()}>{tt("正在扫描 AI 工具目录…")}</div>
+        {loading ? (
+          <AiToolsScanState tt={tt} />
         ) : installed.length === 0 ? (
-          <div className={toolEmptyClass()}>
-            <Bot size={20} className="mx-auto mb-2 text-text-muted" />
-            <div>{tt("没有检测到 AI 工具")}</div>
-            <div className="mt-1 text-xs text-text-muted">
-              {tt("支持 Claude Code、Codex CLI、Gemini CLI、TRAE 等；安装后这里会自动出现。")}
-            </div>
-          </div>
+          <ToolEmptyState
+            title={tt("没有检测到 AI 工具")}
+            description={tt("支持 Claude Code、Codex、Cursor、TRAE、WorkBuddy、Qoder 等；安装后这里会自动出现。")}
+            action={<Button variant="primary" icon={RefreshCw} onClick={() => void load()}>{tt("重新扫描")}</Button>}
+          />
         ) : (
           <>
             <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
@@ -533,11 +571,6 @@ export function AiHubView() {
                 );
               })}
             </div>
-            {missing.length > 0 && (
-              <div className="mt-4 px-1 text-2xs text-text-muted">
-                {tt("未检测到：{names}；安装后自动出现", { names: missing.map((m) => m.name).join("、") })}
-              </div>
-            )}
           </>
         )}
       </div>

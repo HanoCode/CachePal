@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useState } from "react";
-import { RefreshCw, Trash2 } from "lucide-react";
+import { RefreshCw, Trash2, X } from "lucide-react";
 import { Button } from "@/components/Button";
 import { Drawer } from "@/components/Drawer";
+import { AnalysisIntro } from "@/components/FileScanIntro";
 import { EmptyState } from "@/components/EmptyState";
-import { ToolPageShell, toolEmptyClass, toolRowClass } from "@/components/ToolPageShell";
+import { ToolPageShell, toolRowClass } from "@/components/ToolPageShell";
+import { ScanState } from "@/components/ScanState";
 import { useT } from "@/lib/i18n";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useToastStore } from "@/stores/toastStore";
-import { deleteRegistryEntries, scanRegistry, type RegistryScan } from "@/services/api";
+import { cancelRegistryScan, deleteRegistryEntries, scanRegistry, type RegistryScan } from "@/services/api";
 import { BrandMark } from "@/components/BrandMark";
 
 /**
@@ -34,6 +36,10 @@ export function RegistryView() {
     setLoading(true);
     try {
       const res = await scanRegistry();
+      if (res.cancelled) {
+        showToast(tt("扫描已取消"), "info");
+        return; // 保留上次结果，不覆盖
+      }
       setScan(res);
       setSelected(new Set()); // 重扫后清空勾选（清单可能已变化）
     } catch (e) {
@@ -41,7 +47,7 @@ export function RegistryView() {
     } finally {
       setLoading(false);
     }
-  }, [showToast]);
+  }, [showToast, tt]);
 
   useEffect(() => {
     if (enabled) void load();
@@ -84,7 +90,7 @@ export function RegistryView() {
   return <>
     <ToolPageShell
       title={tt("注册表清理")}
-      subtitle={loading ? tt("正在扫描…") : tt("{n} 条残留 · 只扫文件关联，不碰系统关键区域", { n: entries.length })}
+      subtitle={loading ? <ScanState tone="inline" title={tt("正在扫描…")} /> : tt("{n} 条残留 · 只扫文件关联，不碰系统关键区域", { n: entries.length })}
       actions={<>
         {loading && (
           <div className="flex items-center gap-1.5 text-xs text-text-muted" aria-hidden="true">
@@ -92,15 +98,21 @@ export function RegistryView() {
             <span className="loading-dot">.</span><span className="loading-dot">.</span><span className="loading-dot">.</span>
           </div>
         )}
-        <Button variant="secondary" icon={RefreshCw} size="sm" spinning={loading} disabled={loading} onClick={() => void load()}>{tt("重新扫描")}</Button>
+        {loading && (
+          <Button variant="secondary" icon={X} size="sm" onClick={() => void cancelRegistryScan()}>{tt("取消扫描")}</Button>
+        )}
+        {(loading || entries.length > 0) && (
+          <Button variant="primary" icon={RefreshCw} size="sm" spinning={loading} disabled={loading} onClick={() => void load()}>{tt("重新扫描")}</Button>
+        )}
       </>}
       toolbar={scan?.truncated ? <div className="w-full rounded-lg bg-surface-2 px-3 py-2 text-xs text-text-secondary">{tt("残留条目较多，清理后重新扫描可继续发现")}</div> : undefined}
+      bodyClassName={!loading && entries.length === 0 ? "flex flex-col" : ""}
       footer={<>
         <span className="text-xs text-text-muted">{tt("已选")} {selected.size} / {entries.length} {tt("条残留")}</span>
         <Button variant="primary" icon={Trash2} disabled={selected.size === 0 || deleting} onClick={() => setConfirmOpen(true)}>{tt("清理（{n}）", { n: selected.size })}</Button>
       </>}
     >
-      {loading && <div className="flex items-center justify-center py-20 text-sm text-text-muted"><RefreshCw size={16} className="mr-2 animate-spin" />{tt("正在扫描…")}</div>}
+      {loading && <ScanState title={tt("正在扫描注册表残留")} description={tt("只检查文件关联，不读取注册表其他内容")} rows={6} />}
       {!loading && entries.map((e) => (
         <div key={e.name} className={toolRowClass}>
           <input
@@ -125,7 +137,14 @@ export function RegistryView() {
           )}
         </div>
       ))}
-      {!loading && entries.length === 0 && <div className={toolEmptyClass()}>{tt("未发现文件关联残留")}</div>}
+      {!loading && entries.length === 0 && (
+        <AnalysisIntro
+          kind="registry"
+          title={tt("未发现文件关联残留")}
+          description={tt("已检查文件关联残留，当前没有需要清理的条目。可重新扫描确认。")}
+          action={<Button variant="primary" icon={RefreshCw} onClick={() => void load()}>{tt("重新扫描")}</Button>}
+        />
+      )}
     </ToolPageShell>
     <Drawer open={detail !== null} onClose={() => setDetail(null)} title={tt("注册表条目详情")}>
       {detail && <div className="space-y-5"><div><h2 className="text-lg font-semibold">{detail.name}</h2><p className="mt-1 text-sm text-text-muted">{detail.issue}</p></div><dl className="space-y-3 text-sm"><div><dt className="text-xs text-text-muted">{tt("注册表路径")}</dt><dd className="mt-1 break-all rounded bg-surface-2 px-2.5 py-2 font-mono text-xs">{detail.path}</dd></div><div><dt className="text-xs text-text-muted">{tt("关联程序")}</dt><dd className="mt-1 break-all text-text-secondary">{detail.associatedPath || tt("未提供")}</dd></div></dl>{(detail.relatedPaths?.length ?? 0) > 0 && <div><h3 className="mb-2 text-xs text-text-muted">{tt("关联键")}</h3><div className="space-y-2">{detail.relatedPaths?.map((path) => <code key={path} className="block break-all rounded bg-surface-2 px-2.5 py-2 text-2xs">{path}</code>)}</div></div>}</div>}

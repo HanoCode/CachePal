@@ -21,8 +21,9 @@ const dupGroupsPageSize = 200
 // 服务端强制「每组至少保留一个副本」（core 的 ValidateDeletion），受保护
 // 文件（Policy=protected）一律拒绝删除。
 type DuplicatesService struct {
-	ctx      context.Context
-	Settings *SettingsService
+	ctx           context.Context
+	Settings      *SettingsService
+	CustomCleanup *CustomCleanupService
 
 	mu       sync.Mutex
 	executor clean.Executor

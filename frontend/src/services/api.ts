@@ -16,12 +16,41 @@ import {
   SettingsService,
   SystemOptimizationService,
   SystemStatusService,
+  QuarantineService,
+  PrivacyService,
 } from "../../bindings/github.com/HanoCode/CachePal/internal/services";
 import type { SummaryDTO } from "../../bindings/github.com/HanoCode/CachePal/internal/services/models.js";
+import type {
+  QuarantineConfirmDTO,
+  QuarantineExecuteDTO,
+  QuarantineGroupDTO,
+  QuarantineItemDTO,
+  QuarantineListDTO,
+  QuarantineOpDTO,
+  QuarantinePlanDTO,
+  QuarantinePreviewDTO,
+  QuarantineSessionDTO,
+} from "../../bindings/github.com/HanoCode/CachePal/internal/services/models.js";
+import type {
+  PrivacyConfirmDTO,
+  PrivacyExecuteDTO,
+  PrivacyItemDTO,
+  PrivacyPermissionDTO,
+  PrivacyPlanDTO,
+  PrivacyScanDTO,
+  PrivacyUndoDTO,
+} from "../../bindings/github.com/HanoCode/CachePal/internal/services/models.js";
 import type {
   MachineInfo,
   Sample as SystemSample,
 } from "../../bindings/github.com/HanoCode/CachePal/internal/core/sysstatus/models.js";
+import * as CustomCleanupService from "../../bindings/github.com/HanoCode/CachePal/internal/services/customcleanupservice.js";
+import { WorkbenchService } from "../../bindings/github.com/HanoCode/CachePal/internal/services";
+import type {
+  CustomCleanupPreferencesDTO,
+  CustomCleanupRuleDTO,
+  CustomScanPrepareDTO,
+} from "../../bindings/github.com/HanoCode/CachePal/internal/services/models.js";
 
 /**
  * Service boundary — backed by the real Go TaskService over Wails. The frontend
@@ -86,6 +115,7 @@ function toScanSummary(dto: SummaryDTO): ScanSummary {
     })),
     reclaimableBytes: dto.reclaimableBytes,
     scannedAt: dto.scannedAt,
+    cancelled: dto.cancelled ?? false,
     history: [],
     coverage: dto.coverage
       ? {
@@ -133,6 +163,11 @@ export async function fetchScanSummary(): Promise<ScanSummary> {
   return toScanSummary(dto);
 }
 
+/** 中断进行中的主缓存扫描；返回是否有扫描被取消。 */
+export async function cancelScanSummary(): Promise<boolean> {
+  return TaskService.CancelScan() as unknown as Promise<boolean>;
+}
+
 /** 系统状态：与菜单栏弹窗共用同一份后端采样，界面不做二次计算。 */
 export async function fetchSystemSnapshot(): Promise<SystemSample> {
   return SystemStatusService.Snapshot();
@@ -169,6 +204,14 @@ export async function fetchOverview(): Promise<OverviewSnapshot> {
       freeBytes: dto.disk?.freeBytes ?? 0,
       reclaimableBytes: dto.disk?.reclaimableBytes ?? 0,
     },
+    disks: (dto.disks ?? []).map((d) => ({
+      name: d.name,
+      mountPoint: d.mountPoint,
+      totalBytes: d.totalBytes ?? 0,
+      availableBytes: d.availableBytes ?? 0,
+      usedBytes: d.usedBytes ?? 0,
+      system: d.system === true,
+    })),
     updatedAt: dto.updatedAt,
   };
 }
@@ -213,14 +256,14 @@ export type OptimizationItem = {
   id: string; category: string; risk: "standard" | "caution" | "high"; name: string;
   description: string; optimized: boolean; available: boolean; requiresRestart: boolean; requiresElevation: boolean;
 };
-export type OptimizationCatalog = { scanId: string; platform: string; scannedAt: number; items: OptimizationItem[] };
+export type OptimizationCatalog = { scanId: string; platform: string; scannedAt: number; cancelled?: boolean; items: OptimizationItem[] };
 export type OptimizationChange = { id: string; target: "optimized" | "default" };
 export type OptimizationPresetMode = "unchanged" | "smart" | "performance" | "privacy";
 export type OptimizationPreset = { mode: OptimizationPresetMode | "manual"; ids: string[] };
 
 export async function fetchSystemOptimization(): Promise<OptimizationCatalog> {
   const dto = await SystemOptimizationService.Scan();
-  return { scanId: dto.scanId, platform: dto.platform, scannedAt: dto.scannedAt, items: (dto.items ?? []).map((item) => ({
+  return { scanId: dto.scanId, platform: dto.platform, scannedAt: dto.scannedAt, cancelled: dto.cancelled ?? false, items: (dto.items ?? []).map((item) => ({
     id: item.id, category: item.category, risk: item.risk as OptimizationItem["risk"], name: item.name,
     description: item.description, optimized: item.optimized, available: item.available,
     requiresRestart: item.requiresRestart, requiresElevation: item.requiresElevation,
@@ -228,6 +271,11 @@ export async function fetchSystemOptimization(): Promise<OptimizationCatalog> {
 }
 
 /** 方案期望状态由后端计算（分类与基线语义在 core），前端只渲染草稿。 */
+/** 中断进行中的系统优化扫描。 */
+export async function cancelSystemOptimizationScan(): Promise<boolean> {
+  return SystemOptimizationService.CancelScan() as unknown as Promise<boolean>;
+}
+
 export async function fetchSystemOptimizationPreset(scanId: string, mode: OptimizationPresetMode): Promise<OptimizationPreset> {
   const dto = await SystemOptimizationService.Preset(scanId, mode);
   return { mode: (dto.mode as OptimizationPreset["mode"]) ?? mode, ids: dto.ids ?? [] };
@@ -257,6 +305,44 @@ export async function fetchRules(): Promise<RuleInfo[]> {
   }));
 }
 
+/** 本地累计的规则命中率（来自 GUI 扫描，不影响清理决策）。 */
+export interface RuleStat {
+  ruleId: string;
+  name?: string;
+  scans: number;
+  hits: number;
+  hitRate: number;
+  bytes: number;
+  items: number;
+  lastBytes: number;
+  lastHitAt?: string;
+}
+
+export interface RuleStatsReport {
+  generatedAt?: string;
+  totalScans: number;
+  rules: RuleStat[];
+}
+
+export async function fetchRuleStats(): Promise<RuleStatsReport> {
+  const rep = await TaskService.RuleStats();
+  return {
+    generatedAt: rep?.generatedAt ?? undefined,
+    totalScans: rep?.totalScans ?? 0,
+    rules: (rep?.rules ?? []).map((r) => ({
+      ruleId: r.ruleId,
+      name: r.name ?? undefined,
+      scans: r.scans,
+      hits: r.hits,
+      hitRate: r.hitRate,
+      bytes: r.bytes,
+      items: r.items,
+      lastBytes: r.lastBytes,
+      lastHitAt: r.lastHitAt ?? undefined,
+    })),
+  };
+}
+
 export async function fetchHistory(): Promise<CleanRecord[]> {
   const hist = (await TaskService.GetHistory()) ?? [];
   return hist.map((h) => ({
@@ -277,6 +363,21 @@ export async function fetchHistory(): Promise<CleanRecord[]> {
       note: r.note,
     })),
     undoable: h.undoable,
+    spaceReconcile: h.spaceReconcile
+      ? {
+          estimatedBytes: h.spaceReconcile.estimatedBytes,
+          actualBytes: h.spaceReconcile.actualBytes,
+          note: h.spaceReconcile.note ?? undefined,
+        }
+      : undefined,
+    snapshot: (h.snapshot ?? []).map((entry) => ({
+      ruleId: entry.ruleId ?? undefined,
+      originalPath: entry.originalPath,
+      trashedName: entry.trashedName ?? undefined,
+      sizeBytes: entry.sizeBytes,
+      movedAt: entry.movedAt ?? undefined,
+    })),
+    snapshotCount: h.snapshotCount ?? h.snapshot?.length ?? 0,
     // 后端 Source 覆盖五个模块；空值（旧记录）回填为深度清理。
     source: (["uninstall", "largefiles", "duplicates", "diskanalysis"].includes(h.source ?? "")
       ? h.source
@@ -450,7 +551,7 @@ export const defaultSettings: Settings = {
   customProtectedExts: [],
   linuxTrashBackend: "auto",
 
-  perfGate: true,
+  perfGate: false,
   gateMinFreeGBScan: 5,
   gateMinFreeGBClean: 2,
   gateMaxLoad: 4.0,
@@ -580,6 +681,11 @@ export async function listSkillOrigins(): Promise<SkillUpdate[]> {
 /** 检查技能更新。 */
 export async function checkSkillUpdates(): Promise<SkillUpdate[]> {
   return ((await SkillsService.CheckSkillUpdates()) ?? []) as unknown as SkillUpdate[];
+}
+
+/** 取消技能更新检查（取消后本次结果丢弃，保留上次列表）。 */
+export async function cancelSkillUpdateCheck(): Promise<boolean> {
+  return SkillsService.CancelSkillUpdateCheck() as unknown as Promise<boolean>;
 }
 
 /** 升级技能到其来源。 */
@@ -987,6 +1093,11 @@ export async function analyzeWinSxS(): Promise<SlimWinSxS> {
   return SlimService.AnalyzeWinSxS() as unknown as Promise<SlimWinSxS>;
 }
 
+/** 中断进行中的 WinSxS 只读分析（杀掉 DISM 分析进程），不更新结果。 */
+export async function cancelSlimAnalyze(): Promise<boolean> {
+  return SlimService.CancelWinSxSAnalyze() as unknown as Promise<boolean>;
+}
+
 /* ── 注册表清理（RegistryService，系统维护模块，仅 Windows）────────────────── */
 
 import {
@@ -1005,6 +1116,7 @@ export interface RegistryEntry {
 /** 扫描响应；denied=true 表示 sysmaintRegistry 未启用。 */
 export interface RegistryScan {
   denied: boolean;
+  cancelled?: boolean;
   entries: RegistryEntry[];
   truncated: boolean;
   totalCount: number;
@@ -1021,6 +1133,11 @@ export interface RegistryDelete {
 export async function scanRegistry(): Promise<RegistryScan> {
   const dto = (await RegistryService.Scan()) as unknown as RegistryScan;
   return { ...dto, entries: dto.entries ?? [] };
+}
+
+/** 中断进行中的注册表扫描。 */
+export async function cancelRegistryScan(): Promise<boolean> {
+  return RegistryService.CancelScan() as unknown as Promise<boolean>;
 }
 
 /** 删除勾选条目：备份先行（失败整批拒绝），.reg 备份登记台账。 */
@@ -1460,4 +1577,140 @@ export async function cancelAppUpdateScan(): Promise<boolean> {
 /** 更新应用；只传应用 ID，命令由后端在检查时固定。 */
 export async function upgradeApp(id: string): Promise<AppUpgradeResult> {
   return AppUpdatesService.Upgrade(id) as unknown as Promise<AppUpgradeResult>;
+}
+
+// ---- 会话隔离区（vibe-coding 设计 §2.1）：发现/聚合/确认清单/隔离/恢复/清除 ----
+
+export type {
+  QuarantineConfirmDTO,
+  QuarantineExecuteDTO,
+  QuarantineGroupDTO,
+  QuarantineItemDTO,
+  QuarantineListDTO,
+  QuarantineOpDTO,
+  QuarantinePlanDTO,
+  QuarantinePreviewDTO,
+  QuarantineSessionDTO,
+};
+export type {
+  PrivacyConfirmDTO,
+  PrivacyExecuteDTO,
+  PrivacyItemDTO,
+  PrivacyPermissionDTO,
+  PrivacyPlanDTO,
+  PrivacyScanDTO,
+  PrivacyUndoDTO,
+};
+
+/** 只读发现会话并聚合；prefixLen=0 只按项目分组。 */
+export async function fetchQuarantinePreview(prefixLen = 0): Promise<QuarantinePreviewDTO> {
+  return (await QuarantineService.Preview(prefixLen)) as QuarantinePreviewDTO;
+}
+
+/** 生成结构化清单（不移动任何文件）；retentionDays<=0 用默认 30 天。 */
+export async function prepareQuarantine(retentionDays = 0): Promise<QuarantinePlanDTO> {
+  return (await QuarantineService.Prepare(retentionDays)) as QuarantinePlanDTO;
+}
+
+/** 对清单中勾选的会话显式确认，拿到绑定 digest 与过期时间的 token。 */
+export async function confirmQuarantine(planId: string, sessionIds: string[]): Promise<QuarantineConfirmDTO> {
+  return (await QuarantineService.Confirm(planId, sessionIds)) as QuarantineConfirmDTO;
+}
+
+/** 只在有效确认下移动会话；digest 不符/过期整体拒绝。 */
+export async function executeQuarantine(c: QuarantineConfirmDTO): Promise<QuarantineExecuteDTO> {
+  return (await QuarantineService.Execute(c)) as QuarantineExecuteDTO;
+}
+
+/** 列出隔离区全部条目（含已恢复/已清除的审计记录）。 */
+export async function fetchQuarantineList(): Promise<QuarantineListDTO> {
+  return (await QuarantineService.List()) as QuarantineListDTO;
+}
+
+/** 恢复条目：后端校验 sha256 后移回原路径，冲突不覆盖。 */
+export async function restoreQuarantine(entryId: string): Promise<QuarantineOpDTO> {
+  return (await QuarantineService.Restore(entryId)) as QuarantineOpDTO;
+}
+
+/** 清除条目：mode=trash（默认，进回收站）或 permanent（需显式确认）。 */
+export async function purgeQuarantine(
+  entryId: string,
+  mode: "trash" | "permanent",
+  permanentConfirm: boolean,
+  force: boolean,
+): Promise<QuarantineOpDTO> {
+  return (await QuarantineService.Purge(entryId, mode, permanentConfirm, force)) as QuarantineOpDTO;
+}
+
+// ---- 隐私清理（vibe-coding 设计 §2.5）：扫描/清单/二次确认/回收站/撤销 ----
+
+export async function scanPrivacy(): Promise<PrivacyScanDTO> {
+  return (await PrivacyService.Scan()) as PrivacyScanDTO;
+}
+
+/** 中断进行中的隐私扫描。 */
+export async function cancelPrivacyScan(): Promise<boolean> {
+  return PrivacyService.CancelScan() as unknown as Promise<boolean>;
+}
+
+export async function preparePrivacy(scanId: string, ids: string[]): Promise<PrivacyPlanDTO> {
+  return (await PrivacyService.Prepare(scanId, ids)) as PrivacyPlanDTO;
+}
+
+export async function confirmPrivacy(
+  planId: string,
+  itemIds: string[],
+  secondConfirm: boolean,
+): Promise<PrivacyConfirmDTO> {
+  return (await PrivacyService.Confirm(planId, itemIds, secondConfirm)) as PrivacyConfirmDTO;
+}
+
+export async function executePrivacy(c: PrivacyConfirmDTO): Promise<PrivacyExecuteDTO> {
+  return (await PrivacyService.Execute(c)) as PrivacyExecuteDTO;
+}
+
+export async function undoPrivacy(taskId: string): Promise<PrivacyUndoDTO> {
+  return (await PrivacyService.Undo(taskId)) as PrivacyUndoDTO;
+}
+
+/* ── 自定义清理（规则持久化 + 按业务适配的扫描入口）────────────────────── */
+
+export type { CustomCleanupPreferencesDTO, CustomCleanupRuleDTO, CustomScanPrepareDTO };
+
+export async function loadCustomCleanupRules(): Promise<CustomCleanupPreferencesDTO> {
+  return CustomCleanupService.LoadPreferences();
+}
+
+export async function saveCustomCleanupRules(prefs: CustomCleanupPreferencesDTO): Promise<void> {
+  await CustomCleanupService.SavePreferences(prefs);
+}
+
+/** 校验规则并扫描出权威文件范围，返回 scanID；后续清理只能按 scanID 解析。 */
+export async function prepareCustomScan(prefs: CustomCleanupPreferencesDTO): Promise<CustomScanPrepareDTO> {
+  return CustomCleanupService.PrepareScan(prefs);
+}
+
+export async function scanCustomLargeFiles(scanId: string, prefs: CustomCleanupPreferencesDTO, minMB: number): Promise<string> {
+  return LargeFilesService.ScanCustom(scanId, prefs, minMB);
+}
+
+export async function scanCustomDuplicates(scanId: string, prefs: CustomCleanupPreferencesDTO, minKB: number): Promise<string> {
+  return DuplicatesService.ScanCustom(scanId, prefs, minKB);
+}
+
+export async function scanCustomDeepClean(scanId: string, prefs: CustomCleanupPreferencesDTO): Promise<ScanSummary> {
+  const dto = await TaskService.ScanCustom(scanId, prefs);
+  return toScanSummary(dto);
+}
+
+export async function projectsReportCustom(
+  scanId: string,
+  prefs: CustomCleanupPreferencesDTO,
+  minMB: number,
+): Promise<unknown> {
+  return WorkbenchService.ProjectsReportCustom(scanId, prefs, minMB);
+}
+
+export async function startCustomDiskScan(scanId: string, prefs: CustomCleanupPreferencesDTO): Promise<string> {
+  return DiskAnalysisService.StartScanCustom(scanId, prefs) as unknown as Promise<string>;
 }

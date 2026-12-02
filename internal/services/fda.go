@@ -3,6 +3,8 @@ package services
 import (
 	"os/exec"
 	"runtime"
+	"strconv"
+	"strings"
 
 	"github.com/HanoCode/CachePal/internal/core/fda"
 )
@@ -56,14 +58,42 @@ func (s *SettingsService) FDAStatus() FDADTO {
 // OpenPrivacySettings opens macOS System Settings → Privacy → Full Disk
 // Access. No-op (returns a message) on other platforms.
 func (s *SettingsService) OpenPrivacySettings() string {
-	if runtime.GOOS != "darwin" {
+	uri := fullDiskAccessSettingsURI()
+	if uri == "" {
 		return "仅在 macOS 上可用"
 	}
 	// Start, not Run: System Settings returns quickly but may exit non-zero.
-	cmd := exec.Command("open", "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")
+	cmd := exec.Command("open", uri)
 	if err := cmd.Start(); err != nil {
 		return err.Error()
 	}
 	go func() { _ = cmd.Wait() }()
 	return ""
+}
+
+// fullDiskAccessSettingsURI 返回固定、版本匹配的 macOS 完全磁盘访问设置页。
+// WebView 不接收任意 URL，只由后端映射到已知系统设置。
+func fullDiskAccessSettingsURI() string {
+	if runtime.GOOS != "darwin" {
+		return ""
+	}
+	// macOS 13 起安全与隐私偏好面板改为 Privacy & Security 设置扩展；
+	// Monterey 及更早版本仍需要旧 preference pane 才能落到同一页。
+	if major := macosMajorVersion(); major > 0 && major < 13 {
+		return "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"
+	}
+	return "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_AllFiles"
+}
+
+func macosMajorVersion() int {
+	out, err := exec.Command("sw_vers", "-productVersion").Output()
+	if err != nil {
+		return 0
+	}
+	major := strings.Split(strings.TrimSpace(string(out)), ".")[0]
+	n, err := strconv.Atoi(major)
+	if err != nil {
+		return 0
+	}
+	return n
 }

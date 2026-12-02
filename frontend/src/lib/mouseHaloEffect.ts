@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 
 // Halo effect configuration
 const HALO_CONFIG = {
@@ -12,19 +12,35 @@ const HALO_CONFIG = {
   color: "var(--accent)",
 };
 
-// Create the halo element and track positions
+/**
+ * Mouse halo / cursor glow effect.
+ *
+ * The hook only attaches listeners, creates the DOM node, and starts the
+ * animation frame loop when `enabled` is true. When disabled, all of those
+ * resources are released so the setting is genuinely off (no lingering glow,
+ * no background work).
+ */
 export function useMouseHalo(enabled: boolean) {
   // Track mouse position via ref (no re-renders on mousemove)
-  const mouse = useRef({ x: 0, y: 0 });
-
-  // Halo element ref
+  const mouse = useRef({ x: -HALO_CONFIG.size, y: -HALO_CONFIG.size });
   const halo = useRef<HTMLDivElement | null>(null);
+  const raf = useRef<number | null>(null);
 
-  // State to control visibility
-  const [showHalo, setShowHalo] = useState(false);
-
-  // Initialize halo element on mount
   useEffect(() => {
+    if (!enabled) {
+      // Fully tear down when disabled so the glow cannot be visible.
+      if (raf.current) {
+        cancelAnimationFrame(raf.current);
+        raf.current = null;
+      }
+      if (halo.current) {
+        halo.current.remove();
+        halo.current = null;
+      }
+      return;
+    }
+
+    // Create halo element
     const element = document.createElement("div");
     element.style.position = "fixed";
     element.style.pointerEvents = "none";
@@ -35,83 +51,43 @@ export function useMouseHalo(enabled: boolean) {
     element.style.background = `radial-gradient(circle, ${HALO_CONFIG.color} 0%, transparent 70%)`;
     element.style.opacity = String(HALO_CONFIG.opacity);
     element.style.transform = "translate(-50%, -50%)";
-    element.style.transition = "opacity 0.2s ease-out, transform 0.1s ease-out";
+    element.style.transition = "opacity 0.2s ease-out";
+    element.style.left = `${mouse.current.x}px`;
+    element.style.top = `${mouse.current.y}px`;
     document.body.appendChild(element);
     halo.current = element;
 
-    // Set initial visibility based on enabled prop
-    setShowHalo(enabled);
-
-    // Cleanup on unmount
-    return () => {
-      document.body.removeChild(element);
-    };
-  }, [enabled]);
-
-  // Track mouse movement via ref
-  useEffect(() => {
     const handleMouseMove = (e: MouseEvent) => {
       mouse.current = { x: e.clientX, y: e.clientY };
     };
-
     window.addEventListener("mousemove", handleMouseMove);
-    return () => window.removeEventListener("mousemove", handleMouseMove);
-  }, []);
 
-  // Smooth animation loop to update halo position
-  useEffect(() => {
-    // Immediately exit if halo is not shown
-    if (!showHalo) {
-      return;
-    }
+    let lastX = mouse.current.x;
+    let lastY = mouse.current.y;
 
-    let raf: number;
-    const updateHaloPosition = () => {
-      if (halo.current && showHalo) {
-        const targetX = mouse.current.x;
-        const targetY = mouse.current.y;
-
-        // Smoothly move towards target
-        const currentX = halo.current.getAttribute("data-x")
-          ? parseFloat(halo.current.getAttribute("data-x")!)
-          : targetX;
-        const currentY = halo.current.getAttribute("data-y")
-          ? parseFloat(halo.current.getAttribute("data-y")!)
-          : targetY;
-
-        const smoothedX = currentX + (targetX - currentX) * HALO_CONFIG.ease;
-        const smoothedY = currentY + (targetY - currentY) * HALO_CONFIG.ease;
-
-        halo.current.style.left = `${smoothedX}px`;
-        halo.current.style.top = `${smoothedY}px`;
-
-        // Store current position for next frame
-        halo.current.setAttribute("data-x", smoothedX.toString());
-        halo.current.setAttribute("data-y", smoothedY.toString());
-      }
-
-      if (showHalo) {
-        raf = requestAnimationFrame(updateHaloPosition);
-      }
+    const update = () => {
+      if (!halo.current) return;
+      const targetX = mouse.current.x;
+      const targetY = mouse.current.y;
+      const x = lastX + (targetX - lastX) * HALO_CONFIG.ease;
+      const y = lastY + (targetY - lastY) * HALO_CONFIG.ease;
+      lastX = x;
+      lastY = y;
+      halo.current.style.left = `${x}px`;
+      halo.current.style.top = `${y}px`;
+      raf.current = requestAnimationFrame(update);
     };
 
-    // Initial run only if halo is shown
-    if (showHalo) {
-      updateHaloPosition();
-    }
+    raf.current = requestAnimationFrame(update);
 
-    // Set up the animation loop - only runs when showHalo is true
-    const tick = () => {
-      if (!showHalo) return;
-      updateHaloPosition();
-      raf = requestAnimationFrame(tick);
-    };
-    raf = requestAnimationFrame(tick);
-
-    // Cleanup on dependency change (including when enabled becomes false)
     return () => {
-      cancelAnimationFrame(raf);
+      window.removeEventListener("mousemove", handleMouseMove);
+      if (raf.current) {
+        cancelAnimationFrame(raf.current);
+        raf.current = null;
+      }
+      element.remove();
+      halo.current = null;
     };
-    // Dependencies: showHalo and mouse - when either changes, effect re-runs
-  }, [showHalo, mouse]);
+  }, [enabled]);
 }

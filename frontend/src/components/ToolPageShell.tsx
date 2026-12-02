@@ -42,7 +42,7 @@ export function ToolPageShell({
 
       <div className="mx-5 my-4 flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-border bg-surface shadow-sm">
         {toolbar && <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-border px-4 py-2.5">{toolbar}</div>}
-        <div ref={bodyRef} className={`scroll-fade min-h-0 flex-1 overflow-auto ${divided ? "divide-y divide-border/70" : ""} ${bodyClassName}`}>
+        <div ref={bodyRef} className={`scroll-fade flex min-h-0 flex-1 flex-col overflow-auto [&>*]:shrink-0 ${divided ? "divide-y divide-border/70" : ""} ${bodyClassName}`}>
           {children}
         </div>
       </div>

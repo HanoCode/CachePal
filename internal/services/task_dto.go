@@ -105,6 +105,9 @@ type SummaryDTO struct {
 	Sources          []SourceDTO `json:"sources"`
 	ReclaimableBytes int64       `json:"reclaimableBytes"`
 	ScannedAt        string      `json:"scannedAt"`
+	// Cancelled 标记本次扫描被用户中断；此时其余字段为空，前端须丢弃结果、
+	// 保留上次扫描快照，不写历史。
+	Cancelled bool `json:"cancelled,omitempty"`
 	// Coverage is present only when the scan recorded exclusions. Old persisted
 	// results have no such field and deserialize to nil.
 	Coverage *ScanCoverageDTO `json:"coverage,omitempty"`
@@ -164,6 +167,13 @@ type HistoryDTO struct {
 	FailedCount    int            `json:"failedCount"`
 	Method         string         `json:"method"`
 	Results        []CleanItemDTO `json:"results"`
+	// SpaceReconcile persists the pre/post volume comparison, so the history
+	// page can show predicted vs actual even after a restart.
+	SpaceReconcile *SpaceReconcileDTO `json:"spaceReconcile,omitempty"`
+	// Snapshot and SnapshotCount are loaded from the on-disk undo ledger when
+	// history is read. They are not stored in the history file itself.
+	Snapshot      []CleanSnapshotEntryDTO `json:"snapshot,omitempty"`
+	SnapshotCount int                     `json:"snapshotCount,omitempty"`
 	// Undoable reports whether this run can still be reversed from the trash.
 	Undoable bool   `json:"undoable"`
 	Source   string `json:"source,omitempty"`

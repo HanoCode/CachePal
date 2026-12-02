@@ -41,6 +41,14 @@ interface SelectionStore {
   selectMany: (ids: string[]) => void;
   deselectMany: (ids: string[]) => void;
   selectRegenerable: (items: { id: string; regenerability: Regenerability }[]) => void;
+  /**
+   * 按目标空间勾选：只取可选且可安全再生的项，按大小降序累加到目标值。
+   * 返回是否选中了至少一项；不改变任何风险语义（selectable 仍由后端决定）。
+   */
+  selectForTarget: (
+    items: { id: string; bytes: number; selectable: boolean; regenerability: Regenerability }[],
+    targetBytes: number,
+  ) => boolean;
   /** 设置整条规则的勾选，并清除它的子项键。 */
   setRuleChecked: (ruleId: string, checked: boolean) => void;
   /**
@@ -100,6 +108,22 @@ export const useSelectionStore = create<SelectionStore>((set) => ({
         .forEach((i) => next.add(i.id));
       return { selected: next };
     }),
+
+  selectForTarget: (items, targetBytes) => {
+    // 只处理明确可选、且删除后能自动重建的项；sensitive/confirm 一律不自动勾选。
+    const candidates = items
+      .filter((i) => i.selectable && i.regenerability === "regenerable" && i.bytes > 0)
+      .sort((a, b) => b.bytes - a.bytes);
+    const next = new Set<string>();
+    let total = 0;
+    for (const item of candidates) {
+      if (total >= targetBytes) break;
+      next.add(item.id);
+      total += item.bytes;
+    }
+    set({ selected: next });
+    return next.size > 0;
+  },
 
   setRuleChecked: (ruleId, checked) =>
     set((s) => {

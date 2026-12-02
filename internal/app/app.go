@@ -86,24 +86,31 @@ func Run(assets embed.FS) {
 	// Settings 先构造并注入 TaskService：清理/扫描行为（删除方式、确认策略、
 	// 保留天数、自定义规则目录）由设置驱动，每次 Scan/Clean 读取最新值。
 	settingsSvc := &services.SettingsService{}
+	customCleanupSvc := &services.CustomCleanupService{}
 	uninstallSvc := &services.UninstallService{Settings: settingsSvc}
 	appUpdatesSvc := &services.AppUpdatesService{Settings: settingsSvc}
-	largeFilesSvc := &services.LargeFilesService{Settings: settingsSvc}
-	dupSvc := &services.DuplicatesService{Settings: settingsSvc}
-	taskSvc := &services.TaskService{Settings: settingsSvc, Uninstall: uninstallSvc, LargeFiles: largeFilesSvc, Duplicates: dupSvc}
+	largeFilesSvc := &services.LargeFilesService{Settings: settingsSvc, CustomCleanup: customCleanupSvc}
+	dupSvc := &services.DuplicatesService{Settings: settingsSvc, CustomCleanup: customCleanupSvc}
+	taskSvc := &services.TaskService{Settings: settingsSvc, Uninstall: uninstallSvc, LargeFiles: largeFilesSvc, Duplicates: dupSvc, CustomCleanup: customCleanupSvc}
 	skillsSvc := &services.SkillsService{Settings: settingsSvc}
 	aiAgentsSvc := &services.AIAgentsService{}
+	// 会话隔离区：发现/聚合/确认清单/隔离/恢复/清除闭环。
+	quarantineSvc := &services.QuarantineService{Settings: settingsSvc}
 	updateSvc := &services.UpdateService{Settings: settingsSvc}
 	processSvc := &services.ProcessService{Settings: settingsSvc}
 	startupSvc := &services.StartupService{Settings: settingsSvc}
 	slimSvc := &services.SlimService{Settings: settingsSvc}
 	registrySvc := &services.RegistryService{Settings: settingsSvc}
 	optimizationSvc := &services.SystemOptimizationService{Settings: settingsSvc}
-	diskSvc := &services.DiskAnalysisService{Settings: settingsSvc}
+	privacySvc := &services.PrivacyService{Settings: settingsSvc}
+	diskSvc := &services.DiskAnalysisService{Settings: settingsSvc, CustomCleanup: customCleanupSvc}
 	aiExplainSvc := services.NewAiExplainService(settingsSvc)
 	// 磁盘分析历史并入 TaskService.GetHistory 的统一「空间变化历史」时间线。
 	taskSvc.DiskAnalysis = diskSvc
 	statusSvc := services.NewSystemStatusService()
+	// WorkbenchService：GUI 的 AI 接入面板 / 项目页 / 归因卡片共用后端。
+	workbenchSvc := services.NewWorkbenchService()
+	workbenchSvc.CustomCleanup = customCleanupSvc
 	panelSvc := &PanelService{}
 
 	// 主窗口在下方创建；单实例回调需要引用它，故先声明。
@@ -118,9 +125,11 @@ func Run(assets embed.FS) {
 		Name:           "CachePal",
 		Description:    "CachePal — a desktop assistant built with Go and Wails3",
 		Services: []application.Service{
+			application.NewService(customCleanupSvc),
 			application.NewService(taskSvc),
 			application.NewService(skillsSvc),
 			application.NewService(aiAgentsSvc),
+			application.NewService(quarantineSvc),
 			application.NewService(processSvc),
 			application.NewService(startupSvc),
 			application.NewService(uninstallSvc),
@@ -130,9 +139,11 @@ func Run(assets embed.FS) {
 			application.NewService(slimSvc),
 			application.NewService(registrySvc),
 			application.NewService(optimizationSvc),
+			application.NewService(privacySvc),
 			application.NewService(diskSvc),
 			application.NewService(aiExplainSvc),
 			application.NewService(statusSvc),
+			application.NewService(workbenchSvc),
 			application.NewService(settingsSvc),
 			application.NewService(updateSvc),
 			application.NewService(panelSvc),

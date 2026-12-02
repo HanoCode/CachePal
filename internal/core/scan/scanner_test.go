@@ -130,6 +130,19 @@ func TestScanMeasuresAndRespectsSafety(t *testing.T) {
 	if !found {
 		t.Error("legit cache candidate missing from plan")
 	}
+
+	// Hit-rate stats use raw measurements before UI filters. The protected
+	// rule must never produce a measurement either.
+	measured := map[string]Measured{}
+	for _, m := range plan.Measured {
+		measured[m.RuleID] = m
+	}
+	if _, ok := measured["app-cache"]; !ok {
+		t.Error("legit cache missing from raw measurements")
+	}
+	if _, ok := measured["evil"]; ok {
+		t.Error("protected path leaked into raw measurements")
+	}
 }
 
 // TestContentsScanExcludesProtectedBasename is the end-to-end proof that the

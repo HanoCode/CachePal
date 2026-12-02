@@ -296,7 +296,9 @@ func (s *SettingsService) DefaultSettings() Settings {
 		CustomProtectedExts:  []string{},
 		LinuxTrashBackend:    "auto",
 
-		PerfGate:            true,
+		// 性能门禁默认关闭：由用户在「设置 → 性能」中主动开启。
+		// 关闭后扫描/清理不再因剩余磁盘、CPU 负载或内存不足被拦截。
+		PerfGate:            false,
 		GateMinFreeGBScan:   5,
 		GateMinFreeGBClean:  2,
 		GateMaxLoad:         4.0,
@@ -312,7 +314,7 @@ func (s *SettingsService) DefaultSettings() Settings {
 		PolicyMaxBytesMB:   0,
 		PolicyMaxSensitive: 0,
 
-		SettingsVersion: 2,
+		SettingsVersion: 3,
 	}
 }
 
@@ -345,7 +347,12 @@ func (s *SettingsService) LoadSettings() Settings {
 		rawVersion.SettingsVersion < 2 && equalStrings(rawVersion.ScanCategories, legacyScanCategories) {
 		merged.ScanCategories = append([]string{}, defaultScanCategories...)
 	}
-	merged.SettingsVersion = 2
+	// v2 → v3：性能门禁默认值由「开」改为「关」。旧文件里的 true 多半是
+	// 历史默认值而非用户主动选择，统一迁移到新默认；用户之后仍可手动开启。
+	if err := json.Unmarshal(raw, &rawVersion); err == nil && rawVersion.SettingsVersion < 3 {
+		merged.PerfGate = def.PerfGate
+	}
+	merged.SettingsVersion = 3
 	return merged
 }
 
@@ -368,8 +375,8 @@ func (s *SettingsService) SaveSettings(st Settings) string {
 	if s.path == "" {
 		return "settings path unavailable"
 	}
-	// 任何显式保存都视为 v2，避免用户主动全选后被再次迁移。
-	st.SettingsVersion = 2
+	// 任何显式保存都视为最新版，避免用户主动选择后被再次迁移。
+	st.SettingsVersion = 3
 	if err := os.MkdirAll(filepath.Dir(s.path), 0o755); err != nil {
 		return err.Error()
 	}

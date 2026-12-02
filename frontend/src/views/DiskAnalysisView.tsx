@@ -16,6 +16,8 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/Button";
 import { EmptyState } from "@/components/EmptyState";
+import { AnalysisIntro, ScanModeButton, type FileScanMode } from "@/components/FileScanIntro";
+import { CustomScanDialog } from "@/components/CustomScanDialog";
 import { Modal } from "@/components/Modal";
 import { PageShell } from "@/components/PageShell";
 import { formatBytes } from "@/lib/format";
@@ -26,6 +28,7 @@ import { useSettingsStore } from "@/stores/settingsStore";
 import { useToastStore } from "@/stores/toastStore";
 import {
   cancelDiskScan,
+  startCustomDiskScan,
   fetchDiskFolders,
   fetchDiskRemainder,
   fetchDiskVolumes,
@@ -72,6 +75,8 @@ export function DiskAnalysisView() {
   const [volumes, setVolumes] = useState<DiskVolume[]>([]);
   const [folders, setFolders] = useState<DiskFolders | null>(null);
   const [scopeOpen, setScopeOpen] = useState(false);
+  const [scanMode, setScanMode] = useState<FileScanMode>("standard");
+  const [customDialogOpen, setCustomDialogOpen] = useState(false);
   const [depth, setDepth] = useState(4);
   const [renderCount, setRenderCount] = useState(RENDER_BATCH);
   const [confirmTrash, setConfirmTrash] = useState<DiskEntry | null>(null);
@@ -126,6 +131,23 @@ export function DiskAnalysisView() {
       void store.startScan(root);
     },
     [store],
+  );
+
+  /** 三种扫描模式：默认主目录 / 打开范围选择器挑磁盘 / 自选文件夹。 */
+  const selectMode = useCallback(
+    (mode: FileScanMode) => {
+      setScanMode(mode);
+      if (mode === "standard") {
+        const home = store.scope || folders?.home || "";
+        store.setScope(home);
+        startScan(home);
+      } else if (mode === "volumes") {
+        setScopeOpen(true);
+      } else {
+        setCustomDialogOpen(true);
+      }
+    },
+    [folders, store, startScan],
   );
 
   const openRemainder = useCallback(
@@ -318,12 +340,25 @@ export function DiskAnalysisView() {
       {store.tab === "changes" ? (
         <ChangesTab />
       ) : store.phase === "idle" && !result ? (
-        <EmptyState
+        <AnalysisIntro
+          kind="disk"
           title={t("查看磁盘空间分布")}
           description={t("选择磁盘或文件夹开始分析，了解空间都去哪了、哪些可以安全清理")}
-          actionLabel={t("开始分析")}
-          onAction={() => startScan(store.scope || folders?.home || "")}
-          icon={PieChart}
+          action={
+            <ScanModeButton
+              mode={scanMode}
+              onSelect={selectMode}
+              onScan={() => (scanMode === "custom" ? setCustomDialogOpen(true) : startScan(store.scope || folders?.home || ""))}
+              t={t}
+              primaryLabel={t("开始分析")}
+              disabled={scanning}
+              descriptions={{
+                standard: "分析用户主目录的空间占用分布",
+                volumes: "选择磁盘或卷，查看空间都去哪了",
+                custom: "指定文件夹，查看空间分布与可清理项",
+              }}
+            />
+          }
         />
       ) : store.phase === "error" && !result ? (
         <EmptyState title={t("分析失败")} description={store.error ?? ""} actionLabel={t("重试")} onAction={() => startScan(store.scope)} icon={PieChart} />
@@ -484,6 +519,27 @@ export function DiskAnalysisView() {
           </div>
         </div>
       </Modal>
+      <CustomScanDialog
+        open={customDialogOpen}
+        onClose={() => setCustomDialogOpen(false)}
+        onScan={({ prefs, prepare }) => {
+          const root = (prepare.roots ?? [])[0] ?? "";
+          if (!root) {
+            showToast(t("规则没有匹配的扫描目录"), "info");
+            return;
+          }
+          void startCustomDiskScan(prepare.scanId, prefs).then((taskId) => {
+            if (!taskId) {
+              showToast(t("磁盘空间分析未启用"), "error");
+              return;
+            }
+            store.setScope(root);
+            void store.startScan(root, { taskId });
+            setRenderCount(RENDER_BATCH);
+          });
+        }}
+        t={t}
+      />
     </PageShell>
   );
 }
@@ -552,12 +608,15 @@ function ChangesTab() {
 
   if (snapshots.length < 2) {
     return (
-      <EmptyState
+      <AnalysisIntro
+        kind="changes"
         title={t("暂无可对比的快照")}
         description={t("每次分析会自动保存快照；对同一路径至少分析两次后，可在此对比空间变化")}
-        actionLabel={t("知道了")}
-        onAction={() => showToast(t("先在「空间分布」完成两次分析"), "info")}
-        icon={History}
+        action={
+          <Button variant="primary" onClick={() => showToast(t("先在「空间分布」完成两次分析"), "info")}>
+            {t("知道了")}
+          </Button>
+        }
       />
     );
   }

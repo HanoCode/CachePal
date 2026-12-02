@@ -4,7 +4,8 @@ import { Events } from "@wailsio/runtime";
 import { Button } from "@/components/Button";
 import { EmptyState } from "@/components/EmptyState";
 import { FileScanIntro, ScanLocationPicker, type FileScanMode } from "@/components/FileScanIntro";
-import { CustomScanDialog, VolumeScanDialog } from "@/components/FileScanModeDialogs";
+import { VolumeScanDialog } from "@/components/FileScanModeDialogs";
+import { CustomScanDialog } from "@/components/CustomScanDialog";
 import { Modal } from "@/components/Modal";
 import { Select } from "@/components/controls";
 import { OperationResultDetails, type OperationResultEntry } from "@/components/OperationResultDetails";
@@ -20,6 +21,7 @@ import {
   deleteLargeFiles,
   filterLargeFiles,
   scanLargeFiles,
+  scanCustomLargeFiles,
   selectScanFolder,
   undoLargeFiles,
   type FileCleanProgress,
@@ -115,7 +117,7 @@ export function LargeFilesView() {
   }, []);
 
   const startScan = useCallback(
-    (opts?: { roots?: string[]; minMB?: number; mode?: FileScanMode }) => {
+    (opts?: { roots?: string[]; minMB?: number; mode?: FileScanMode; taskPromise?: Promise<string> }) => {
       const scanRoots = opts?.roots ?? roots;
       const threshold = opts?.minMB ?? minMB;
       const nextMode = opts?.mode ?? scanMode;
@@ -123,7 +125,7 @@ export function LargeFilesView() {
       const effectiveRoots = scanRoots.length > 0 ? scanRoots : ["/"];
       setScanMode(nextMode);
       setRoots(scanRoots);
-      void scanLargeFiles(effectiveRoots, threshold, "full").then((taskId) => {
+      void (opts?.taskPromise ?? scanLargeFiles(effectiveRoots, threshold, "full")).then((taskId) => {
         if (!taskId) {
           showToast(t("大文件清理未启用"), "error");
           return;
@@ -279,8 +281,8 @@ export function LargeFilesView() {
               t={t}
             />
           </div>
-        ) : phase === "done" ? (
-          <Button variant="secondary" icon={RefreshCw} onClick={() => startScan()}>
+        ) : phase === "done" && entries.length > 0 ? (
+          <Button variant="primary" icon={RefreshCw} onClick={() => startScan()}>
             {t("重新扫描")}
           </Button>
         ) : null
@@ -318,7 +320,7 @@ export function LargeFilesView() {
           kind="large"
           title={t("查找大文件")}
           description={t("扫描所选位置中大小不低于 {size} 的文件", { size: sizeLabel(minMB) })}
-          onScan={() => startScan()}
+          onScan={() => (scanMode === "custom" ? setCustomDialogOpen(true) : startScan())}
           scanMode={scanMode}
           onSelectMode={selectMode}
           t={t}
@@ -552,16 +554,14 @@ export function LargeFilesView() {
       <CustomScanDialog
         open={customDialogOpen}
         onClose={() => setCustomDialogOpen(false)}
-        roots={roots}
-        threshold={minMB}
-        presets={MIN_MB_PRESETS}
-        unit="MB"
-        onThresholdChange={changeThreshold}
-        onAddRoot={() => void addFolder()}
-        onRemoveRoot={removeFolder}
-        onConfirm={() => {
-          setCustomDialogOpen(false);
-          startScan({ roots, minMB, mode: "custom" });
+        onScan={({ prefs, prepare }) => {
+          const scanRoots = prepare.roots ?? [];
+          startScan({
+            mode: "custom",
+            roots: scanRoots,
+            minMB,
+            taskPromise: scanCustomLargeFiles(prepare.scanId, prefs, minMB),
+          });
         }}
         t={t}
       />

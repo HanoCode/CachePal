@@ -27,6 +27,9 @@ protected = [
   # Session archive cold storage (design-baseline §6): never scan/clean the
   # archived transcripts, or a later scan would destroy the archive.
   "~/.cachepal/histories_archived",
+  # 会话隔离区（vibe-coding 设计 §2.1）：隔离中的会话同样是高价值数据，
+  # 绝不能被普通扫描/清理再次命中。
+  "~/.cachepal/quarantine",
 ]
 
 [large_scan]

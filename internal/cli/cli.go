@@ -21,13 +21,13 @@ import (
 	"time"
 
 	"github.com/HanoCode/CachePal/internal/core/clean"
+	coreengine "github.com/HanoCode/CachePal/internal/core/engine"
 	"github.com/HanoCode/CachePal/internal/core/guard"
 	"github.com/HanoCode/CachePal/internal/core/identity"
 	"github.com/HanoCode/CachePal/internal/core/rule"
 	"github.com/HanoCode/CachePal/internal/core/safety"
 	"github.com/HanoCode/CachePal/internal/core/scan"
 	"github.com/HanoCode/CachePal/internal/core/skills"
-	"github.com/HanoCode/CachePal/internal/core/trash"
 )
 
 // Version 由构建时设定（-ldflags "-X ...cli.Version=..."）。
@@ -57,6 +57,14 @@ func Main(args []string) int {
 		return cmdDupes(args[1:])
 	case "schema":
 		return cmdSchema()
+	case "mcp":
+		return cmdMCP(args[1:])
+	case "projects":
+		return cmdProjects(args[1:])
+	case "attribution":
+		return cmdAttribution(args[1:])
+	case "rules":
+		return cmdRules(args[1:])
 	case "version":
 		fmt.Println("CachePal " + Version)
 		return 0
@@ -81,6 +89,14 @@ Usage:
   cachepal skills trash --paths p1,p2 --yes  把技能移入系统回收站（--yes 才真正执行）
   cachepal large-files [--roots a,b] [--min-mb 100]  只读扫描大文件（≥50MB 硬下限）
   cachepal dupes [--roots a,b] [--min-kb 200]  只读检测重复文件（两段哈希，只报告不删除）
+  cachepal mcp                    在 stdio 上运行 MCP server（供 AI agent 调用）
+  cachepal mcp config [--client claude|codex|cursor|all]  打印客户端接入配置（不写文件）
+  cachepal projects [--roots a,b] [--min-mb 50]  按项目汇总构建缓存，附 git 状态（只读）
+  cachepal projects purge [--only p1,p2] [--include-review] [--yes]  清理合格项目的缓存
+  cachepal attribution [--scope a,b]  空间归因账本：已用 / 可清理 / 受保护 / 未归因（只读）
+  cachepal rules list [--risk safe] [--category agent]  列出规则目录（只读）
+  cachepal rules lint [--strict]  规则体检：路径失效 / 无可执行目标 / 结构问题（只读）
+  cachepal rules stats [--top N]  本地规则命中率（只读，来自 GUI 扫描统计）
   cachepal schema                 输出命令面 schema
   cachepal version
 
@@ -98,18 +114,16 @@ type engine struct {
 }
 
 func newEngine() (*engine, error) {
-	reg, err := rule.LoadBuiltin()
+	// 装配逻辑下沉到 core/engine，供 CLI / MCP 等无头入口共用同一套闸门链。
+	e, err := coreengine.New("")
 	if err != nil {
-		return nil, fmt.Errorf("加载内置规则: %w", err)
+		return nil, err
 	}
-	home, _ := os.UserHomeDir()
-	policy := safety.NewPolicy(home, reg.Protected, nil, nil, false)
-	g := guard.New(guard.Config{})
 	return &engine{
-		reg:      reg,
-		policy:   policy,
-		executor: clean.NewLocalWithVetoer(policy, trash.New(), g),
-		guard:    g,
+		reg:      e.Reg,
+		policy:   e.Policy,
+		executor: e.Executor,
+		guard:    e.Guard,
 	}, nil
 }
 
@@ -256,6 +270,14 @@ func cmdSchema() int {
 			{"name": "skills trash", "args": []string{"--paths <路径，逗号分隔>", "--yes"}, "desc": "把技能移入系统回收站；缺省 dry-run；只接受技能清单中的条目"},
 			{"name": "large-files", "args": []string{"--roots <目录，逗号分隔>", "--min-mb <MB>", "--limit <条数>"}, "desc": "只读扫描大文件（遍历保留 ≥50MB 候选，阈值重过滤不重扫）；范围缺省读取设置 largeFilesRoots"},
 			{"name": "dupes", "args": []string{"--roots <目录，逗号分隔>", "--min-kb <KB>"}, "desc": "只读检测重复文件（大小分组→硬链接去重→采样→全量 sha256，按保留一份可释放量排序）；范围缺省读取设置 duplicateFilesRoots"},
+			{"name": "mcp", "args": []string{}, "desc": "在 stdio 上运行 MCP server；暴露 scan/plan/explain/clean/rules/history 六个工具，clean 受 planToken 与既有 risk/trash 闸门约束"},
+			{"name": "mcp config", "args": []string{"--client <claude|codex|cursor|all>"}, "desc": "打印 MCP 客户端接入配置片段（只读，不修改用户配置文件）"},
+			{"name": "projects", "args": []string{"--roots <目录，逗号分隔>", "--min-mb <MB>"}, "desc": "按项目汇总构建缓存并附 git 状态（dirty/未推送/闲置天数），verdict 为 clean|review|blocked；只读"},
+			{"name": "projects purge", "args": []string{"--roots <目录，逗号分隔>", "--only <项目根，逗号分隔>", "--include-review", "--yes"}, "desc": "清理 verdict=clean 的项目缓存；缺省 dry-run；--include-review 才处理有未提交/未推送/近期活跃的项目；verdict=blocked 永不清"},
+			{"name": "attribution", "args": []string{"--scope <盘符或目录，逗号分隔>"}, "desc": "空间归因账本：卷总量/已用/可用，已归因（含不可清理项）、可清理、未归因与覆盖率；只读"},
+			{"name": "rules list", "args": []string{"--risk <等级>", "--category <大类>", "--all"}, "desc": "列出内置规则（id/风险/类型/分类/是否可再生），默认只列当前平台适用项"},
+			{"name": "rules lint", "args": []string{"--home <目录>", "--strict"}, "desc": "规则体检：路径字面前缀是否存在、是否有可执行目标、重复 id/缺 impact/exclude 覆盖全部；--strict 在存在 error 时返回 6"},
+			{"name": "rules stats", "args": []string{"--top <N>", "--all"}, "desc": "读取本地累计规则命中率（scans/hits/hitRate/bytes/lastHitAt），不触发扫描"},
 			{"name": "schema", "args": []string{}, "desc": "输出本 schema"},
 		},
 	})

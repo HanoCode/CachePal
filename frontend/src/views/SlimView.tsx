@@ -1,15 +1,17 @@
 import { useCallback, useEffect, useState } from "react";
-import { CheckCircle2, Copy, Loader2, RefreshCw, Sparkles } from "lucide-react";
+import { CheckCircle2, Copy, Loader2, RefreshCw, Sparkles, X } from "lucide-react";
 import { Button } from "@/components/Button";
 import { EmptyState } from "@/components/EmptyState";
 import { Drawer } from "@/components/Drawer";
-import { ToolPageShell, toolEmptyClass, toolIconClass, toolRowClass } from "@/components/ToolPageShell";
+import { ToolEmptyState } from "@/components/FileScanIntro";
+import { ToolPageShell, toolIconClass, toolRowClass } from "@/components/ToolPageShell";
+import { ScanState } from "@/components/ScanState";
 import { formatBytes } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useToastStore } from "@/stores/toastStore";
 import { Events } from "@wailsio/runtime";
-import { fetchSlimItems, analyzeWinSxS, type SlimItem, type SlimWinSxS } from "@/services/api";
+import { fetchSlimItems, analyzeWinSxS, cancelSlimAnalyze, type SlimItem, type SlimWinSxS } from "@/services/api";
 
 /**
  * 系统瘦身页（系统维护模块 M5，仅 Windows；docs/sysmaint-design.md §3.6）。
@@ -96,6 +98,15 @@ export function SlimView() {
     }
   }, [showToast]);
 
+  // 取消 WinSxS 分析：后端杀掉 DISM 只读分析进程且不推结果，前端复位分析中状态。
+  const cancelAnalyze = useCallback(() => {
+    void cancelSlimAnalyze().finally(() => {
+      setReanalyzing(false);
+      setItems((prev) => prev.map((it) => (it.id === "winsxs" ? { ...it, analyzing: false } : it)));
+      showToast(tt("分析已取消"), "info");
+    });
+  }, [showToast, tt]);
+
   if (!enabled) {
     return (
       <EmptyState
@@ -121,21 +132,21 @@ export function SlimView() {
   return <>
     <ToolPageShell
       title={tt("系统瘦身")}
-      subtitle={loading ? tt("正在测量…") : tt("只测量与引导 · 官方命令由你自行执行")}
+      subtitle={loading ? <ScanState tone="inline" title={tt("正在测量…")} /> : tt("只测量与引导 · 官方命令由你自行执行")}
       actions={<>
         {loading && (
           <div className="flex items-center gap-1.5 text-xs text-text-muted" aria-hidden="true">
             <span className="loading-dot">.</span><span className="loading-dot">.</span><span className="loading-dot">.</span>
           </div>
         )}
-        <Button variant="secondary" icon={RefreshCw} size="sm" spinning={loading} disabled={loading} onClick={() => void load()}>{tt("重新测量")}</Button>
+        {(loading || items.length > 0) && <Button variant="primary" icon={RefreshCw} size="sm" spinning={loading} disabled={loading} onClick={() => void load()}>{tt("重新测量")}</Button>}
       </>}
       footer={<>
         <span className="text-xs text-text-muted">{tt("共 {n} 项测量结果", { n: items.length })}</span>
         <span className="hidden text-xs text-text-muted sm:inline">{tt("CachePal 不会代为执行任何命令")}</span>
       </>}
     >
-      {loading && <div className="flex items-center justify-center py-20 text-sm text-text-muted"><Loader2 size={16} className="mr-2 animate-spin" />{tt("正在测量…")}</div>}
+      {loading && <ScanState title={tt("正在测量可瘦身空间")} description={tt("只测量，不执行任何命令")} rows={4} />}
       {!loading && items.map((item) => (
         <div key={item.id} className={toolRowClass}>
           <button type="button" onClick={() => setDetail(item)} className="flex min-w-0 flex-1 items-center gap-3 text-left">
@@ -153,21 +164,32 @@ export function SlimView() {
             </span>
           </button>
           {item.id === "winsxs" && (
-            <Button
-              variant="secondary"
-              size="sm"
-              icon={RefreshCw}
-              spinning={reanalyzing || item.analyzing}
-              disabled={reanalyzing || item.analyzing}
-              onClick={() => void reanalyzeWinSxS()}
-            >
-              {tt("重新分析")}
-            </Button>
+            <>
+              {(reanalyzing || item.analyzing) && (
+                <Button variant="secondary" size="sm" icon={X} onClick={cancelAnalyze}>{tt("取消分析")}</Button>
+              )}
+              <Button
+                variant="secondary"
+                size="sm"
+                icon={RefreshCw}
+                spinning={reanalyzing || item.analyzing}
+                disabled={reanalyzing || item.analyzing}
+                onClick={() => void reanalyzeWinSxS()}
+              >
+                {tt("重新分析")}
+              </Button>
+            </>
           )}
           {item.guide && <Button variant="secondary" size="sm" icon={Copy} onClick={() => copyGuide(item)}>{tt("复制命令")}</Button>}
         </div>
       ))}
-      {!loading && items.length === 0 && <div className={toolEmptyClass()}>{tt("系统瘦身仅支持 Windows")}</div>}
+      {!loading && items.length === 0 && (
+        <ToolEmptyState
+          title={tt("系统瘦身仅支持 Windows")}
+          description={tt("此功能用于测量休眠文件、页面文件与 WinSxS 组件存储，目前仅在 Windows 上可用。")}
+          action={<Button variant="primary" icon={RefreshCw} onClick={() => void load()}>{tt("重新测量")}</Button>}
+        />
+      )}
     </ToolPageShell>
     <Drawer open={detail !== null} onClose={() => setDetail(null)} title={tt("瘦身项详情")}>
       {detail && <div className="space-y-5"><div><h2 className="text-lg font-semibold">{detail.name}</h2><p className="mt-1 text-sm text-text-muted">{detail.description}</p></div><div className="rounded-lg bg-surface-2 px-3 py-3 text-sm text-text-secondary">{detail.statusText}</div>{detail.warning && <div className="rounded-lg bg-redownload-soft px-3 py-3 text-sm text-redownload">{tt("注意：{w}", { w: detail.warning })}</div>}<div><h3 className="mb-2 text-xs font-medium text-text-muted">{tt("官方命令")}</h3><code className="block break-all rounded-lg bg-surface-2 px-3 py-3 text-xs text-text-secondary">{detail.guide || tt("暂无官方命令")}</code></div></div>}

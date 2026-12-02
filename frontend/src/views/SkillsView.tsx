@@ -14,6 +14,7 @@ import {
   ChevronRight,
   Undo2,
   ArrowUpToLine,
+  X,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { SkillInfo, SkillIssue, SkillTrashResult, SkillUpdate } from "@/services/types";
@@ -24,6 +25,7 @@ import {
   undoSkillTrash,
   openPath,
   checkSkillUpdates,
+  cancelSkillUpdateCheck,
   upgradeSkills,
 } from "@/services/api";
 import { useToastStore } from "@/stores/toastStore";
@@ -32,7 +34,9 @@ import { Button } from "@/components/Button";
 import { Drawer } from "@/components/Drawer";
 import { Modal } from "@/components/Modal";
 import { EmptyState } from "@/components/EmptyState";
-import { ToolPageShell, toolEmptyClass, toolRowClass } from "@/components/ToolPageShell";
+import { ToolEmptyState } from "@/components/FileScanIntro";
+import { ToolPageShell, toolRowClass } from "@/components/ToolPageShell";
+import { ScanState } from "@/components/ScanState";
 import { Select } from "@/components/controls";
 import { SkillCatalogButton } from "@/components/SkillCatalogModal";
 import { SkillHistoryButton } from "@/components/SkillHistoryModal";
@@ -267,6 +271,7 @@ export function SkillsView() {
   // 更新检查：path → 状态；upgradeAsk 控制升级确认弹窗。
   const [updates, setUpdates] = useState<Record<string, SkillUpdate>>({});
   const [checking, setChecking] = useState(false);
+  const checkCancelled = useRef(false);
   const [upgradeAsk, setUpgradeAsk] = useState(false);
   const [upgrading, setUpgrading] = useState(false);
 
@@ -342,9 +347,11 @@ export function SkillsView() {
   // 检查更新：对比各技能来源的上游 tree 哈希，结果缓存在本页内。
   // silent=true 用于自动检查：全部已是最新时不弹提示，只靠行内徽章表达。
   const runCheck = async (silent = false) => {
+    checkCancelled.current = false;
     setChecking(true);
     try {
       const found = await checkSkillUpdates();
+      if (checkCancelled.current) return; // 用户中断：丢弃本次结果，保留上次列表
       const map: Record<string, SkillUpdate> = {};
       for (const u of found) map[u.path] = u;
       setUpdates(map);
@@ -355,10 +362,17 @@ export function SkillsView() {
         showToast(tt("所有技能均已是最新"), "info");
       }
     } catch (e) {
-      showToast(e instanceof Error ? e.message : String(e), "error");
+      if (!checkCancelled.current) showToast(e instanceof Error ? e.message : String(e), "error");
     } finally {
       setChecking(false);
     }
+  };
+
+  const doCancelCheck = () => {
+    checkCancelled.current = true;
+    void cancelSkillUpdateCheck();
+    setChecking(false); // 立即回到 idle，不等待后端 goroutine 结束
+    showToast(tt("检查已取消"), "info");
   };
 
   // 自动检查更新（设置开关，默认开）：清单就绪后静默检查一次。
@@ -420,7 +434,7 @@ export function SkillsView() {
     <ToolPageShell
       title={tt("技能")}
       subtitle={loading
-        ? tt("正在扫描技能目录…")
+        ? <ScanState tone="inline" title={tt("正在扫描技能目录…")} />
         : tt("{n} 个技能 · 共 {size}（软链不计入）", { n: skills.length, size: formatBytes(totalBytes) })}
       actions={<>
         {lastResult?.undoable && (
@@ -430,6 +444,9 @@ export function SkillsView() {
         )}
         <SkillCatalogButton disabled={loading} onChanged={() => load()} />
         <SkillHistoryButton onChanged={() => load()} />
+        {checking && (
+          <Button variant="secondary" icon={X} size="sm" onClick={doCancelCheck}>{tt("取消检查")}</Button>
+        )}
         <Button
           variant="secondary"
           icon={RefreshCw}
@@ -445,9 +462,11 @@ export function SkillsView() {
             {tt("升级 ({n})", { n: upgradable.length })}
           </Button>
         )}
-        <Button variant="secondary" icon={RefreshCw} size="sm" disabled={loading} onClick={() => void load()}>
-          {tt("重新扫描")}
-        </Button>
+        {(loading || skills.length > 0) && (
+          <Button variant="primary" icon={RefreshCw} size="sm" disabled={loading} onClick={() => void load()}>
+            {tt("重新扫描")}
+          </Button>
+        )}
       </>}
       toolbar={<div className="flex w-full items-center justify-between gap-3">
         <label className="flex w-fit cursor-pointer items-center gap-2 text-xs text-text-secondary">
@@ -485,14 +504,14 @@ export function SkillsView() {
         </div>
       </>}
     >
-      {loading && !list ? (
-        <div className={toolEmptyClass()}>{tt("正在扫描技能目录…")}</div>
+      {loading ? (
+        <ScanState title={tt("正在扫描技能目录")} description={tt("读取各 AI 工具的技能与版本信息")} rows={5} />
       ) : skills.length === 0 ? (
-        <div className={toolEmptyClass()}>
-          <Blocks size={20} className="mx-auto mb-2 text-text-muted" />
-          <div>{tt("没有找到技能")}</div>
-          <div className="mt-1 text-xs text-text-muted">{tt("扫描目录可在设置的「AI 工具」分区调整")}</div>
-        </div>
+        <ToolEmptyState
+          title={tt("没有找到技能")}
+          description={tt("扫描目录可在设置的「AI 工具」分区调整")}
+          action={<Button variant="primary" icon={RefreshCw} onClick={() => void load()}>{tt("重新扫描")}</Button>}
+        />
       ) : (
         pageSkills.map((s) => (
           <SkillRow

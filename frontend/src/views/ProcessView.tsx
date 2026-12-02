@@ -5,6 +5,7 @@ import { EmptyState } from "@/components/EmptyState";
 import { Drawer } from "@/components/Drawer";
 import { Modal } from "@/components/Modal";
 import { ToolPageShell } from "@/components/ToolPageShell";
+import { ScanState } from "@/components/ScanState";
 import { formatBytes } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { useSettingsStore } from "@/stores/settingsStore";
@@ -130,7 +131,7 @@ export function ProcessView() {
   return <>
     <ToolPageShell
       title={tt("进程")}
-      subtitle={loading ? tt("正在读取进程清单…") : tt("共 {n} 个进程 · 仅可结束当前用户的进程", { n: total })}
+      subtitle={loading ? <ScanState tone="inline" title={tt("正在读取进程清单…")} /> : tt("共 {n} 个进程 · 仅可结束当前用户的进程", { n: total })}
       divided={false}
       actions={<>
         <label className="flex h-[var(--control-h)] w-56 items-center gap-2 rounded-lg border border-border bg-surface-2 px-2.5 text-text-muted focus-within:border-accent">
@@ -154,6 +155,9 @@ export function ProcessView() {
         </div>
       </>}
     >
+      {loading && items.length === 0 ? (
+        <ScanState title={tt("正在读取进程清单")} description={tt("只读取当前用户的进程信息")} rows={8} />
+      ) : (
       <table className="w-full text-sm">
         <thead>
           <tr className="border-b border-border text-left text-xs text-text-muted">
@@ -209,6 +213,7 @@ export function ProcessView() {
           )}
         </tbody>
       </table>
+      )}
     </ToolPageShell>
     {/* agent 进程二次确认：guard 名单命中的进程在真实结束前必须过这一层。 */}
     <Modal open={pending !== null} onClose={() => setPending(null)} label={tt("确认结束进程")}>

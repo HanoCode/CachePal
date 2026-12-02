@@ -2,8 +2,9 @@ import { t } from "@/lib/i18n";
 import { create } from "zustand";
 import { Events } from "@wailsio/runtime";
 import type { AgentStats, DiskInfo, ScanState, ScanSummary } from "@/services/types";
-import { fetchAgents, fetchDisk, fetchLastScan, fetchScanSummary } from "@/services/api";
+import { cancelScanSummary, fetchAgents, fetchDisk, fetchLastScan, fetchScanSummary } from "@/services/api";
 import { openPrivacySettings } from "@/services/api";
+import { showToast } from "@/stores/toastStore";
 
 /**
  * Mirrors the backend task state machine (§6). The backend TaskService is the
@@ -39,6 +40,10 @@ interface ScanStore {
   openPermissionSettings: () => Promise<void>;
 
   startScan: () => Promise<void>;
+  /** 中断进行中的扫描；结果丢弃，保留上一次扫描快照。 */
+  cancelScan: () => Promise<void>;
+  /** 自定义规则扫描完成后直接应用后端返回的摘要（扫描已在后端完成）。 */
+  setSummary: (summary: ScanSummary) => void;
   /** 启动时读取持久化结果并回填；扫描中/已有结果时不覆盖。 */
   loadLastScan: () => Promise<void>;
   /** 强制从持久化快照恢复上次扫描结果（深度清理页「上次扫描」历史入口）。 */
@@ -75,6 +80,10 @@ export const useScanStore = create<ScanStore>((set, get) => ({
       // 文件缺失/损坏时保持空态，不影响本次启动。
     }
   },
+
+  setSummary: (summary) => set({
+    summary, state: "done", progress: null, error: null, background: false, startedAt: Date.now(),
+  }),
 
   /** 深度清理页历史入口：从持久化快照恢复上次扫描结果，强制覆盖当前状态。 */
   restoreLastScan: async () => {
@@ -128,6 +137,12 @@ export const useScanStore = create<ScanStore>((set, get) => ({
         fetchScanSummary(),
         fetchAgents().catch(() => null),
       ]);
+      // 用户中断：后端未落盘/未写历史，这里保留上次 summary 并回到空闲态。
+      if (summary?.cancelled) {
+        set({ state: "idle", progress: null, background: false, startedAt: null, error: null });
+        showToast(t("扫描已取消"), "info");
+        return;
+      }
       if (!summary || summary.sources.length === 0) {
         // A failed scan now rejects above, so reaching here means a real,
         // successful scan that simply found no cache — show the honest empty state.
@@ -151,6 +166,10 @@ export const useScanStore = create<ScanStore>((set, get) => ({
         permissionPaths: 0,
       });
     }
+  },
+
+  cancelScan: async () => {
+    await cancelScanSummary();
   },
 
   loadAgents: async () => {

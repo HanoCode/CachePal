@@ -95,8 +95,46 @@ func TestLoadSettingsMigratesLegacyCategories(t *testing.T) {
 	if !reflect.DeepEqual(got.ScanCategories, defaultScanCategories) {
 		t.Errorf("legacy categories = %v, want default %v", got.ScanCategories, defaultScanCategories)
 	}
-	if got.SettingsVersion != 2 {
-		t.Errorf("SettingsVersion = %d, want 2", got.SettingsVersion)
+	if got.SettingsVersion != 3 {
+		t.Errorf("SettingsVersion = %d, want 3", got.SettingsVersion)
+	}
+}
+
+// TestPerfGateDefaultsOff confirms the performance gate is opt-in: a fresh
+// install must not block scans or cleans on resource pressure.
+func TestPerfGateDefaultsOff(t *testing.T) {
+	s := newTestSettings(t)
+	if def := s.DefaultSettings(); def.PerfGate {
+		t.Errorf("DefaultSettings().PerfGate = true, want false")
+	}
+	if got := s.LoadSettings(); got.PerfGate {
+		t.Errorf("LoadSettings() with no file: PerfGate = true, want false")
+	}
+}
+
+// TestLoadSettingsMigratesPerfGate confirms a v2 file that carried the old
+// "gate on" default is migrated to off, while an explicit v3 opt-in survives.
+func TestLoadSettingsMigratesPerfGate(t *testing.T) {
+	s := newTestSettings(t)
+	if err := os.MkdirAll(filepath.Dir(s.path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(map[string]any{"settingsVersion": 2, "perfGate": true})
+	if err := os.WriteFile(s.path, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.LoadSettings(); got.PerfGate {
+		t.Errorf("v2 perfGate = true, want migrated to false")
+	}
+
+	// 用户在新版本里主动开启后，必须原样保留。
+	opted := s.DefaultSettings()
+	opted.PerfGate = true
+	if msg := s.SaveSettings(opted); msg != "" {
+		t.Fatalf("SaveSettings: %s", msg)
+	}
+	if got := s.LoadSettings(); !got.PerfGate {
+		t.Errorf("explicit v3 opt-in lost: perfGate = false, want true")
 	}
 }
 

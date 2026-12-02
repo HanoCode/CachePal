@@ -90,6 +90,7 @@ type AgentScanDTO struct {
 	Name       string         `json:"name"`
 	Desc       string         `json:"desc"`
 	Icon       string         `json:"icon"`
+	Logo       string         `json:"logo,omitempty"`
 	Installed  bool           `json:"installed"`
 	HomePath   string         `json:"homePath"`
 	Items      []AgentItemDTO `json:"items"`
@@ -115,6 +116,7 @@ func toAIAgentsListDTO(scans []aiagent.AgentScan) AIAgentsListDTO {
 			Name:       sc.Name,
 			Desc:       sc.Desc,
 			Icon:       sc.Icon,
+			Logo:       sc.Logo,
 			Installed:  sc.Installed,
 			HomePath:   sc.HomePath,
 			TotalBytes: sc.TotalBytes,

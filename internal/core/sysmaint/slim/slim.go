@@ -15,6 +15,7 @@
 package slim
 
 import (
+	"context"
 	"errors"
 	"sync"
 	"time"
@@ -56,7 +57,22 @@ var ErrUnsupported = errors.New("slim: only supported on Windows")
 
 // analyzeMu 串行化 DISM 分析：并发触发第二个 DISM 会同时扫组件存储（light-c 同款防护）。
 var (
-	analyzeMu      sync.Mutex
-	analyzeRunning bool
-	lastWinSxS     WinSxSResult
+	analyzeMu        sync.Mutex
+	analyzeRunning   bool
+	analyzeCancel    context.CancelFunc
+	analyzeCancelled bool // 用户主动取消：缓存过期时不再自动重启分析，须用户显式重试
+	lastWinSxS       WinSxSResult
 )
+
+// CancelWinSxSAnalyze 中断后台 DISM 分析。取消后不更新缓存、不回调 onDone，
+// 保留上次分析结果；无分析在跑时返回 false。
+func CancelWinSxSAnalyze() bool {
+	analyzeMu.Lock()
+	defer analyzeMu.Unlock()
+	if !analyzeRunning || analyzeCancel == nil {
+		return false
+	}
+	analyzeCancelled = true
+	analyzeCancel()
+	return true
+}

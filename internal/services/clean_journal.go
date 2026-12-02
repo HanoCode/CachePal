@@ -69,8 +69,8 @@ func (t *TaskService) checkpointCleanJournal(taskID, ruleID, name string, moved 
 	}
 }
 
-// finishCleanJournal 标记清理正常结束并删除台账。正常完成后不需要恢复入口，
-// 历史撤销仍走 taskRuns 内存台账（与既有行为一致）。
+// finishCleanJournal 标记清理正常结束并删除崩溃恢复台账。正常完成后的撤销
+// 走历史页：优先 taskRuns 内存台账，重启后回退到 clean_snapshot.go 的持久化快照。
 func (t *TaskService) finishCleanJournal(taskID string) {
 	t.mu.Lock()
 	delete(t.activeCleanTasks, taskID)

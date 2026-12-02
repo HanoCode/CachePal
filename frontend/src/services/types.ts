@@ -28,6 +28,16 @@ export interface DiskInfo {
   reclaimableBytes: number;
 }
 
+/** 概览页磁盘下拉的一项；system 标记由平台层给出，始终可用。 */
+export interface OverviewDisk {
+  name: string;
+  mountPoint: string;
+  totalBytes: number;
+  availableBytes: number;
+  usedBytes: number;
+  system: boolean;
+}
+
 export interface OverviewSnapshot {
   device: {
     cpuPercent: number;
@@ -63,6 +73,7 @@ export interface OverviewSnapshot {
     itemCount: number;
   };
   disk: DiskInfo;
+  disks: OverviewDisk[];
   updatedAt: string;
 }
 
@@ -334,6 +345,8 @@ export interface AiAgentScan {
   desc: string;
   /** 图标标识，用于前端渲染 agent logo。 */
   icon?: string;
+  /** aiidelist 目录图标资产 key，本地优先兜底使用。 */
+  logo?: string;
   installed: boolean;
   homePath: string;
   items: AiAgentItem[];
@@ -368,6 +381,22 @@ export interface AiTrashResult {
 
 
 
+/** 一次清理的 df 对账：预估来自候选体积，实际来自卷可用空间变化。 */
+export interface SpaceReconcile {
+  estimatedBytes: number;
+  actualBytes: number;
+  note?: string;
+}
+
+/** 清理前快照的一条可还原条目（后端从撤销台账回填）。 */
+export interface CleanSnapshotEntry {
+  ruleId?: string;
+  originalPath: string;
+  trashedName?: string;
+  sizeBytes: number;
+  movedAt?: string;
+}
+
 /** One completed cleaning task, for the History view (§5.2). */
 export interface CleanRecord {
   id: string;
@@ -385,6 +414,11 @@ export interface CleanRecord {
   results: { label: string; status: "deleted" | "skipped" | "failed"; note?: string }[];
   /** Whether this run can still be undone (files still in the OS trash). */
   undoable?: boolean;
+  /** 预测释放 vs 实际可用空间变化；旧记录可能没有该字段。 */
+  spaceReconcile?: SpaceReconcile;
+  /** 本次实际移入回收站的条目；从持久化撤销台账读取。 */
+  snapshot?: CleanSnapshotEntry[];
+  snapshotCount?: number;
   /** 记录来源模块：clean=深度清理，其余为系统维护各模块。 */
   source?: "clean" | "uninstall" | "largefiles" | "duplicates" | "diskanalysis";
 }
@@ -429,6 +463,8 @@ export interface ScanSummary {
   /** Reclaimable = sum of regenerable + redownload bytes (NOT sessions). */
   reclaimableBytes: number;
   scannedAt: string;
+  /** 本次扫描被用户中断；其余字段无意义，UI 须保留上次结果。 */
+  cancelled?: boolean;
   /** Recent cleaning records for the History view (§5.2). */
   history: CleanRecord[];
   /** Absent for old persisted results and scans with no exclusions. */

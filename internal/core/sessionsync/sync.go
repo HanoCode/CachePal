@@ -33,8 +33,11 @@ const (
 )
 
 // AllowedPrefixes 限定拉取可写回的目录前缀（home 相对路径）。
-// 发现层只产这两类会话；拉取不得写出该范围之外。
-var AllowedPrefixes = []string{".claude/", ".codex/"}
+// 与 sessions.Discover 覆盖的文件型 agent 保持一致；拉取不得写出该范围之外。
+var AllowedPrefixes = []string{
+	".claude/", ".codex/",
+	".workbuddy/", ".qoder/", ".workbuddy-ai/", ".codebuddy/",
+}
 
 // Config 是同步配置，存于 ~/.cachepal/sync.json（0600），
 // 不进 0644 的 settings.json——口令不得放宽权限。

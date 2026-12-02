@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/HanoCode/CachePal/internal/core/clean"
+	"github.com/HanoCode/CachePal/internal/core/rulestats"
 	"github.com/HanoCode/CachePal/internal/core/scan"
 	"github.com/HanoCode/CachePal/internal/core/trash"
 )
@@ -174,6 +175,30 @@ func TestPlanDoesNotDelete(t *testing.T) {
 }
 
 // TestHistoryOutputsJSON 验证 history 输出合法 JSON，且空数据时返回空数组。
+func TestRulesStatsOutputsJSON(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	if err := rulestats.Record(time.Now(), []string{"cli-rule"}, map[string]rulestats.Hit{
+		"cli-rule": {Name: "CLI rule", Bytes: 64, Items: 1},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	code, out := runMain(t, "rules", "stats", "--top", "1")
+	if code != 0 {
+		t.Fatalf("rules stats exit = %d, stdout: %s", code, out)
+	}
+	var doc struct {
+		TotalScans int                  `json:"totalScans"`
+		Rules      []rulestats.RuleStat `json:"rules"`
+	}
+	if err := json.Unmarshal([]byte(out), &doc); err != nil {
+		t.Fatalf("stdout 不是合法 JSON: %v\n%s", err, out)
+	}
+	if doc.TotalScans != 1 || len(doc.Rules) != 1 || doc.Rules[0].RuleID != "cli-rule" {
+		t.Fatalf("rules stats doc=%+v", doc)
+	}
+}
+
 func TestHistoryOutputsJSON(t *testing.T) {
 	fakeHomeForJournal(t)
 	code, out := runMain(t, "history")

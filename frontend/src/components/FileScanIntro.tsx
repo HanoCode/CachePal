@@ -1,12 +1,18 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Check, ChevronDown, FolderPlus, HardDrive, ScanSearch, X, type LucideIcon } from "lucide-react";
 
 /** 扫描模式：范围不同，但都走完整遍历管线（对齐 mangodisk 的扫描范围语义）。 */
 export type FileScanMode = "standard" | "volumes" | "custom";
 
-/** 大文件/重复文件页无结果时的插画。颜色全部取主题 token，深色模式自动适配。 */
-function FileScanArt({ kind }: { kind: "large" | "duplicates" }) {
+/**
+ * 工具页空态插画。颜色全部取主题 token，深色模式自动适配。
+ * large/duplicates 复用文件扫描插画；projects/disk 为项目缓存与磁盘分析定制；
+ * changes 为空间对比；registry 为注册表清理的无残留结果；tool 为通用工具页空态。
+ */
+export type IntroArtKind = "large" | "duplicates" | "projects" | "disk" | "changes" | "registry" | "tool";
+
+export function IntroArt({ kind }: { kind: IntroArtKind }) {
   return (
     <svg viewBox="0 0 200 150" className="h-[150px] w-[200px]" aria-hidden="true">
       <ellipse cx="100" cy="76" rx="72" ry="60" fill="var(--accent-soft)" opacity="0.7" />
@@ -15,7 +21,84 @@ function FileScanArt({ kind }: { kind: "large" | "duplicates" }) {
       <circle cx="40" cy="100" r="2.5" fill="var(--accent)" opacity="0.4" />
       <circle cx="160" cy="108" r="3" fill="var(--accent)" opacity="0.35" />
 
-      {kind === "duplicates" ? (
+      {kind === "projects" ? (
+        <>
+          {/* 文件夹 + git 分支：构建缓存按项目组织，读取只读 git 状态 */}
+          <path d="M48 56a9 9 0 0 1 9-9h30l11 13h45a9 9 0 0 1 9 9v56a9 9 0 0 1-9 9H57a9 9 0 0 1-9-9z" fill="var(--accent-soft)" stroke="var(--accent)" strokeOpacity="0.4" strokeWidth="2" />
+          <path d="M57 47h29l11 13" fill="none" stroke="var(--accent)" strokeOpacity="0.4" strokeWidth="2" />
+          <path d="M76 82v26M76 90h22M98 82v26" fill="none" stroke="var(--accent)" strokeOpacity="0.6" strokeWidth="2" strokeLinecap="round" />
+          <circle cx="76" cy="78" r="4" fill="var(--surface)" stroke="var(--accent)" strokeWidth="2" />
+          <circle cx="76" cy="110" r="4" fill="var(--surface)" stroke="var(--accent)" strokeWidth="2" />
+          <circle cx="98" cy="78" r="4" fill="var(--surface)" stroke="var(--accent)" strokeWidth="2" />
+          <circle cx="98" cy="110" r="4" fill="var(--surface)" stroke="var(--accent)" strokeWidth="2" />
+          <rect x="120" y="96" width="38" height="38" rx="12" fill="var(--accent)" />
+          <path d="M131 108l5-5 5 5M136 103v14" fill="none" stroke="white" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+        </>
+      ) : kind === "disk" ? (
+        <>
+          {/* 磁盘 + 环形分布：空间去哪了一目了然 */}
+          <circle cx="100" cy="78" r="42" fill="var(--accent-soft)" stroke="var(--accent)" strokeOpacity="0.4" strokeWidth="2" />
+          <path d="M100 78V36a42 42 0 0 1 36.4 21z" fill="var(--accent)" opacity="0.55" />
+          <path d="M100 78l36.4 21A42 42 0 0 1 100 120z" fill="var(--accent)" opacity="0.3" />
+          <circle cx="100" cy="78" r="18" fill="var(--surface)" stroke="var(--accent)" strokeOpacity="0.5" strokeWidth="2" />
+          <circle cx="100" cy="78" r="4" fill="var(--accent)" />
+          <rect x="122" y="96" width="38" height="38" rx="12" fill="var(--accent)" />
+          <circle cx="137" cy="110" r="6" fill="none" stroke="white" strokeWidth="3" />
+          <path d="M141.5 114.5l6 6" stroke="white" strokeWidth="3" strokeLinecap="round" />
+        </>
+      ) : kind === "registry" ? (
+        <>
+          {/* 注册表键窗口 + 校验勾：只扫文件关联残留，扫描完成且无残留 */}
+          <rect x="44" y="40" width="98" height="82" rx="10" fill="var(--accent-soft)" stroke="var(--accent)" strokeOpacity="0.35" strokeWidth="2" />
+          <path d="M44 56h98" stroke="var(--accent)" strokeOpacity="0.3" strokeWidth="2" />
+          <circle cx="55" cy="48" r="2.5" fill="var(--accent)" opacity="0.55" />
+          <circle cx="64" cy="48" r="2.5" fill="var(--accent)" opacity="0.35" />
+          <circle cx="73" cy="48" r="2.5" fill="var(--accent)" opacity="0.25" />
+          <rect x="56" y="66" width="9" height="9" rx="2" fill="var(--surface)" stroke="var(--accent)" strokeOpacity="0.5" strokeWidth="1.5" />
+          <path d="M72 70.5h44" stroke="var(--accent)" strokeOpacity="0.6" strokeWidth="3" strokeLinecap="round" />
+          <path d="M60 75v10h8" fill="none" stroke="var(--accent)" strokeOpacity="0.45" strokeWidth="2" />
+          <rect x="68" y="85" width="9" height="9" rx="2" fill="var(--surface)" stroke="var(--accent)" strokeOpacity="0.5" strokeWidth="1.5" />
+          <path d="M84 89.5h32" stroke="var(--border-strong)" strokeWidth="3" strokeLinecap="round" opacity="0.5" />
+          <rect x="68" y="100" width="9" height="9" rx="2" fill="var(--surface)" stroke="var(--accent)" strokeOpacity="0.5" strokeWidth="1.5" />
+          <path d="M84 104.5h24" stroke="var(--border-strong)" strokeWidth="3" strokeLinecap="round" opacity="0.5" />
+          <rect x="122" y="96" width="38" height="38" rx="12" fill="var(--accent)" />
+          <path d="M133 115l6 6 12-13" fill="none" stroke="white" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+        </>
+      ) : kind === "changes" ? (
+        <>
+          {/* 前后两次快照卡片 + 对比箭头：同一路径至少分析两次才能比较 */}
+          <g transform="rotate(-6 68 78)">
+            <rect x="34" y="42" width="58" height="76" rx="10" fill="var(--accent-soft)" stroke="var(--accent)" strokeOpacity="0.35" strokeWidth="2" />
+            <path d="M46 58h34M46 66h20" stroke="var(--accent)" strokeOpacity="0.45" strokeWidth="3" strokeLinecap="round" />
+            <rect x="46" y="78" width="34" height="28" rx="4" fill="var(--surface)" stroke="var(--border)" />
+            <path d="M46 97l9-8 7 6 6-5 12 10" fill="none" stroke="var(--accent)" strokeOpacity="0.6" strokeWidth="2" />
+          </g>
+          <g transform="rotate(5 132 78)">
+            <rect x="108" y="42" width="58" height="76" rx="10" fill="var(--surface)" stroke="var(--border)" strokeWidth="2" />
+            <path d="M120 58h34M120 66h20" stroke="var(--border-strong)" strokeOpacity="0.5" strokeWidth="3" strokeLinecap="round" />
+            <rect x="120" y="78" width="34" height="28" rx="4" fill="var(--accent-soft)" />
+            <path d="M120 99l9-11 7 7 6-8 12 12" fill="none" stroke="var(--accent)" strokeOpacity="0.65" strokeWidth="2" />
+          </g>
+          <path d="M94 80h12m-4-4 4 4-4 4" fill="none" stroke="var(--accent)" strokeOpacity="0.8" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
+          <rect x="122" y="96" width="38" height="38" rx="12" fill="var(--accent)" />
+          <path d="M132 121l6-7 5 4 7-9" fill="none" stroke="white" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+          <path d="M144 109h6v6" fill="none" stroke="white" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+        </>
+      ) : kind === "tool" ? (
+        <>
+          {/* 通用工具页空态：空清单卡片 + 校验徽章，表示扫描完成且无结果 */}
+          <rect x="44" y="40" width="100" height="84" rx="12" fill="var(--accent-soft)" stroke="var(--accent)" strokeOpacity="0.35" strokeWidth="2" />
+          <path d="M44 58h100" stroke="var(--accent)" strokeOpacity="0.3" strokeWidth="2" />
+          <circle cx="55" cy="49" r="2.5" fill="var(--accent)" opacity="0.55" />
+          <circle cx="64" cy="49" r="2.5" fill="var(--accent)" opacity="0.35" />
+          <circle cx="73" cy="49" r="2.5" fill="var(--accent)" opacity="0.25" />
+          <rect x="58" y="70" width="72" height="10" rx="5" fill="var(--surface)" stroke="var(--border)" />
+          <rect x="58" y="88" width="56" height="10" rx="5" fill="var(--surface)" stroke="var(--border)" />
+          <rect x="58" y="106" width="38" height="10" rx="5" fill="var(--surface)" stroke="var(--border)" />
+          <rect x="122" y="96" width="38" height="38" rx="12" fill="var(--accent)" />
+          <path d="M133 115l6 6 12-13" fill="none" stroke="white" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+        </>
+      ) : kind === "duplicates" ? (
         <>
           <g transform="rotate(-8 76 76)">
             <rect x="43" y="34" width="72" height="88" rx="10" fill="var(--accent-soft)" stroke="var(--accent)" strokeOpacity="0.35" strokeWidth="2" />
@@ -61,6 +144,7 @@ export function ScanModeButton({
   primaryLabel,
   variant = "accent",
   disabled = false,
+  descriptions,
 }: {
   mode: FileScanMode;
   onSelect: (mode: FileScanMode) => void;
@@ -71,11 +155,13 @@ export function ScanModeButton({
   /** accent = 实心品牌色（空态页）；outline = 白底描边（页头，与 secondary Button 同款）。 */
   variant?: "accent" | "outline";
   disabled?: boolean;
+  /** 三种模式的说明文案（传原始 key，由本组件统一 t()）。非文件清理页可覆盖语义。 */
+  descriptions?: Partial<Record<FileScanMode, string>>;
 }) {
   const modes: { value: FileScanMode; icon: LucideIcon; label: string; description: string }[] = [
-    { value: "standard", icon: ScanSearch, label: t("标准扫描"), description: t("检查当前用户目录中的大文件和开发产物") },
-    { value: "volumes", icon: HardDrive, label: t("选择磁盘"), description: t("在其他磁盘中查找更多开发文件") },
-    { value: "custom", icon: FolderPlus, label: t("自定义清理"), description: t("按指定目录和文件大小查找文件") },
+    { value: "standard", icon: ScanSearch, label: t("标准扫描"), description: t(descriptions?.standard ?? "检查当前用户目录中的大文件和开发产物") },
+    { value: "volumes", icon: HardDrive, label: t("选择磁盘"), description: t(descriptions?.volumes ?? "在其他磁盘中查找更多开发文件") },
+    { value: "custom", icon: FolderPlus, label: t("自定义清理"), description: t(descriptions?.custom ?? "按规则指定目录、文件名、大小与修改时间扫描") },
   ];
   const variantClass =
     variant === "accent"
@@ -329,6 +415,56 @@ function shortPath(path: string): string {
 }
 
 /**
+ * 分析类工具页统一空态骨架：插画 + 大标题 + 说明 + 单个主操作。
+ * 大文件/重复文件、项目缓存、磁盘分析共用同一视觉节奏；action 由调用方提供。
+ */
+export function AnalysisIntro({
+  kind,
+  title,
+  description,
+  action,
+}: {
+  kind: IntroArtKind;
+  title: ReactNode;
+  description: ReactNode;
+  action: ReactNode;
+}) {
+  return (
+    <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-6 py-10 text-center">
+      <IntroArt kind={kind} />
+      <h2 className="mt-5 text-xl font-medium tracking-tight text-text">{title}</h2>
+      <p className="mt-2 max-w-xl text-sm leading-normal text-text-secondary">{description}</p>
+      <div className="mt-6">{action}</div>
+    </div>
+  );
+}
+
+/**
+ * 工具页统一空态：与分析类页共用插画骨架，自包含垂直居中（不依赖父容器 flex）。
+ * 供 ToolPageShell 内容区内的「无数据 / 无结果」占位使用，避免整页只剩一行小字。
+ */
+export function ToolEmptyState({
+  kind = "tool",
+  title,
+  description,
+  action,
+}: {
+  kind?: IntroArtKind;
+  title: ReactNode;
+  description?: ReactNode;
+  action?: ReactNode;
+}) {
+  return (
+    <div className="flex min-h-[260px] flex-1 flex-col items-center justify-center px-6 py-8 text-center">
+      <IntroArt kind={kind} />
+      <h2 className="mt-5 text-xl font-medium tracking-tight text-text">{title}</h2>
+      {description && <p className="mt-2 max-w-xl text-sm leading-normal text-text-secondary">{description}</p>}
+      {action && <div className="mt-6">{action}</div>}
+    </div>
+  );
+}
+
+/**
  * 两个清理页共用的无结果引导：插画 + 标题 + 说明 + 扫描按钮。
  * 主按钮按上次模式重扫；下拉三项分别进入标准/磁盘/自定义扫描流程。
  */
@@ -350,13 +486,11 @@ export function FileScanIntro({
   t: (key: string) => string;
 }) {
   return (
-    <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-6 py-10 text-center">
-      <FileScanArt kind={kind} />
-      <h2 className="mt-5 text-xl font-medium tracking-tight text-text">{title}</h2>
-      <p className="mt-2 max-w-xl text-sm leading-normal text-text-secondary">{description}</p>
-      <div className="mt-6">
-        <ScanModeButton mode={scanMode} onSelect={onSelectMode} onScan={onScan} t={t} />
-      </div>
-    </div>
+    <AnalysisIntro
+      kind={kind}
+      title={title}
+      description={description}
+      action={<ScanModeButton mode={scanMode} onSelect={onSelectMode} onScan={onScan} t={t} />}
+    />
   );
 }

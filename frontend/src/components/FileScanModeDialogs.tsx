@@ -1,8 +1,7 @@
 import { useEffect, useState } from "react";
-import { FolderPlus, HardDrive, X } from "lucide-react";
+import { HardDrive } from "lucide-react";
 import { Button } from "@/components/Button";
 import { Modal } from "@/components/Modal";
-import { Select } from "@/components/controls";
 import { fetchDiskVolumes, type DiskVolume } from "@/services/api";
 import { formatBytes } from "@/lib/format";
 
@@ -119,88 +118,6 @@ export function VolumeScanDialog({
             {t("开始扫描")}
           </Button>
         </div>
-      </div>
-    </Modal>
-  );
-}
-
-/** 自定义清理：用户指定目录 + 大小条件；目录选择复用系统原生对话框。 */
-export function CustomScanDialog({
-  open,
-  onClose,
-  roots,
-  threshold,
-  presets,
-  unit,
-  onThresholdChange,
-  onAddRoot,
-  onRemoveRoot,
-  onConfirm,
-  t,
-}: {
-  open: boolean;
-  onClose: () => void;
-  roots: string[];
-  threshold: number;
-  presets: number[];
-  unit: string;
-  onThresholdChange: (value: number) => void;
-  onAddRoot: () => void;
-  onRemoveRoot: (path: string) => void;
-  onConfirm: () => void;
-  t: (key: string, params?: Record<string, string | number>) => string;
-}) {
-  const options = presets.includes(threshold) ? presets : [threshold, ...presets];
-  return (
-    <Modal open={open} onClose={onClose} label={t("自定义清理")} width={520}>
-      <h2 className="text-lg font-semibold text-text">{t("自定义清理")}</h2>
-      <p className="mt-1 text-xs text-text-secondary">{t("设置扫描目录和文件大小条件")}</p>
-
-      <div className="mt-5">
-        <div className="mb-2 flex items-center justify-between">
-          <span className="text-sm font-medium text-text">{t("扫描目录")}</span>
-          <Button size="sm" icon={FolderPlus} onClick={onAddRoot}>
-            {t("添加目录")}
-          </Button>
-        </div>
-        {roots.length === 0 ? (
-          <p className="rounded-lg border border-dashed border-border px-3 py-5 text-center text-xs text-text-muted">
-            {t("请先添加扫描目录")}
-          </p>
-        ) : (
-          <div className="max-h-48 space-y-1 overflow-auto">
-            {roots.map((root) => (
-              <div key={root} className="flex items-center gap-2 rounded-lg bg-surface-2 px-2.5 py-1.5">
-                <span className="min-w-0 flex-1 truncate font-mono text-2xs text-text" title={root}>{root}</span>
-                <button
-                  type="button"
-                  aria-label={t("移除")}
-                  onClick={() => onRemoveRoot(root)}
-                  className="focus-ring interactive rounded p-1 text-text-muted hover:text-text"
-                >
-                  <X size={13} />
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-
-      <div className="mt-5 flex items-center justify-between gap-3">
-        <span className="text-sm text-text">{t("最小文件大小")}</span>
-        <Select
-          value={String(threshold)}
-          onChange={(v) => onThresholdChange(Number(v))}
-          options={options.map((v) => ({ value: String(v), label: `${v} ${unit}` }))}
-          label={t("最小文件大小")}
-        />
-      </div>
-
-      <div className="mt-5 flex justify-end gap-2">
-        <Button onClick={onClose}>{t("取消")}</Button>
-        <Button variant="primary" onClick={onConfirm} disabled={roots.length === 0}>
-          {t("开始扫描")}
-        </Button>
       </div>
     </Modal>
   );

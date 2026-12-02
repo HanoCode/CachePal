@@ -28,14 +28,14 @@ func TestFilterOptInRules(t *testing.T) {
 }
 
 // TestSelectedCandidatesExpandsCohort verifies selecting a Codex session rule
-// also selects its declared companion (session index) so both move to trash in
-// one CleanupPlan and a single undo restores a consistent state.
+// also selects its declared companion (session env snapshot) so both move to
+// trash in one CleanupPlan and a single undo restores a consistent state.
 func TestSelectedCandidatesExpandsCohort(t *testing.T) {
 	home := t.TempDir()
 	ts, _ := wiredTask(t, home, func(st *Settings) { st.AgentDeepClean = true })
 	ts.lastPlan = &scan.Plan{Candidates: []scan.Candidate{
 		{RuleID: "agent-codex-sessions", Risk: rule.RiskSensitive},
-		{RuleID: "agent-codex-index", Risk: rule.RiskSensitive},
+		{RuleID: "agent-codex-session-env", Risk: rule.RiskSensitive},
 		{RuleID: "unrelated", Risk: rule.RiskSafe},
 	}}
 
@@ -47,7 +47,7 @@ func TestSelectedCandidatesExpandsCohort(t *testing.T) {
 	for _, c := range got {
 		seen[c.RuleID] = true
 	}
-	if !seen["agent-codex-sessions"] || !seen["agent-codex-index"] {
+	if !seen["agent-codex-sessions"] || !seen["agent-codex-session-env"] {
 		t.Fatalf("cohort members missing: %+v", seen)
 	}
 	if seen["unrelated"] {

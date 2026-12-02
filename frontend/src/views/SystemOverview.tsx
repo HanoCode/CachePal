@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { LucideIcon } from "lucide-react";
 import {
   Check,
@@ -21,7 +21,7 @@ import { useScanStore } from "@/stores/scanStore";
 import { useT } from "@/lib/i18n";
 import { formatBytes, formatScanTime } from "@/lib/format";
 import { fetchHistory, fetchOverview } from "@/services/api";
-import type { CleanRecord, OverviewSnapshot } from "@/services/types";
+import type { CleanRecord, OverviewDisk, OverviewSnapshot } from "@/services/types";
 
 const RECORD_RANGES = [7, 30, 90] as const;
 type RecordRange = (typeof RECORD_RANGES)[number];
@@ -58,6 +58,9 @@ export function SystemOverview({
   const scanState = useScanStore((s) => s.state);
   const startScan = useScanStore((s) => s.startScan);
   const [overview, setOverview] = useState<OverviewSnapshot | null>(null);
+  const [selectedMount, setSelectedMount] = useState<string | null>(null);
+  const [diskMenuOpen, setDiskMenuOpen] = useState(false);
+  const diskMenuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -77,10 +80,40 @@ export function SystemOverview({
     };
   }, []);
 
+  useEffect(() => {
+    if (!diskMenuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (!diskMenuRef.current?.contains(e.target as Node)) setDiskMenuOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => document.removeEventListener("pointerdown", onPointerDown);
+  }, [diskMenuOpen]);
+
   const machine = sample?.machine ?? null;
   const memoryPercent = sample?.memory.total ? (sample.memory.used / sample.memory.total) * 100 : null;
   const disk = overview?.disk ?? null;
-  const diskUsed = disk ? disk.totalBytes - disk.freeBytes : 0;
+  const volumes = overview?.disks ?? [];
+  // 后端未返回卷列表时（旧进程/接口不可用）仍给出当前盘一项，保证下拉可用。
+  const menuDisks: OverviewDisk[] = volumes.length > 0
+    ? volumes
+    : disk
+      ? [
+          {
+            name: disk.label,
+            mountPoint: "@current",
+            totalBytes: disk.totalBytes,
+            availableBytes: disk.freeBytes,
+            usedBytes: disk.totalBytes - disk.freeBytes,
+            system: true,
+          },
+        ]
+      : [];
+  const activeMount = selectedMount ?? menuDisks.find((v) => v.system)?.mountPoint;
+  const selectedVolume = menuDisks.find((v) => v.mountPoint === activeMount) ?? null;
+  const diskLabel = selectedVolume?.name || disk?.label || t("系统盘");
+  const diskFree = selectedVolume?.availableBytes ?? disk?.freeBytes ?? 0;
+  const diskTotal = selectedVolume?.totalBytes ?? disk?.totalBytes ?? 0;
+  const diskUsed = selectedVolume?.usedBytes ?? (disk ? disk.totalBytes - disk.freeBytes : 0);
   const osName = overview
     ? overview.hardware.osName === "darwin"
       ? "macOS"
@@ -171,29 +204,69 @@ export function SystemOverview({
         />
 
         <section className="card min-w-0 rounded-xl border border-border p-5">
-          <div className="flex items-center gap-2 text-lg font-medium">
-            <HardDrive size={16} aria-hidden="true" />
-            <span className="truncate">{disk?.label || t("系统盘")}</span>
-            <ChevronDown size={14} className="text-text-muted" aria-hidden="true" />
+          <div className="relative inline-block" ref={diskMenuRef}>
+            <button
+              type="button"
+              onClick={() => setDiskMenuOpen((v) => !v)}
+              aria-haspopup="menu"
+              aria-expanded={diskMenuOpen}
+              className="focus-ring interactive inline-flex w-fit items-center gap-2 rounded-xl bg-accent-soft px-3 py-2 text-left text-sm font-medium hover:opacity-90"
+            >
+              <HardDrive size={15} aria-hidden="true" />
+              <span className="max-w-40 truncate">{diskLabel}</span>
+              <ChevronDown size={12} className="shrink-0 text-text-muted" aria-hidden="true" />
+            </button>
+            {diskMenuOpen && (
+              <div
+                className="absolute left-0 top-full z-30 mt-1 max-h-64 w-max min-w-full max-w-64 overflow-auto rounded-xl border border-border bg-surface p-1.5 shadow-lg"
+                role="menu"
+              >
+                {menuDisks.length > 0 ? (
+                  menuDisks.map((v) => {
+                    const active = v.mountPoint === activeMount;
+                    return (
+                      <button
+                        key={v.mountPoint}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={active}
+                        onClick={() => {
+                          setSelectedMount(v.mountPoint);
+                          setDiskMenuOpen(false);
+                        }}
+                        className={`focus-ring interactive flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm ${
+                          active ? "text-accent" : "hover:bg-surface-2"
+                        }`}
+                      >
+                        <span className="min-w-0 flex-1 truncate">{v.name}</span>
+                        {active && <Check size={14} className="shrink-0 text-accent" aria-hidden="true" />}
+                      </button>
+                    );
+                  })
+                ) : (
+                  <div className="px-3 py-2 text-sm text-text-muted">{t("未发现可用磁盘")}</div>
+                )}
+              </div>
+            )}
           </div>
           <div className="mt-3 flex items-baseline gap-2">
             <span className="tabular text-3xl font-semibold tracking-tight">
-              {disk ? formatBytes(disk.freeBytes) : "—"}
+              {selectedVolume || disk ? formatBytes(diskFree) : "—"}
             </span>
             <span className="text-sm text-text-secondary">{t("可用")}</span>
           </div>
           <div className="mt-3 h-2 overflow-hidden rounded-full bg-surface-2">
             <div
               className="h-full rounded-full bg-[var(--regenerable)] transition-[width] duration-500"
-              style={{ width: disk && disk.totalBytes > 0 ? `${(diskUsed / disk.totalBytes) * 100}%` : "0%" }}
+              style={{ width: diskTotal > 0 ? `${(diskUsed / diskTotal) * 100}%` : "0%" }}
             />
           </div>
           <div className="tabular mt-2 flex items-center justify-between text-xs text-text-muted">
             <span>
-              {t("总容量")} {disk ? formatBytes(disk.totalBytes) : "—"}
+              {t("总容量")} {diskTotal > 0 ? formatBytes(diskTotal) : "—"}
             </span>
             <span>
-              {t("已用")} {disk ? formatBytes(diskUsed) : "—"}
+              {t("已用")} {diskTotal > 0 ? formatBytes(diskUsed) : "—"}
             </span>
           </div>
           <div className="mt-3 flex justify-end">

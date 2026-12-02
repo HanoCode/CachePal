@@ -750,15 +750,25 @@ func swapSkillFolder(folder, src string, validate func() error) error {
 
 // ListSkillOrigins 报告有来源的技能（不访问网络）。
 func (s *SkillsService) ListSkillOrigins() []SkillUpdate {
-	return s.checkSkillUpdates(false)
+	return s.checkSkillUpdates(context.Background(), false)
 }
 
 // CheckSkillUpdates 对有来源的技能与上游做比对（GitHub 目录树各列一次）。
 func (s *SkillsService) CheckSkillUpdates() []SkillUpdate {
-	return s.checkSkillUpdates(true)
+	ctx, cancel := context.WithCancel(context.Background())
+	s.checkCancelMu.Lock()
+	s.checkCancel = cancel
+	s.checkCancelMu.Unlock()
+	defer func() {
+		cancel()
+		s.checkCancelMu.Lock()
+		s.checkCancel = nil
+		s.checkCancelMu.Unlock()
+	}()
+	return s.checkSkillUpdates(ctx, true)
 }
 
-func (s *SkillsService) checkSkillUpdates(online bool) []SkillUpdate {
+func (s *SkillsService) checkSkillUpdates(ctx context.Context, online bool) []SkillUpdate {
 	out := []SkillUpdate{}
 	s.mu.Lock()
 	sum := s.lastSummary
@@ -780,7 +790,7 @@ func (s *SkillsService) checkSkillUpdates(online bool) []SkillUpdate {
 		if err := s.knownSkillFolder(si.Path); err != nil {
 			continue
 		}
-		o := s.skillOriginOf(context.Background(), si.Path, si.Name)
+		o := s.skillOriginOf(ctx, si.Path, si.Name)
 		if o.Repo == "" && o.Kind != originSkillGit {
 			continue
 		}
@@ -792,17 +802,27 @@ func (s *SkillsService) checkSkillUpdates(online bool) []SkillUpdate {
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, 4)
 	now := time.Now().Unix()
-	ctx := context.Background()
 	for i, j := range jobs {
 		wg.Add(1)
 		go func(i int, j job) {
 			defer wg.Done()
-			sem <- struct{}{}
+			select {
+			case sem <- struct{}{}:
+			case <-ctx.Done():
+				return
+			}
 			defer func() { <-sem }()
+			if ctx.Err() != nil {
+				return
+			}
 			results[i] = checkOneSkill(ctx, j.folder, j.name, j.origin, cache, online, now)
 		}(i, j)
 	}
 	wg.Wait()
+	// 用户中断：丢弃本次结果，不覆盖上次列表。
+	if ctx.Err() != nil {
+		return []SkillUpdate{}
+	}
 	for _, u := range results {
 		out = append(out, u)
 	}

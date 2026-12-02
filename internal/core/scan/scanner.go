@@ -303,6 +303,18 @@ func (s *Scanner) Scan(ctx context.Context) (*Plan, error) {
 		}
 	}
 
+	// Preserve raw measurements before size/recency filters. Hit-rate stats
+	// must reflect what the rule actually found, not what the UI chose to show.
+	measured := make([]Measured, 0, len(results))
+	for _, c := range results {
+		if c.RuleID == "" || c.SizeBytes <= 0 {
+			continue
+		}
+		measured = append(measured, Measured{
+			RuleID: c.RuleID, Name: c.Name, Bytes: c.SizeBytes, Items: c.ItemCount,
+		})
+	}
+
 	// Filter out zero-size and cancelled candidates, set default selection.
 	var candidates []Candidate
 	for _, c := range results {
@@ -344,6 +356,7 @@ func (s *Scanner) Scan(ctx context.Context) (*Plan, error) {
 	})
 
 	plan := NewPlan(candidates)
+	plan.Measured = measured
 	if s.skipped != nil {
 		items, counts := s.skipped.snapshot()
 		plan.Skipped = items
@@ -536,6 +549,12 @@ func (s *Scanner) measureGeneric(ctx context.Context, g rule.GenericCacheRoot, h
 		Impact:      g.Impact,
 		Category:    g.Category,
 	}, true
+}
+
+// MeasurePath 导出只读测量，供 projects 等上层复用同一套计数口径
+// （不跟随符号链接、缺失路径计 0）。
+func MeasurePath(path string) (size int64, count int) {
+	return measurePath(path)
 }
 
 // measurePath walks path and returns its total size in bytes and file/dir count.

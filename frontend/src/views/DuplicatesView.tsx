@@ -4,7 +4,8 @@ import { Events } from "@wailsio/runtime";
 import { Button } from "@/components/Button";
 import { EmptyState } from "@/components/EmptyState";
 import { FileScanIntro, ScanLocationPicker, type FileScanMode } from "@/components/FileScanIntro";
-import { CustomScanDialog, VolumeScanDialog } from "@/components/FileScanModeDialogs";
+import { VolumeScanDialog } from "@/components/FileScanModeDialogs";
+import { CustomScanDialog } from "@/components/CustomScanDialog";
 import { Modal } from "@/components/Modal";
 import { Select } from "@/components/controls";
 import { OperationResultDetails, type OperationResultEntry } from "@/components/OperationResultDetails";
@@ -19,6 +20,7 @@ import {
   deleteDuplicates,
   getDuplicateGroups,
   scanDuplicates,
+  scanCustomDuplicates,
   selectScanFolder,
   undoDuplicates,
   type DupEntry,
@@ -137,7 +139,7 @@ export function DuplicatesView() {
   }, []);
 
   const startScan = useCallback(
-    (opts?: { roots?: string[]; minKB?: number; mode?: FileScanMode }) => {
+    (opts?: { roots?: string[]; minKB?: number; mode?: FileScanMode; taskPromise?: Promise<string> }) => {
       const scanRoots = opts?.roots ?? roots;
       const threshold = opts?.minKB ?? minKB;
       const nextMode = opts?.mode ?? scanMode;
@@ -145,7 +147,7 @@ export function DuplicatesView() {
       const effectiveRoots = scanRoots.length > 0 ? scanRoots : ["/"];
       setScanMode(nextMode);
       setRoots(scanRoots);
-      void scanDuplicates(effectiveRoots, threshold).then((taskId) => {
+      void (opts?.taskPromise ?? scanDuplicates(effectiveRoots, threshold)).then((taskId) => {
         if (!taskId) {
           showToast(t("重复文件清理未启用"), "error");
           return;
@@ -371,8 +373,8 @@ export function DuplicatesView() {
               t={t}
             />
           </div>
-        ) : phase === "done" ? (
-          <Button variant="secondary" icon={RefreshCw} onClick={() => startScan()}>
+        ) : phase === "done" && groups.length > 0 ? (
+          <Button variant="primary" icon={RefreshCw} onClick={() => startScan()}>
             {t("重新扫描")}
           </Button>
         ) : null
@@ -404,7 +406,7 @@ export function DuplicatesView() {
           kind="duplicates"
           title={t("查找重复文件")}
           description={t("扫描所选位置中大小不低于 {size} 的文件，查找内容完全相同的副本", { size: sizeLabel(minKB) })}
-          onScan={() => startScan()}
+          onScan={() => (scanMode === "custom" ? setCustomDialogOpen(true) : startScan())}
           scanMode={scanMode}
           onSelectMode={selectMode}
           t={t}
@@ -688,19 +690,14 @@ export function DuplicatesView() {
       <CustomScanDialog
         open={customDialogOpen}
         onClose={() => setCustomDialogOpen(false)}
-        roots={roots}
-        threshold={minKB}
-        presets={MIN_KB_PRESETS}
-        unit="KB"
-        onThresholdChange={(kb) => {
-          setMinKB(kb);
-          updateSetting("duplicateFileMinKB", kb);
-        }}
-        onAddRoot={() => void addFolder()}
-        onRemoveRoot={removeFolder}
-        onConfirm={() => {
-          setCustomDialogOpen(false);
-          startScan({ roots, minKB, mode: "custom" });
+        onScan={({ prefs, prepare }) => {
+          const scanRoots = prepare.roots ?? [];
+          startScan({
+            mode: "custom",
+            roots: scanRoots,
+            minKB,
+            taskPromise: scanCustomDuplicates(prepare.scanId, prefs, minKB),
+          });
         }}
         t={t}
       />

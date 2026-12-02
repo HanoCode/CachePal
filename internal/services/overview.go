@@ -5,11 +5,12 @@ import "time"
 // OverviewDTO 是概览页四块卡片共用的只读快照。
 // 系统指标只在 services 层读取，不进入 core 的清理决策链路。
 type OverviewDTO struct {
-	Device    DeviceStatusDTO  `json:"device"`
-	Hardware  HardwareInfoDTO  `json:"hardware"`
-	Cleanup   CleanupStatusDTO `json:"cleanup"`
-	Disk      DiskDTO          `json:"disk"`
-	UpdatedAt string           `json:"updatedAt"`
+	Device    DeviceStatusDTO   `json:"device"`
+	Hardware  HardwareInfoDTO   `json:"hardware"`
+	Cleanup   CleanupStatusDTO  `json:"cleanup"`
+	Disk      DiskDTO           `json:"disk"`
+	Disks     []OverviewDiskDTO `json:"disks"`
+	UpdatedAt string            `json:"updatedAt"`
 }
 
 type DeviceStatusDTO struct {
@@ -71,6 +72,7 @@ func (t *TaskService) Overview() OverviewDTO {
 		Hardware:  overviewHardware(),
 		Cleanup:   cleanup,
 		Disk:      disk,
+		Disks:     overviewDisks(),
 		UpdatedAt: time.Now().Format(time.RFC3339),
 	}
 }

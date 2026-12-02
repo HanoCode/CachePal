@@ -48,7 +48,7 @@ export function SettingsModal({
             role="dialog"
             aria-modal="true"
             aria-label={t("设置")}
-            className="dialog-surface relative flex h-[560px] w-[720px] max-w-[92vw] flex-col overflow-hidden rounded-xl border border-border bg-surface"
+            className="dialog-surface relative flex h-[560px] w-[880px] max-w-[92vw] flex-col overflow-hidden rounded-xl border border-border bg-surface"
             style={{ boxShadow: "var(--shadow-pop)" }}
             initial={{ opacity: 0, scale: 0.96, y: 12 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}

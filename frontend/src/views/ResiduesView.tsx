@@ -3,7 +3,9 @@ import { CheckCircle2, EyeOff, Loader2, RefreshCw, ShieldAlert, Trash2, Undo2 } 
 import { Button } from "@/components/Button";
 import { Drawer } from "@/components/Drawer";
 import { EmptyState } from "@/components/EmptyState";
-import { ToolPageShell, toolEmptyClass, toolRowBase, toolTabClass } from "@/components/ToolPageShell";
+import { ToolEmptyState } from "@/components/FileScanIntro";
+import { ToolPageShell, toolRowBase, toolTabClass } from "@/components/ToolPageShell";
+import { ScanState } from "@/components/ScanState";
 import { useT } from "@/lib/i18n";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useToastStore } from "@/stores/toastStore";
@@ -163,12 +165,12 @@ export function ResiduesView() {
   return <>
     <ToolPageShell
       title={tt("卸载残留")}
-      subtitle={loading ? tt("正在扫描残留…") : tt("已卸载应用遗留的数据目录；一律进回收站，可撤销")}
+      subtitle={loading ? <ScanState tone="inline" title={tt("正在扫描残留…")} /> : tt("已卸载应用遗留的数据目录；一律进回收站，可撤销")}
       divided={false}
       actions={<>
         {lastResult?.undoable && <Button variant="ghost" icon={Undo2} size="sm" spinning={undoing} disabled={undoing} onClick={() => void runUndo()}>{undoing ? tt("撤销中…") : tt("撤销上次清理")}</Button>}
         {justCleaned && <span className="inline-flex items-center gap-1 rounded-full bg-regenerable-soft px-2 py-1 text-xs text-regenerable"><CheckCircle2 size={13} />{tt("已清理")}</span>}
-        <Button variant="secondary" icon={RefreshCw} size="sm" spinning={loading} disabled={loading} onClick={() => void load()}>{tt("重新扫描")}</Button>
+        {(loading || items.length > 0) && <Button variant="primary" icon={RefreshCw} size="sm" spinning={loading} disabled={loading} onClick={() => void load()}>{tt("重新扫描")}</Button>}
       </>}
       toolbar={<div className="flex flex-wrap items-center gap-2">
         {([["all", tt("全部")], ["confirm", tt("低风险")], ["review", tt("需复核")], ["audit", tt("仅审计")]] as const).map(([key, label]) => (
@@ -182,7 +184,7 @@ export function ResiduesView() {
         <Button variant="danger" icon={Trash2} disabled={selected.size === 0} onClick={() => setConfirmOpen(true)}>{tt("清理所选")}</Button>
       </>}
     >
-      {loading && <div className={toolEmptyClass()}><Loader2 size={16} className="mr-2 inline animate-spin" />{tt("正在扫描残留…")}</div>}
+      {loading && <ScanState title={tt("正在扫描卸载残留")} description={tt("按应用 Bundle ID 归组，只读取数据目录")} rows={5} />}
       {!loading && groups.map(([bundle, rows]) => {
         const bundleId = rows.find((r) => r.bundleId)?.bundleId ?? "";
         const cleanableCount = rows.filter((r) => r.risk !== "audit").length;
@@ -242,7 +244,11 @@ export function ResiduesView() {
         );
       })}
       {!loading && items.length === 0 && (
-        <div className={toolEmptyClass()}>{tt("未发现卸载残留，或已在忽略名单中")}</div>
+        <ToolEmptyState
+          title={tt("未发现卸载残留，或已在忽略名单中")}
+          description={tt("重新扫描或调整筛选条件后查看结果。")}
+          action={<Button variant="primary" icon={RefreshCw} onClick={() => void load()}>{tt("重新扫描")}</Button>}
+        />
       )}
     </ToolPageShell>
 

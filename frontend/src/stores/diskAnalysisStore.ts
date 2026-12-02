@@ -53,7 +53,7 @@ interface DiskAnalysisStore {
   setTab: (tab: DiskTab) => void;
   setScope: (scope: string) => void;
   /** 扫描 root；historyIndex 之后的「前进」分支被截断。 */
-  startScan: (root: string, opts?: { silent?: boolean }) => Promise<void>;
+  startScan: (root: string, opts?: { silent?: boolean; taskId?: string }) => Promise<void>;
   cancelScan: () => Promise<void>;
   /** 在当前结果内下钻（等价于对子路径重新分析，通常命中缓存很快）。 */
   drillDown: (path: string) => Promise<void>;
@@ -98,7 +98,8 @@ export const useDiskAnalysisStore = create<DiskAnalysisStore>((set, get) => ({
 
   startScan: async (root, opts) => {
     if (!root) return;
-    const taskId = await startDiskScan(root);
+    // 自定义规则扫描由调用方先启动并传入 taskId，避免重复发起标准扫描。
+    const taskId = opts?.taskId || await startDiskScan(root);
     if (!taskId) {
       // 未启用：后端返回空任务 ID；提示走视图层的设置引导。
       set({ phase: "error", error: "磁盘空间分析未启用" });

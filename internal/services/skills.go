@@ -38,6 +38,21 @@ type SkillsService struct {
 	taskRuns map[string][]clean.Result
 	// lastSummary 缓存最近一次清单，移除按用户勾选的绝对路径执行。
 	lastSummary *skills.Summary
+
+	checkCancelMu sync.Mutex
+	checkCancel   context.CancelFunc
+}
+
+// CancelSkillUpdateCheck 中断当前更新检查（无检查在跑时返回 false）。
+// 取消后 checkSkillUpdates 丢弃本次结果，前端保留上次列表。
+func (s *SkillsService) CancelSkillUpdateCheck() bool {
+	s.checkCancelMu.Lock()
+	defer s.checkCancelMu.Unlock()
+	if s.checkCancel == nil {
+		return false
+	}
+	s.checkCancel()
+	return true
 }
 
 var _ interface {

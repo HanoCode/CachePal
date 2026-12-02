@@ -3,20 +3,23 @@ import { Sparkles, ChevronRight, Search, Package, Clock } from "lucide-react";
 import { BrandMark } from "@/components/BrandMark";
 import { useSelectionStore } from "@/stores/selectionStore";
 import { DiskMeterCard } from "@/components/DiskMeterCard";
+import { AttributionCard } from "@/components/AttributionCard";
 import { ScanBackgroundBar, ScanProgressPanel } from "@/components/TaskProgressPanel";
 import { Button } from "@/components/Button";
-import { formatBytes, formatSecondsAgo, formatScanTime } from "@/lib/format";
+import { formatBytes, formatScanTime } from "@/lib/format";
 import { t, useT } from "@/lib/i18n";
 import { useScanStore } from "@/stores/scanStore";
 import { useSettingsStore } from "@/stores/settingsStore";
-import { selectFolder } from "@/services/api";
+import { scanCustomDeepClean } from "@/services/api";
 import { ScanModeButton, type FileScanMode } from "@/components/FileScanIntro";
 import { VolumeScanDialog } from "@/components/FileScanModeDialogs";
+import { CustomScanDialog } from "@/components/CustomScanDialog";
 import { ALL_SCAN_CATEGORIES, type CacheSource, type ScanRecord, type SourceCategory } from "@/services/types";
 import { fetchScanHistory } from "@/services/api";
 import { sourceBytes } from "@/components/SourceCard";
 import { CATEGORY_META, categoryLabel, getVendorLogo, vendorLabel } from "@/lib/vendors";
 import { SourceDetail } from "@/views/SourceDetail";
+import { showToast } from "@/stores/toastStore";
 
 /** 扫描分类 chips 按设置的展示顺序排列。 */
 const SCAN_CATEGORY_CHIPS = [...ALL_SCAN_CATEGORIES].sort(
@@ -36,6 +39,7 @@ function formatDurationMs(ms: number): string {
  */
 export function Dashboard({ onOpenSource: _onOpenSource }: { onOpenSource: (id: string) => void }) {
   const { summary, state, startScan, error, background } = useScanStore();
+  const setSummary = useScanStore((s) => s.setSummary);
   const restoreLastScan = useScanStore((s) => s.restoreLastScan);
   const t = useT();
   const settings = useSettingsStore((s) => s.settings);
@@ -46,11 +50,31 @@ export function Dashboard({ onOpenSource: _onOpenSource }: { onOpenSource: (id: 
   // 头部「重新扫描」下拉的扫描范围模式；选择磁盘走卷选择对话框，自定义走目录选择器。
   const [scanMode, setScanMode] = useState<FileScanMode>("standard");
   const [volumeDialogOpen, setVolumeDialogOpen] = useState(false);
+  const [customDialogOpen, setCustomDialogOpen] = useState(false);
   // 待扫描页是默认视图：进入页面先看到它；点「开始扫描」或点历史记录才进入结果视图。
   const [entered, setEntered] = useState(false);
   // 上次扫描历史（后端聚合记录，最新在前）。
   const [scanHistory, setScanHistory] = useState<ScanRecord[]>([]);
   const clearSelection = useSelectionStore((s) => s.clear);
+  const selectForTarget = useSelectionStore((s) => s.selectForTarget);
+  const [targetGb, setTargetGb] = useState(20);
+
+  // 按目标空间勾选：只取可选 + 可再生项，累加到目标值后进入结果页。
+  const applyTarget = () => {
+    if (!summary) return;
+    const items = summary.sources.flatMap((s) => s.items).map((i) => ({
+      id: i.id,
+      bytes: i.bytes,
+      selectable: i.selectable !== false,
+      regenerability: i.regenerability,
+    }));
+    const ok = selectForTarget(items, targetGb * 1024 * 1024 * 1024);
+    if (!ok) {
+      showToast(t("目标空间超出可清理范围"), "info");
+      return;
+    }
+    setEntered(true);
+  };
 
   useEffect(() => {
     void fetchScanHistory()
@@ -63,6 +87,13 @@ export function Dashboard({ onOpenSource: _onOpenSource }: { onOpenSource: (id: 
     if (!entered) clearSelection();
   }, [entered, clearSelection]);
 
+  // 扫描完成后自动进入明细页；保留手动「查看上次结果」入口。
+  useEffect(() => {
+    if (state === "done" && summary && !entered) {
+      setEntered(true);
+    }
+  }, [state, summary, entered]);
+
   // 扫描范围（对齐设置「扫描范围」卡）：缓存分类多选，默认取设置 scanCategories，
   // 点击即时同步回设置；至少保留一个分类（与设置页同规则）。
   const scanCategories = settings.scanCategories ?? [];
@@ -73,8 +104,7 @@ export function Dashboard({ onOpenSource: _onOpenSource }: { onOpenSource: (id: 
     if (next.length === 0) return;
     updateSetting("scanCategories", next);
   };
-  // 目录范围（scanRoots）由头部扫描模式下拉维护；空数组 = 用户的磁盘。
-  const scanRoots = settings.scanRoots ?? [];
+  // 目录范围由头部扫描模式下拉维护；空数组 = 用户的磁盘。
   const clearScanRoots = () => updateSetting("scanRoots", []);
 
   // 下拉选择的扫描范围：标准=用户磁盘；选择磁盘=卷对话框；自定义=追加目录。
@@ -91,26 +121,30 @@ export function Dashboard({ onOpenSource: _onOpenSource }: { onOpenSource: (id: 
       setVolumeDialogOpen(true);
       return;
     }
-    void (async () => {
-      const dir = await selectFolder();
-      if (!dir || scanRoots.includes(dir)) return;
-      updateSetting("scanRoots", [...scanRoots, dir]);
-      setEntered(true);
-      void startScan();
-    })();
+    setCustomDialogOpen(true);
   };
+
+  const customScanDialog = (
+    <CustomScanDialog
+      open={customDialogOpen}
+      onClose={() => setCustomDialogOpen(false)}
+      onScan={({ prefs, prepare }) => {
+        void scanCustomDeepClean(prepare.scanId, prefs)
+          .then((next) => {
+            setSummary(next);
+            setEntered(true);
+          })
+          .catch((e: unknown) => showToast(String(e), "error"));
+      }}
+      t={t}
+    />
+  );
 
   // 点击最近一条历史：从持久化快照恢复上次扫描结果并进入结果视图。
   const openLastScan = async () => {
     const ok = await restoreLastScan();
     if (ok) setEntered(true);
   };
-
-  const startedAt = useScanStore((s) => s.startedAt);
-  const elapsed = (() => {
-    if (!startedAt) return 0;
-    return Math.floor((Date.now() - startedAt) / 1000);
-  })();
 
   // 默认显示待扫描页（即使上次结果已回填）；扫描中仍显示实时进度。
   if (!summary || !entered) {
@@ -119,104 +153,154 @@ export function Dashboard({ onOpenSource: _onOpenSource }: { onOpenSource: (id: 
         <div className="flex flex-1 items-center justify-center p-6">
           <div className="w-full max-w-md">
             <ScanProgressPanel />
-            {elapsed > 0 && (
-              <div className="mt-2 text-xs text-text-secondary">
-                {t("已扫描")} {formatSecondsAgo(elapsed)} {t(" ago")}
-              </div>
-            )}
           </div>
         </div>
       );
     }
     return (
-      <div className="flex flex-1 flex-col items-center justify-center overflow-y-auto p-6">
+      <>
+      <div className="flex flex-1 flex-col items-center overflow-y-auto p-6">
         {state === "scanning" && background && (
-          <div className="mb-3 w-full max-w-lg">
+          <div className="mb-3 w-full max-w-2xl">
             <ScanBackgroundBar />
           </div>
         )}
-        <div className="card flex w-full max-w-lg flex-col items-center gap-4 p-8 text-center">
-          <BrandMark variant="breathe" size={96} title={t("CachePal 吉祥物")} />
-          {/* 吉祥物气泡话术（Purrge 式亲和力）。 */}
-          <div className="relative -mt-2 rounded-xl border border-border bg-surface px-4 py-2 shadow-sm">
-            <span className="text-sm text-text-secondary">
-              {t("我在帮你盯着缓存空间，扫一下看看能腾出多少")}
-            </span>
-            <span className="absolute -top-1.5 left-1/2 h-3 w-3 -translate-x-1/2 rotate-45 border-l border-t border-border bg-surface" />
-          </div>
-          <div className="text-xs text-text-muted">
-            {t("只清理可再生缓存，所有删除进废纸篓、可撤销")}
-          </div>
-          {/* 扫描范围：缓存分类 chips，默认取设置 scanCategories，点击同步回设置。 */}
-          <div className="flex flex-col items-center gap-2">
-            <span className="text-xs text-text-secondary">{t("扫描范围")}</span>
-            <div className="flex max-w-[380px] flex-wrap justify-center gap-1.5">
-              {SCAN_CATEGORY_CHIPS.map((key) => {
-                const active = scanCategories.includes(key);
-                return (
-                  <button
-                    key={key}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => toggleScanCategory(key)}
-                    className={`focus-ring interactive rounded-full border px-2.5 py-1 text-xs transition-colors ${
-                      active
-                        ? "border-accent/40 bg-accent-soft font-medium text-accent"
-                        : "border-border text-text-secondary hover:bg-surface-2"
-                    }`}
-                  >
-                    {CATEGORY_META[key].label}
-                  </button>
-                );
-              })}
+
+        <div className="w-full max-w-2xl">
+          {/* 首屏先给结论：可回收多少、来自哪里、上次何时扫描。 */}
+          <section className="card p-6">
+            <div className="flex items-start justify-between gap-4">
+              <div className="min-w-0">
+                <div className="text-xs text-text-muted">{t("可回收空间")}</div>
+                <div className="stat-number mt-1 text-3xl text-accent">
+                  {summary ? formatBytes(summary.reclaimableBytes) : "—"}
+                </div>
+                <div className="mt-1 text-xs text-text-secondary">
+                  {summary
+                    ? `${t("来自 {n} 个来源", { n: summary.sources.length })} · ${t("上次扫描")} ${formatScanTime(summary.scannedAt)}`
+                    : t("扫描后显示可回收空间")}
+                </div>
+              </div>
+              <BrandMark variant="breathe" size={56} title={t("CachePal 吉祥物")} />
             </div>
-          </div>
-          {error && (
-            <div className="w-full rounded-lg border border-destructive/30 bg-destructive-soft px-3 py-2 text-xs text-destructive">
-              {t("扫描失败")}：{error}
+
+            <div className="mt-5 flex flex-wrap items-center gap-2">
+              <Button
+                variant="primary"
+                icon={Sparkles}
+                onClick={() => {
+                  if (scanMode === "custom") {
+                    setCustomDialogOpen(true);
+                    return;
+                  }
+                  setEntered(true);
+                  void startScan();
+                }}
+              >
+                {t("开始扫描")}
+              </Button>
+              {summary && (
+                <Button variant="secondary" onClick={() => setEntered(true)}>
+                  {t("查看上次结果")}
+                </Button>
+              )}
+
+              {/* 目标空间：按“腾出 N GB”自动勾选可再生项，不改变风险语义。 */}
+              <div className="ml-auto flex items-center gap-1.5">
+                <span className="text-xs text-text-muted">{t("腾出")}</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={4096}
+                  value={targetGb}
+                  onChange={(e) => setTargetGb(Math.max(1, Math.min(4096, Number(e.target.value) || 1)))}
+                  aria-label={t("腾出")}
+                  className="tabular h-8 w-14 rounded-md border border-border bg-surface px-2 text-right text-xs outline-none focus:border-accent"
+                />
+                <span className="text-xs text-text-secondary">GB</span>
+                <Button variant="secondary" size="sm" disabled={!summary} onClick={applyTarget}>
+                  {t("按目标勾选")}
+                </Button>
+              </div>
+            </div>
+
+            <div className="mt-3 flex flex-wrap gap-x-3 text-2xs text-text-muted">
+              <span>{t("只勾选可安全再生的项目")}</span>
+              <span>{t("所有删除进废纸篓、可撤销")}</span>
+            </div>
+
+            {error && (
+              <div className="mt-3 w-full rounded-lg border border-destructive/30 bg-destructive-soft px-3 py-2 text-xs text-destructive">
+                {t("扫描失败")}：{error}
+              </div>
+            )}
+          </section>
+
+          {/* 扫描范围：缓存分类 chips，默认取设置 scanCategories，点击同步回设置。 */}
+          <section className="card mt-4 p-5">
+            <div className="flex flex-col gap-2">
+              <span className="text-xs text-text-secondary">{t("扫描范围")}</span>
+              <div className="flex flex-wrap gap-1.5">
+                {SCAN_CATEGORY_CHIPS.map((key) => {
+                  const active = scanCategories.includes(key);
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => toggleScanCategory(key)}
+                      className={`focus-ring interactive rounded-full border px-2.5 py-1 text-xs transition-colors ${
+                        active
+                          ? "border-accent/40 bg-accent-soft font-medium text-accent"
+                          : "border-border text-text-secondary hover:bg-surface-2"
+                      }`}
+                    >
+                      {CATEGORY_META[key].label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </section>
+
+          {summary && (
+            <div className="mt-4">
+              <DiskMeterCard summary={summary} />
             </div>
           )}
-          <Button
-            variant="primary"
-            icon={Sparkles}
-            onClick={() => {
-              setEntered(true);
-              void startScan();
-            }}
-          >
-            {t("开始扫描")}
-          </Button>
-        </div>
 
-        {/* 上次扫描：只显示最近一条，不点击则留在待扫描页，点击进入上次扫描结果。 */}
-        <div className="mb-2 mt-6 w-full max-w-lg">
-          <div className="mb-2 flex items-center gap-1.5 text-xs font-medium text-text-secondary">
-            <Clock size={13} className="text-text-muted" />
-            {t("上次扫描")}
-          </div>
-          <div className="card overflow-hidden">
-            {scanHistory.length === 0 ? (
-              <div className="px-4 py-4 text-center text-xs text-text-muted">{t("暂无扫描记录")}</div>
-            ) : (
-              <button
-                type="button"
-                onClick={() => void openLastScan()}
-                className="focus-ring interactive flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-surface-2"
-              >
-                <div className="min-w-0 flex-1">
-                  <div className="text-sm">{formatScanTime(scanHistory[0].startedAt)}</div>
-                  <div className="mt-0.5 text-2xs text-text-muted">
-                    {t("{n} 个来源", { n: scanHistory[0].sourceCount })} ·{" "}
-                    {t("{n} 项", { n: scanHistory[0].itemCount })} · {formatDurationMs(scanHistory[0].durationMs)}
+          {/* 上次扫描：只显示最近一条，点击进入上次扫描结果。 */}
+          <div className="mb-2 mt-4 w-full">
+            <div className="mb-2 flex items-center gap-1.5 text-xs font-medium text-text-secondary">
+              <Clock size={13} className="text-text-muted" />
+              {t("上次扫描")}
+            </div>
+            <div className="card overflow-hidden">
+              {scanHistory.length === 0 ? (
+                <div className="px-4 py-4 text-center text-xs text-text-muted">{t("暂无扫描记录")}</div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => void openLastScan()}
+                  className="focus-ring interactive flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-surface-2"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="text-sm">{formatScanTime(scanHistory[0].startedAt)}</div>
+                    <div className="mt-0.5 text-2xs text-text-muted">
+                      {t("{n} 个来源", { n: scanHistory[0].sourceCount })} ·{" "}
+                      {t("{n} 项", { n: scanHistory[0].itemCount })} · {formatDurationMs(scanHistory[0].durationMs)}
+                    </div>
                   </div>
-                </div>
-                <span className="tabular shrink-0 text-sm font-medium">{formatBytes(scanHistory[0].reclaimableBytes)}</span>
-                <ChevronRight size={14} className="shrink-0 text-text-muted" />
-              </button>
-            )}
+                  <span className="tabular shrink-0 text-sm font-medium">{formatBytes(scanHistory[0].reclaimableBytes)}</span>
+                  <ChevronRight size={14} className="shrink-0 text-text-muted" />
+                </button>
+              )}
+            </div>
           </div>
         </div>
       </div>
+      {customScanDialog}
+      </>
     );
   }
 
@@ -240,7 +324,7 @@ export function Dashboard({ onOpenSource: _onOpenSource }: { onOpenSource: (id: 
 
   return (
     <>
-      <DeepCleanWorkspace summary={summary} sources={visibleSources} activeSource={activeSource} query={query} setQuery={setQuery} onSelect={setActiveSourceId} onScan={startScan} scanning={state === "scanning"} onPickRegenerable={pickRegenerable} scanMode={scanMode} onScanMode={handleScanMode} />
+      <DeepCleanWorkspace summary={summary} sources={visibleSources} activeSource={activeSource} query={query} setQuery={setQuery} onSelect={setActiveSourceId} onRescan={() => { if (scanMode === "custom") { setCustomDialogOpen(true); return; } setEntered(false); void startScan(); }} scanning={state === "scanning"} onPickRegenerable={pickRegenerable} scanMode={scanMode} onScanMode={handleScanMode} />
       <VolumeScanDialog
         open={volumeDialogOpen}
         onClose={() => setVolumeDialogOpen(false)}
@@ -253,11 +337,12 @@ export function Dashboard({ onOpenSource: _onOpenSource }: { onOpenSource: (id: 
         }}
         t={t}
       />
+      {customScanDialog}
     </>
   );
 }
 
-function DeepCleanWorkspace({ summary, sources, activeSource, query, setQuery, onSelect, onScan, scanning, onPickRegenerable, scanMode, onScanMode }: { summary: NonNullable<ReturnType<typeof useScanStore.getState>["summary"]>; sources: CacheSource[]; activeSource: CacheSource | null; query: string; setQuery: (value: string) => void; onSelect: (id: string) => void; onScan: () => Promise<void>; scanning: boolean; onPickRegenerable: () => void; scanMode: FileScanMode; onScanMode: (mode: FileScanMode) => void }) {
+function DeepCleanWorkspace({ summary, sources, activeSource, query, setQuery, onSelect, onRescan, scanning, onPickRegenerable, scanMode, onScanMode }: { summary: NonNullable<ReturnType<typeof useScanStore.getState>["summary"]>; sources: CacheSource[]; activeSource: CacheSource | null; query: string; setQuery: (value: string) => void; onSelect: (id: string) => void; onRescan: () => void; scanning: boolean; onPickRegenerable: () => void; scanMode: FileScanMode; onScanMode: (mode: FileScanMode) => void }) {
   const t = useT();
   const selected = useSelectionStore((s) => s.selected);
   const selectedBytes = summary.sources.flatMap((s) => s.items).filter((i) => selected.has(i.id)).reduce((sum, i) => sum + i.bytes, 0);
@@ -267,7 +352,7 @@ function DeepCleanWorkspace({ summary, sources, activeSource, query, setQuery, o
         <div className="min-w-0 flex-1"><h1 className="text-lg font-semibold">{t("深度清理")}</h1><p className="mt-0.5 text-2xs text-text-muted">{summary.disk.label} · {t("扫描到 {n} 个来源", { n: summary.sources.length })}</p></div>
         <div className="deep-clean-disk-chip"><span className="text-sm font-medium">{summary.disk.label}</span><span className="tabular text-xs text-text-muted">{formatBytes(summary.disk.freeBytes)} {t("可用")}</span></div>
         {/* 重新扫描分裂按钮：主按钮按当前范围重扫，下拉可切标准/选择磁盘/自定义清理。 */}
-        <ScanModeButton mode={scanMode} onSelect={onScanMode} onScan={() => void onScan()} t={t} primaryLabel={t("重新扫描")} variant="outline" disabled={scanning} />
+        <ScanModeButton mode={scanMode} onSelect={onScanMode} onScan={onRescan} t={t} primaryLabel={t("重新扫描")} variant="outline" disabled={scanning} />
       </header>
       <div className="deep-clean-body flex min-h-0 flex-1">
         <aside className="deep-clean-sidebar flex w-[280px] shrink-0 flex-col border-r border-border bg-surface-2/40">
@@ -275,7 +360,7 @@ function DeepCleanWorkspace({ summary, sources, activeSource, query, setQuery, o
           <div className="min-h-0 flex-1 overflow-auto p-2">{sources.map((source) => <SourceNavRow key={source.id} source={source} active={source.id === activeSource?.id} onClick={() => onSelect(source.id)} />)}</div>
         </aside>
         <section className="deep-clean-list min-w-0 flex-1 overflow-auto">
-          {activeSource ? <SourceDetailContent source={activeSource} onPickRegenerable={onPickRegenerable} /> : <div className="p-5"><DiskMeterCard summary={summary} /><div className="mt-4 grid grid-cols-3 gap-3"><div className="card p-4"><div className="text-2xs text-text-muted">{t("可清理空间")}</div><div className="stat-number mt-2 text-2xl text-accent">{formatBytes(summary.reclaimableBytes)}</div></div><div className="card p-4"><div className="text-2xs text-text-muted">{t("扫描来源")}</div><div className="stat-number mt-2 text-2xl">{summary.sources.length}</div></div><div className="card p-4"><div className="text-2xs text-text-muted">{t("当前已选")}</div><div className="stat-number mt-2 text-2xl">{formatBytes(selectedBytes)}</div></div></div></div>}
+          {activeSource ? <SourceDetailContent source={activeSource} onPickRegenerable={onPickRegenerable} /> : <div className="p-5"><DiskMeterCard summary={summary} /><div className="mt-4"><AttributionCard summary={summary} /></div><div className="mt-4 grid grid-cols-3 gap-3"><div className="card p-4"><div className="text-2xs text-text-muted">{t("可清理空间")}</div><div className="stat-number mt-2 text-2xl text-accent">{formatBytes(summary.reclaimableBytes)}</div></div><div className="card p-4"><div className="text-2xs text-text-muted">{t("扫描来源")}</div><div className="stat-number mt-2 text-2xl">{summary.sources.length}</div></div><div className="card p-4"><div className="text-2xs text-text-muted">{t("当前已选")}</div><div className="stat-number mt-2 text-2xl">{formatBytes(selectedBytes)}</div></div></div></div>}
         </section>
       </div>
     </div>

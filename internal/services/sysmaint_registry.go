@@ -1,6 +1,9 @@
 package services
 
 import (
+	"context"
+	"sync"
+
 	"github.com/HanoCode/CachePal/internal/core/sysmaint/regresidue"
 )
 
@@ -17,6 +20,7 @@ type RegistryEntryDTO struct {
 // 前端在条目数大时自行提示「清理后重新扫描可继续发现」。
 type RegistryScanDTO struct {
 	Denied     bool               `json:"denied"`
+	Cancelled  bool               `json:"cancelled,omitempty"` // 用户中断；结果须丢弃
 	Entries    []RegistryEntryDTO `json:"entries"`
 	Truncated  bool               `json:"truncated"` // 预留：超 200 条时置位提示
 	TotalCount int                `json:"totalCount"`
@@ -34,17 +38,57 @@ type RegistryDeleteDTO struct {
 // 备份失败整批拒绝；备份文件经 backup_ledger 登记。
 type RegistryService struct {
 	Settings *SettingsService
+
+	cancelMu   sync.Mutex
+	scanCancel context.CancelFunc
+}
+
+// CancelScan 中断当前注册表扫描（无扫描在跑时返回 false）。
+func (s *RegistryService) CancelScan() bool {
+	s.cancelMu.Lock()
+	defer s.cancelMu.Unlock()
+	if s.scanCancel == nil {
+		return false
+	}
+	s.scanCancel()
+	return true
 }
 
 // Scan 只读扫描 HKCR\Applications 文件关联残留（铁证四条件全过才输出）。
 func (s *RegistryService) Scan() RegistryScanDTO {
+	ctx, cancel := context.WithCancel(context.Background())
+	s.cancelMu.Lock()
+	s.scanCancel = cancel
+	s.cancelMu.Unlock()
+	defer func() {
+		cancel()
+		s.cancelMu.Lock()
+		s.scanCancel = nil
+		s.cancelMu.Unlock()
+	}()
 	if s.Settings == nil || !SettingBool(s.Settings, "sysmaintRegistry") {
 		return RegistryScanDTO{Denied: true}
 	}
-	entries, err := regresidue.Scan()
-	if err != nil {
+	// core 枚举是同步循环：放到 goroutine，select 观察取消，取消即丢弃结果。
+	type scanResult struct {
+		entries []regresidue.Entry
+		err     error
+	}
+	ch := make(chan scanResult, 1)
+	go func() {
+		entries, err := regresidue.Scan()
+		ch <- scanResult{entries: entries, err: err}
+	}()
+	var res scanResult
+	select {
+	case <-ctx.Done():
+		return RegistryScanDTO{Cancelled: true}
+	case res = <-ch:
+	}
+	if res.err != nil {
 		return RegistryScanDTO{Entries: []RegistryEntryDTO{}}
 	}
+	entries := res.entries
 	out := make([]RegistryEntryDTO, 0, len(entries))
 	for _, e := range entries {
 		out = append(out, RegistryEntryDTO{

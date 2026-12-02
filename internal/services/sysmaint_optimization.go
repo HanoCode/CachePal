@@ -27,6 +27,7 @@ type SystemOptimizationCatalogDTO struct {
 	ScanID    string                      `json:"scanId"`
 	Platform  string                      `json:"platform"`
 	ScannedAt int64                       `json:"scannedAt"`
+	Cancelled bool                        `json:"cancelled,omitempty"` // 用户中断；结果须丢弃
 	Items     []SystemOptimizationItemDTO `json:"items"`
 }
 
@@ -70,12 +71,41 @@ type SystemOptimizationService struct {
 	catalog   SystemOptimizationCatalogDTO
 	lastItems []optimization.Item
 	plans     map[string]optimizationPlan
+
+	cancelMu   sync.Mutex
+	scanCancel context.CancelFunc
+}
+
+// CancelScan 中断当前系统优化扫描（无扫描在跑时返回 false）。
+func (s *SystemOptimizationService) CancelScan() bool {
+	s.cancelMu.Lock()
+	defer s.cancelMu.Unlock()
+	if s.scanCancel == nil {
+		return false
+	}
+	s.scanCancel()
+	return true
 }
 
 func (s *SystemOptimizationService) Scan() SystemOptimizationCatalogDTO {
+	ctx, cancel := context.WithCancel(context.Background())
+	s.cancelMu.Lock()
+	s.scanCancel = cancel
+	s.cancelMu.Unlock()
+	defer func() {
+		cancel()
+		s.cancelMu.Lock()
+		s.scanCancel = nil
+		s.cancelMu.Unlock()
+	}()
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	items, err := optimization.Scan(context.Background())
+	items, err := optimization.Scan(ctx)
+	// 用户中断：丢弃结果，不更新 catalog / lastItems（后续 Prepare 仍按上次扫描校验）。
+	if ctx.Err() != nil {
+		return SystemOptimizationCatalogDTO{Cancelled: true}
+	}
 	if err != nil {
 		items = nil
 	}

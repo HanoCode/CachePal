@@ -21,6 +21,9 @@ import {
   X,
   CloudUpload,
   CloudDownload,
+  Network,
+  Copy,
+  Check,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { Settings, SourceCategory } from "@/services/types";
@@ -30,19 +33,26 @@ import { useT } from "@/lib/i18n";
 import { useSettingsStore } from "@/stores/settingsStore";
 import {
   fetchRules,
+  fetchRuleStats,
   fetchSessionSyncConfig,
   fetchSessionSyncStatus,
   saveSessionSyncConfig,
   sessionSyncPush,
   sessionSyncPull,
   type RuleInfo,
+  type RuleStatsReport,
 } from "@/services/api";
+import { formatBytes, formatCount } from "@/lib/format";
 import { SizeText } from "@/components/SizeText";
 import type {
   SessionSyncDTO,
   SessionSyncStatusDTO,
 } from "../../bindings/github.com/HanoCode/CachePal/internal/services/models.js";
-import { AiExplainService } from "../../bindings/github.com/HanoCode/CachePal/internal/services";
+import {
+  AiExplainService,
+  WorkbenchService,
+} from "../../bindings/github.com/HanoCode/CachePal/internal/services";
+import type { MCPSetupDTO } from "../../bindings/github.com/HanoCode/CachePal/internal/services/models.js";
 import { useUpdateStore } from "@/stores/updateStore";
 import { Button } from "@/components/Button";
 import { NumberField, Segmented, Select, Switch, TextField } from "@/components/controls";
@@ -53,11 +63,14 @@ const SECTIONS: { key: string; label: string; icon: LucideIcon }[] = [
   { key: "security", label: "安全", icon: Lock },
   { key: "performance", label: "性能", icon: SlidersHorizontal },
   { key: "ai", label: "AI 工具", icon: Bot },
+  { key: "mcp", label: "AI 接入", icon: Network },
   { key: "notifications", label: "通知", icon: Bell },
   { key: "rules", label: "规则", icon: ScrollText },
   { key: "advanced", label: "高级", icon: SlidersHorizontal },
   { key: "sysmaint", label: "系统维护", icon: Wrench },
 ];
+
+const MCP_TOOLS = ["scan", "plan", "explain", "clean", "rules", "projects", "attribution", "history"];
 
 /** 扫描分类说明文案的键；渲染时交给 t()，语言切换即时生效。 */
 const CATEGORY_HELP_KEY: Record<SourceCategory, string> = {
@@ -312,9 +325,28 @@ export function SettingsView() {  const scrollRef = useScrollFade<HTMLDivElement
   const { settings, loaded, load, update, reset } = useSettingsStore();
   const t = useT();
   const [section, setSection] = useState("general");
+  // MCP 接入配置只读；进入该分区时加载一次，失败时显示明确提示而不是空白。
+  const [mcpSetup, setMcpSetup] = useState<MCPSetupDTO | null>(null);
+  const [mcpError, setMcpError] = useState("");
+  const [copied, setCopied] = useState("");
+  useEffect(() => {
+    if (section !== "mcp") return;
+    let alive = true;
+    WorkbenchService.MCPSetup()
+      .then((v) => { if (alive) setMcpSetup(v); })
+      .catch((e) => { if (alive) setMcpError(String(e)); });
+    return () => { alive = false; };
+  }, [section]);
+  const copyMcp = (key: string, text: string) => {
+    void navigator.clipboard.writeText(text).then(() => {
+      setCopied(key);
+      window.setTimeout(() => setCopied(""), 1500);
+    }).catch(() => setMcpError("复制失败，请手动选中文本复制"));
+  };
   const [newIgnore, setNewIgnore] = useState("");
   // 规则明细：进入规则页时加载一次，只读。
   const [rules, setRules] = useState<RuleInfo[] | null>(null);
+  const [ruleStats, setRuleStats] = useState<RuleStatsReport | null>(null);
   const [rulesError, setRulesError] = useState<string | null>(null);
   const [rulesPageSize, setRulesPageSize] = useState(20);
   const [rulesPage, setRulesPage] = useState(1);
@@ -328,9 +360,11 @@ export function SettingsView() {  const scrollRef = useScrollFade<HTMLDivElement
   useEffect(() => {
     if (section !== "rules" || rules !== null) return;
     let cancelled = false;
-    fetchRules()
-      .then((list) => {
-        if (!cancelled) setRules(list);
+    void Promise.all([fetchRules(), fetchRuleStats()])
+      .then(([list, stats]) => {
+        if (cancelled) return;
+        setRules(list);
+        setRuleStats(stats);
       })
       .catch((e) => {
         if (!cancelled) setRulesError(String(e));
@@ -356,6 +390,11 @@ export function SettingsView() {  const scrollRef = useScrollFade<HTMLDivElement
   const rulesTotalPages = Math.max(1, Math.ceil(ruleCount / rulesPageSize));
   const rulesCurrentPage = Math.min(rulesPage, rulesTotalPages);
   const pagedRules = rules?.slice((rulesCurrentPage - 1) * rulesPageSize, rulesCurrentPage * rulesPageSize) ?? [];
+  const statsById = new Map((ruleStats?.rules ?? []).map((s) => [s.ruleId, s]));
+  const topRuleStats = [...(ruleStats?.rules ?? [])]
+    .filter((s) => s.hits > 0)
+    .sort((a, b) => b.lastBytes - a.lastBytes || b.hits - a.hits)
+    .slice(0, 5);
 
   const selectedCategories = settings.scanCategories?.length ? settings.scanCategories : ALL_SCAN_CATEGORIES;
   const toggleCategory = (key: SourceCategory, checked: boolean) => {
@@ -394,7 +433,7 @@ export function SettingsView() {  const scrollRef = useScrollFade<HTMLDivElement
 
       {/* Panel（在模态弹窗内随容器宽度自适应） */}
       <div ref={scrollRef} className="scroll-fade flex-1 overflow-auto p-6">
-        <div className="mx-auto max-w-[560px]">
+        <div className="mx-auto max-w-[680px]">
           {/* ── 通用 ────────────────────────────────────────────────────────── */}
           {section === "general" && (
             <>
@@ -423,6 +462,16 @@ export function SettingsView() {  const scrollRef = useScrollFade<HTMLDivElement
                     ]}
                   />
                 </Row>
+                <Row
+                  title="光标光晕"
+                  description="跟随鼠标的柔和光晕；关闭后减少视觉干扰，也更省电"
+                >
+                  <Switch
+                    checked={settings.mouseHaloEnabled}
+                    onChange={set("mouseHaloEnabled")}
+                    label="启用光标光晕"
+                  />
+                </Row>
               </Card>
               <Card title="更新">
                 <Row title="自动检查更新" description="每天检查一次新版本，发现后自动下载，重启即可更新">
@@ -443,6 +492,32 @@ export function SettingsView() {  const scrollRef = useScrollFade<HTMLDivElement
                       { value: "tray", label: "最小化到托盘" },
                       { value: "quit", label: "退出" },
                     ]}
+                  />
+                </Row>
+                <Row title="开机自动启动" description="登录后在后台常驻托盘，不自动弹出主窗口">
+                  <Switch
+                    checked={settings.autoStart}
+                    onChange={set("autoStart")}
+                    label="开机自动启动"
+                  />
+                </Row>
+              </Card>
+              <Card title="启动与隐私">
+                <Row title="启动后自动扫描" description="打开应用时在后台跑一次只读扫描，结果不落盘也不会自动清理">
+                  <Switch
+                    checked={settings.autoScanOnLaunch}
+                    onChange={set("autoScanOnLaunch")}
+                    label="启动后自动扫描"
+                  />
+                </Row>
+                <Row
+                  title="清理前检查生产文件"
+                  description="清理涉及工作目录时，先用 git/构建文件做一次只读确认，避免误删未提交改动"
+                >
+                  <Switch
+                    checked={settings.refCheckEnabled}
+                    onChange={set("refCheckEnabled")}
+                    label="清理前检查生产文件"
                   />
                 </Row>
               </Card>
@@ -589,8 +664,8 @@ export function SettingsView() {  const scrollRef = useScrollFade<HTMLDivElement
             <>
               <h1 className="mb-5 text-lg font-semibold">性能</h1>
 
-              <Card title="性能门禁" description="当系统资源不足时拒绝扫描，保护系统稳定性">
-                <Row title="启用性能门禁" description="当剩余磁盘空间、CPU 负载或内存不足时拒绝扫描">
+              <Card title="性能门禁" description="默认关闭。开启后，系统资源不足时会拒绝扫描或清理，保护系统稳定性。关闭时扫描与清理不受资源限制拦截。">
+                <Row title="启用性能门禁" description="当剩余磁盘空间、CPU 负载或内存不足时拒绝扫描与清理">
                   <Switch
                     checked={settings.perfGate}
                     onChange={set("perfGate")}
@@ -1047,7 +1122,140 @@ export function SettingsView() {  const scrollRef = useScrollFade<HTMLDivElement
             </>
           )}
 
-          {/* ── 通知 ────────────────────────────────────────────────────────── */}
+          {/* ── AI 接入 ─────────────────────────────────────────────────────── */}
+          {section === "mcp" && (
+            <>
+              <div className="mb-5">
+                <h1 className="text-lg font-semibold">AI 接入</h1>
+                <p className="mt-1 text-xs leading-relaxed text-text-muted">
+                  让 Claude Code / Codex / Cursor 查询缓存并生成清理计划。删除仍走 CachePal
+                  的回收站与风险闸门，且必须显式确认。
+                </p>
+              </div>
+
+              <section className="mb-5">
+                <h2 className="mb-2 px-1 text-sm font-medium text-text-secondary">服务信息</h2>
+                <div className="card divide-y divide-border overflow-hidden rounded-xl">
+                  <div className="px-4 py-3.5">
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="text-md">可执行文件</span>
+                      <span className="shrink-0 rounded-sm bg-surface-2 px-1.5 py-0.5 text-2xs text-text-muted">
+                        MCP Server
+                      </span>
+                    </div>
+                    <p className="mt-0.5 text-xs text-text-muted">
+                      GUI 主程序本身即为 MCP server，无需额外安装 CLI。
+                    </p>
+                    <div className="mt-2 flex items-start gap-2 rounded-lg border border-border bg-surface-2 p-2">
+                      <code className="min-w-0 flex-1 break-all font-mono text-2xs leading-relaxed text-text-secondary">
+                        {mcpSetup?.command ?? "读取中…"}
+                      </code>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        icon={copied === "command" ? Check : Copy}
+                        className="shrink-0"
+                        disabled={!mcpSetup}
+                        aria-label="复制可执行文件路径"
+                        onClick={() => mcpSetup && copyMcp("command", mcpSetup.command)}
+                      >
+                        {copied === "command" ? "已复制" : "复制"}
+                      </Button>
+                    </div>
+                  </div>
+                  <div className="px-4 py-3.5">
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="text-md">可用工具</span>
+                      <span className="tabular shrink-0 rounded-lg bg-accent-soft px-2.5 py-1 text-sm text-accent">
+                        {mcpSetup?.toolCount ?? "—"}
+                      </span>
+                    </div>
+                    <div className="mt-2 flex flex-wrap gap-1">
+                      {MCP_TOOLS.map((tool) => (
+                        <code
+                          key={tool}
+                          className="rounded-sm bg-surface-2 px-1.5 py-0.5 font-mono text-2xs text-text-muted"
+                        >
+                          {tool}
+                        </code>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </section>
+
+              <section className="mb-5">
+                <h2 className="mb-2 px-1 text-sm font-medium text-text-secondary">客户端配置</h2>
+                <div className="space-y-3">
+                  <div className="rounded-xl border border-border bg-surface p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="min-w-0 flex-1">
+                        <div className="text-md">Claude Code / Cursor</div>
+                        <div className="mt-0.5 break-words text-xs text-text-muted">
+                          Claude 可用 <code>claude mcp add-json</code>；Cursor 写入 MCP 配置文件
+                        </div>
+                      </div>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        className="shrink-0"
+                        disabled={!mcpSetup}
+                        onClick={() => mcpSetup && copyMcp("claude", mcpSetup.claudeJson)}
+                      >
+                        {copied === "claude" ? "已复制" : "复制 JSON"}
+                      </Button>
+                    </div>
+                    <pre className="mt-2.5 max-h-32 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-surface-2 p-2.5 font-mono text-2xs leading-relaxed text-text-secondary">
+                      {mcpSetup?.claudeJson ?? "读取中…"}
+                    </pre>
+                  </div>
+                  <div className="rounded-xl border border-border bg-surface p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="min-w-0 flex-1">
+                        <div className="text-md">Codex</div>
+                        <div className="mt-0.5 break-words text-xs text-text-muted">
+                          追加到 <code>~/.codex/config.toml</code>
+                        </div>
+                      </div>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        className="shrink-0"
+                        disabled={!mcpSetup}
+                        onClick={() => mcpSetup && copyMcp("codex", mcpSetup.codexToml)}
+                      >
+                        {copied === "codex" ? "已复制" : "复制 TOML"}
+                      </Button>
+                    </div>
+                    <pre className="mt-2.5 max-h-32 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-surface-2 p-2.5 font-mono text-2xs leading-relaxed text-text-secondary">
+                      {mcpSetup?.codexToml ?? "读取中…"}
+                    </pre>
+                  </div>
+                </div>
+              </section>
+
+              <section className="mb-5">
+                <h2 className="mb-2 px-1 text-sm font-medium text-text-secondary">Agent 的使用顺序</h2>
+                <div className="card rounded-xl p-4 text-xs leading-relaxed text-text-secondary">
+                  <ol className="space-y-1.5">
+                    <li>1. scan — 看能清什么</li>
+                    <li>2. explain — 看为什么建议清理</li>
+                    <li>3. plan — 生成计划与 planToken</li>
+                    <li>4. clean — 只有这一步会删除，且必须显式确认</li>
+                  </ol>
+                  <p className="mt-3 rounded-lg bg-surface-2 p-2.5 text-2xs text-text-muted">
+                    非安全项必须带 planToken；计划签发 15 分钟后失效，磁盘状态变化也会被拒绝。
+                    这些约束已写进 MCP 的 initialize 指令，客户端会自动收到。
+                  </p>
+                </div>
+              </section>
+
+              {mcpError && <div className="mb-4 text-xs text-destructive">{mcpError}</div>}
+              {mcpSetup?.note && (
+                <p className="text-2xs leading-relaxed text-text-muted">{mcpSetup.note}</p>
+              )}
+            </>
+          )}
           {section === "notifications" && (
             <>
               <h1 className="mb-5 text-lg font-semibold">通知</h1>
@@ -1089,6 +1297,31 @@ export function SettingsView() {  const scrollRef = useScrollFade<HTMLDivElement
                   </div>
                 </Row>
               </Card>
+              <Card title="规则命中率">
+                <div className="px-5 py-3 text-xs text-text-secondary">
+                  基于 {formatCount(ruleStats?.totalScans ?? 0)} 次 GUI 扫描的本地累计统计。命中 = 规则实际量到内容，
+                  不受临时尺寸筛选影响；CLI / MCP 的临时扫描不计入分母。
+                </div>
+                {topRuleStats.length > 0 ? (
+                  <div className="space-y-1.5 px-5 pb-4">
+                    {topRuleStats.map((s) => (
+                      <div key={s.ruleId} className="flex items-center gap-3 text-xs">
+                        <span className="min-w-0 flex-1 truncate text-text-secondary" title={s.ruleId}>
+                          {s.name || s.ruleId}
+                        </span>
+                        <span className="shrink-0 tabular-nums text-text-muted">
+                          {s.hits}/{s.scans} · {Math.round(s.hitRate * 100)}%
+                        </span>
+                        <span className="w-20 shrink-0 text-right tabular-nums text-text-secondary">
+                          {formatBytes(s.lastBytes)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="px-5 pb-4 text-xs text-text-muted">还没有可统计的扫描命中，先运行一次扫描。</div>
+                )}
+              </Card>
               <Card title={rules ? `规则明细（${rules.length} 条）` : "规则明细"}>
                 {rulesError && (
                   <div className="px-5 py-3.5 text-xs text-text-muted">加载失败：{rulesError}</div>
@@ -1105,6 +1338,12 @@ export function SettingsView() {  const scrollRef = useScrollFade<HTMLDivElement
                     {r.impactWarning && <div className="mt-0.5 text-xs text-redownload font-medium">⚠ {r.impactWarning}</div>}
                     {r.impact && <div className="mt-0.5 text-xs text-text-secondary">{r.impact}</div>}
                     <div className="mt-1 text-2xs text-text-muted">分类：{r.category}</div>
+                    {statsById.has(r.id) && (
+                      <div className="mt-1 text-2xs text-text-muted">
+                        命中 {statsById.get(r.id)!.hits}/{statsById.get(r.id)!.scans}
+                        （{Math.round(statsById.get(r.id)!.hitRate * 100)}%）· 最近 {formatBytes(statsById.get(r.id)!.lastBytes)}
+                      </div>
+                    )}
                     {r.paths.length > 0 && (
                       <ul className="mt-1 space-y-0.5">
                         {r.paths.map((p) => (

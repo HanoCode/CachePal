@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"sync"
+	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
@@ -21,8 +22,9 @@ import (
 // 模式）：改阈值走 Filter 内存重过滤不重扫；删除只接受会话内且大小未变的
 // 路径，前端传来的任意路径一律拒绝。
 type LargeFilesService struct {
-	ctx      context.Context
-	Settings *SettingsService
+	ctx           context.Context
+	Settings      *SettingsService
+	CustomCleanup *CustomCleanupService
 
 	mu       sync.Mutex
 	executor clean.Executor
@@ -39,10 +41,11 @@ type LargeFilesService struct {
 }
 
 type largeFilesSession struct {
-	taskID  string
-	scanner *largefiles.Scanner
-	sizes   map[string]int64 // path -> size（删除前比对，防漂移）
-	roots   []string
+	taskID        string
+	scanner       *largefiles.Scanner
+	sizes         map[string]int64 // path -> size（删除前比对，防漂移）
+	roots         []string
+	customEntries []LargeFileEntryDTO // 来自自定义规则扫描；scanner 为 nil 时用
 }
 
 var _ interface {
@@ -115,8 +118,30 @@ func (s *LargeFilesService) Filter(scanID string, minMB int) LargeFilesResultDTO
 	if !ok || sess == nil {
 		return LargeFilesResultDTO{}
 	}
+	if sess.scanner == nil {
+		return s.filterCustomLarge(scanID, sess, minBytesFromMB(minMB))
+	}
 	res := sess.scanner.Filter(minBytesFromMB(minMB))
 	return s.largeFilesResultDTO(scanID, res)
+}
+
+// filterCustomLarge re-filters the authoritative custom-rule entries without
+// re-walking the filesystem (same semantics as Scanner.Filter).
+func (s *LargeFilesService) filterCustomLarge(scanID string, sess *largeFilesSession, minBytes int64) LargeFilesResultDTO {
+	entries := make([]LargeFileEntryDTO, 0, len(sess.customEntries))
+	var total int64
+	for _, e := range sess.customEntries {
+		if e.Size < minBytes {
+			continue
+		}
+		entries = append(entries, e)
+		total += e.Size
+	}
+	return LargeFilesResultDTO{
+		TaskID: scanID, Roots: sess.roots, ScannedAt: time.Now().UTC().Format(time.RFC3339),
+		MinBytes: minBytes, TotalBytes: total, TotalCount: len(entries),
+		ReturnedCount: len(entries), Entries: entries,
+	}
 }
 
 // Cancel 取消当前扫描。

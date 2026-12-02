@@ -101,6 +101,8 @@ needs_opt_in = true
 impact = "Codex 会话记录。删除仅本地生效，不影响云端副本；不可重新生成。默认不勾选"
 paths = ["~/.codex/sessions/**/*.jsonl"]
 mode = "whole"
+# 会话正文与环境快照必须同批清理，避免残留快照指向已删除的会话。
+cohort_with = ["agent-codex-session-env"]
 
 [[rules]]
 id = "agent-codex-session-env"

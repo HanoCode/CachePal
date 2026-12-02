@@ -25,6 +25,16 @@ var discoverSkipNames = map[string]bool{
 	"System Volume Information": true,
 }
 
+// DiscoverProjectDirs 是 discoverProjectDirs 的导出包装。projects 包按项目维度
+// 汇总缓存时必须用同一套「标记文件 → 项目目录 → 子目录」语义，否则界面里
+// 「深度清理」和「项目清理」会数出两套不同的项目。
+func DiscoverProjectDirs(ctx context.Context, roots []string, marker, subdir string, maxDepth int) []string {
+	if maxDepth <= 0 {
+		maxDepth = defaultDiscoverDepth
+	}
+	return discoverProjectDirs(ctx, roots, marker, subdir, maxDepth)
+}
+
 // discoverProjectDirs 在 roots 下查找包含 marker 文件的项目目录，并返回其 subdir 子目录的绝对路径。
 // 只返回真实存在的目录；不跟随符号链接；遍历受深度与条目数上限约束，并响应 ctx 取消。
 // 项目目录本身位于 root 之下，深度 0 为 root。

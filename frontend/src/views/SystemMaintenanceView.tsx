@@ -4,7 +4,9 @@ import type { LucideIcon } from "lucide-react";
 import { Button } from "@/components/Button";
 import { Modal } from "@/components/Modal";
 import { Drawer } from "@/components/Drawer";
-import { ToolPageShell, toolEmptyClass, toolIconClass, toolRowClass, toolTabClass } from "@/components/ToolPageShell";
+import { ToolEmptyState } from "@/components/FileScanIntro";
+import { ToolPageShell, toolIconClass, toolRowClass, toolTabClass } from "@/components/ToolPageShell";
+import { ScanState } from "@/components/ScanState";
 import { useT } from "@/lib/i18n";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useToastStore } from "@/stores/toastStore";
@@ -121,8 +123,8 @@ function MaintenanceCatalog({ settings, t, showToast, onNavigate, onOpenSettings
   return <>
     <ToolPageShell
       title={t("系统维护")}
-      subtitle={loading ? t("正在扫描维护项…") : t("{n} 项维护建议 · 每项单独确认", { n: visible.length })}
-      actions={<Button variant="secondary" icon={RefreshCw} spinning={loading} disabled={loading} onClick={() => void scan()}>{t("重新扫描")}</Button>}
+      subtitle={loading ? <ScanState tone="inline" title={t("正在扫描维护项…")} /> : t("{n} 项维护建议 · 每项单独确认", { n: visible.length })}
+      actions={(loading || visible.length > 0) && <Button variant="primary" icon={RefreshCw} spinning={loading} disabled={loading} onClick={() => void scan()}>{t("重新扫描")}</Button>}
       toolbar={categories.map(([value, label]) => {
         const count = groupedRules[value]?.length ?? 0;
         return <button key={value} type="button" onClick={() => setCategory(value)} className={toolTabClass(category === value)}>{t(label)}<span className="ml-1.5 tabular text-2xs opacity-70">{count}</span></button>;
@@ -135,9 +137,11 @@ function MaintenanceCatalog({ settings, t, showToast, onNavigate, onOpenSettings
         </div>
       </> : <span className="text-xs text-text-muted">{t("没有发现需要维护的项目")}</span>}
     >
-      {loading && <div className="flex items-center justify-center py-20 text-sm text-text-muted"><RefreshCw size={16} className="mr-2 animate-spin" />{t("正在扫描维护项…")}</div>}
+      {loading && <ScanState title={t("正在扫描维护项")} description={t("只读检查系统状态，每项单独确认")} rows={5} />}
       {!loading && pagedRules.map((rule) => <MaintenanceRow key={rule.id} rule={rule} running={running === rule.id} completed={done.has(rule.id)} onDetail={() => setDetail(rule)} onExecute={() => setConfirm(rule)} t={t} />)}
-      {!loading && visible.length === 0 && <div className={toolEmptyClass()}>{t("没有发现需要维护的项目")}</div>}
+      {!loading && visible.length === 0 && (
+        <ToolEmptyState title={t("没有发现需要维护的项目")} description={t("重新扫描或调整筛选条件后查看结果。")} action={<Button variant="primary" icon={RefreshCw} onClick={() => void scan()}>{t("重新扫描")}</Button>} />
+      )}
     </ToolPageShell>
     <Modal open={confirm !== null} onClose={() => setConfirm(null)} label={t("确认执行维护项")} initialFocusSelector="[data-safe-action]">
       {confirm && <div><div className="flex items-start gap-3"><span className="flex size-9 items-center justify-center rounded-lg bg-redownload-soft text-redownload"><Shield size={18} /></span><div><h2 className="text-lg font-semibold">{t("确认执行")}</h2><p className="mt-1 text-sm text-text-secondary">{confirm.name}</p></div></div><div className="mt-4 rounded-lg bg-surface-2 px-3 py-3 text-xs leading-relaxed text-text-secondary">{confirm.impactWarning || confirm.impact || t("该操作可能需要系统权限，请确认你了解它的影响。")}</div><div className="mt-5 flex justify-end gap-2"><Button variant="ghost" data-safe-action onClick={() => setConfirm(null)}>{t("取消")}</Button><Button variant="danger" onClick={() => void execute(confirm)}>{t("确认执行")}</Button></div></div>}

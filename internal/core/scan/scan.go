@@ -92,9 +92,22 @@ type Skipped struct {
 	Reason string `json:"reason"`
 }
 
+// Measured is the raw per-rule measurement before UI filters (size range,
+// recent-days). It is the factual basis for rule hit-rate statistics: a rule
+// that found bytes still "hit" even if the user's current filter hides it.
+type Measured struct {
+	RuleID string `json:"ruleId"`
+	Name   string `json:"name,omitempty"`
+	Bytes  int64  `json:"bytes"`
+	Items  int    `json:"items"`
+}
+
 // Plan is the full scan result: candidates grouped for UI display.
 type Plan struct {
 	Candidates []Candidate
+	// Measured records every rule that produced measurable content in this
+	// scan, independent of later candidate filtering.
+	Measured []Measured `json:"measured,omitempty"`
 	// TotalBytes is the sum of selected candidates.
 	TotalBytes int64
 	// TotalSelected is the count of selected candidates.

@@ -43,22 +43,22 @@ export const VENDOR_LABEL: Record<string, string> = {
   battlenet: "战网",
 };
 
-/** 品牌 logo 地址表。logo 待从 worldvectorlogo 获取后按 vendor 填入。 */
-const LOGO_URLS: Record<string, string> = {
-  // Default示例 logos - 从 worldvectorlogo.com 获取后填入
-  // 格式: vendor: "https://cdn.worldvectorlogo.com/logo/svg_name.svg"
-  claude: "https://cdn.worldvectorlogo.com/logo/svg/claude.svg",
-  codex: "https://cdn.worldvectorlogo.com/logo/svg/codex.svg",
-  vscode: "https://cdn.worldvectorlogo.com/logo/svg/vscode.svg",
-  jetbrains: "https://cdn.worldvectorlogo.com/logo/svg/jetbrains.svg",
-  chrome: "https://cdn.worldvectorlogo.com/logo/svg/chrome.svg",
-  firefox: "https://cdn.worldvectorlogo.com/logo/svg/firefox.svg",
-  chromium: "https://cdn.worldvectorlogo.com/logo/chromium.svg",
-};
+/** 已本地化的品牌 logo，覆盖规则表全部 vendor；桌面端离线可用。 */
+const LOGO_VENDORS = new Set([
+  "apple", "arch", "baidunetdisk", "battlenet", "bun", "canonical", "chrome", "claude",
+  "cocoapods", "codebuddy", "codex", "composer", "copilot", "cursor", "debian", "dingtalk",
+  "discord", "edge", "epic", "firefox", "flatpak", "go", "gradle", "homebrew",
+  "huggingface", "jetbrains", "lark", "llamacpp", "lmstudio", "maven", "microsoft", "mypy",
+  "nextjs", "node", "npm", "nuget", "nuxt", "ollama", "omlx", "opencode",
+  "parcel", "pip", "pnpm", "poetry", "pytest", "pytorch", "qoder", "qq",
+  "redhat", "ruff", "rust", "sccache", "slack", "steam", "suse", "systemd",
+  "telegram", "thunder", "turborepo", "uv", "vite", "vscode", "wechat", "wecom",
+  "whisper", "workbuddy", "wps", "xcode", "yarn",
+]);
 
-/** 返回 vendor 对应的 logo 地址；没有则返回 null，界面回退为通用图标。 */
+/** 返回 vendor 对应的 logo 地址；未登记则返回 null，界面回退为通用图标。 */
 export function getVendorLogo(vendor: string): string | null {
-  return LOGO_URLS[vendor] ?? null;
+  return LOGO_VENDORS.has(vendor) ? `/logos/${vendor}.svg` : null;
 }
 
 /** 品牌显示名，空 vendor 显示为“未归属”。 */

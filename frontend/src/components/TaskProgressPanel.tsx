@@ -169,6 +169,7 @@ export function ScanProgressPanel() {
   const progress = useScanStore((s) => s.progress);
   const startedAt = useScanStore((s) => s.startedAt);
   const setBackground = useScanStore((s) => s.setBackground);
+  const cancelScan = useScanStore((s) => s.cancelScan);
   if (!progress) return null;
 
   return (
@@ -186,15 +187,26 @@ export function ScanProgressPanel() {
         <span className="tabular text-xs text-text-muted">
           <RollingNumber value={progress.done} />/{progress.total || "…"}
         </span>
-        <Button
-          variant="ghost"
-          size="sm"
-          icon={Minimize2}
-          onClick={() => setBackground(true)}
-          aria-label={t("后台运行")}
-        >
-          {t("后台运行")}
-        </Button>
+        <div className="flex shrink-0 items-center gap-1">
+          <Button
+            variant="ghost"
+            size="sm"
+            icon={Minimize2}
+            onClick={() => setBackground(true)}
+            aria-label={t("后台运行")}
+          >
+            {t("后台运行")}
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            icon={X}
+            onClick={() => void cancelScan()}
+            aria-label={t("取消扫描")}
+          >
+            {t("取消扫描")}
+          </Button>
+        </div>
       </div>
       <ScanFx />
       <div className="mb-3 truncate text-sm text-text-secondary">{progress.current}</div>
@@ -211,6 +223,7 @@ export function ScanProgressPanel() {
 export function ScanBackgroundBar() {
   const progress = useScanStore((s) => s.progress);
   const setBackground = useScanStore((s) => s.setBackground);
+  const cancelScan = useScanStore((s) => s.cancelScan);
   if (!progress) return null;
   const known = progress.total > 0;
   const pct = known ? Math.min(100, Math.round((progress.done / progress.total) * 100)) : null;
@@ -223,8 +236,11 @@ export function ScanBackgroundBar() {
         {pct === null ? progress.current : `${pct}% · ${progress.done}/${progress.total}`}
       </span>
       <div className="flex-1" />
-      <Button variant="secondary" size="sm" icon={Maximize2} onClick={() => setBackground(false)}>
+      <Button variant="ghost" size="sm" icon={Maximize2} onClick={() => setBackground(false)}>
         {t("查看进度")}
+      </Button>
+      <Button variant="secondary" size="sm" icon={X} onClick={() => void cancelScan()}>
+        {t("取消扫描")}
       </Button>
     </div>
   );

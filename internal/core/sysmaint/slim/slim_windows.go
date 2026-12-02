@@ -3,6 +3,7 @@
 package slim
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -106,7 +107,7 @@ func Items() []Item {
 	}
 	if cached.OK && !cached.AnalyzedAt.IsZero() && time.Since(cached.AnalyzedAt) < 30*time.Minute {
 		item.SizeBytes = cached.SizeBytes
-	} else if !running {
+	} else if !running && !analyzeCancelled {
 		item.Analyzing = true // 缓存过期且无后台分析在跑：前端拿到 Analyzing=true 等事件
 	}
 	items = append(items, item)
@@ -118,24 +119,30 @@ func Items() []Item {
 // DISM 本体由它自己后台执行——注意：这里执行的是**分析**命令（AnalyzeComponentStore，
 // 只读分析），不是清理；清理命令永远只出现在 Guide 里由用户自己执行。
 func StartWinSxSAnalyze(onDone func(WinSxSResult)) bool {
+	ctx, cancel := context.WithCancel(context.Background())
 	analyzeMu.Lock()
 	if analyzeRunning {
 		analyzeMu.Unlock()
+		cancel()
 		return false
 	}
 	analyzeRunning = true
+	analyzeCancel = cancel
+	analyzeCancelled = false // 显式重新分析：清除上次的取消标记
 	analyzeMu.Unlock()
 
 	go func() {
 		defer func() {
+			cancel()
 			analyzeMu.Lock()
 			analyzeRunning = false
+			analyzeCancel = nil
 			analyzeMu.Unlock()
 		}()
 		// 分析最长等待 10 分钟（DISM 可能很慢；防止永久占住）。
 		done := make(chan WinSxSResult, 1)
 		go func() {
-			out, err := exec.Command("Dism.exe", "/Online", "/Cleanup-Image", "/AnalyzeComponentStore").CombinedOutput()
+			out, err := exec.CommandContext(ctx, "Dism.exe", "/Online", "/Cleanup-Image", "/AnalyzeComponentStore").CombinedOutput()
 			res := WinSxSResult{AnalyzedAt: time.Now(), OK: err == nil}
 			if err != nil {
 				res.StatusText = "分析失败：" + firstLine(string(out))
@@ -146,13 +153,21 @@ func StartWinSxSAnalyze(onDone func(WinSxSResult)) bool {
 		}()
 		select {
 		case res := <-done:
+			if ctx.Err() != nil {
+				return // 已取消：丢弃结果，保留上次缓存
+			}
 			analyzeMu.Lock()
 			lastWinSxS = res
 			analyzeMu.Unlock()
 			if onDone != nil {
 				onDone(res)
 			}
+		case <-ctx.Done():
+			return // 用户取消：不发事件、不写缓存
 		case <-time.After(10 * time.Minute):
+			if ctx.Err() != nil {
+				return
+			}
 			res := WinSxSResult{AnalyzedAt: time.Now(), OK: false, StatusText: "分析超时（10 分钟），可重试"}
 			analyzeMu.Lock()
 			lastWinSxS = res

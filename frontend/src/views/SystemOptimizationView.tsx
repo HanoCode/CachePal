@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertTriangle, Check, HelpCircle, RefreshCw, Rocket, Shield, Sparkles } from "lucide-react";
+import { AlertTriangle, Check, HelpCircle, RefreshCw, Rocket, Shield, Sparkles, X } from "lucide-react";
 import { Button } from "@/components/Button";
 import { Modal } from "@/components/Modal";
 import { Drawer } from "@/components/Drawer";
-import { ToolPageShell, toolEmptyClass, toolIconClass, toolRowClass, toolStatusClass, toolTabClass } from "@/components/ToolPageShell";
+import { ToolEmptyState } from "@/components/FileScanIntro";
+import { ToolPageShell, toolIconClass, toolRowClass, toolStatusClass, toolTabClass } from "@/components/ToolPageShell";
+import { ScanState } from "@/components/ScanState";
 import { Select, Switch } from "@/components/controls";
 import { EmptyState } from "@/components/EmptyState";
 import { useToastStore } from "@/stores/toastStore";
 import { useT } from "@/lib/i18n";
-import { executeSystemOptimization, fetchSystemOptimization, fetchSystemOptimizationPreset, prepareSystemOptimization, type OptimizationCatalog, type OptimizationChange, type OptimizationItem, type OptimizationPresetMode } from "@/services/api";
+import { cancelSystemOptimizationScan, executeSystemOptimization, fetchSystemOptimization, fetchSystemOptimizationPreset, prepareSystemOptimization, type OptimizationCatalog, type OptimizationChange, type OptimizationItem, type OptimizationPresetMode } from "@/services/api";
 
 type Category = "pending" | "all" | "performance" | "productivity" | "privacy" | "storage" | "appearance";
 
@@ -43,12 +45,16 @@ export function SystemOptimizationView() {
     setLoading(true);
     try {
       const next = await fetchSystemOptimization();
+      if (next.cancelled) {
+        toast(t("扫描已取消"), "info");
+        return; // 保留上次 catalog 与草稿
+      }
       setCatalog(next);
       setDraft(new Set(next.items.filter((item) => item.optimized).map((item) => item.id)));
       setMode("unchanged");
     } catch (error) { toast(error instanceof Error ? error.message : String(error), "error"); }
     finally { setLoading(false); }
-  }, [toast]);
+  }, [toast, t]);
   useEffect(() => { void scan(); }, [scan]);
 
   // 方案切换：期望状态由后端计算；后端拒绝（过期扫描/未知方案）时维持当前草稿。
@@ -99,17 +105,28 @@ export function SystemOptimizationView() {
   return <>
     <ToolPageShell
       title={t("系统优化")}
-      subtitle={loading ? t("正在读取系统设置…") : t("按你的习惯调整系统行为，所有变更都可以重新扫描后恢复")}
-      actions={<Button variant="secondary" icon={RefreshCw} spinning={loading} disabled={loading || saving} onClick={() => void scan()}>{t("重新扫描")}</Button>}
+      subtitle={loading ? <ScanState tone="inline" title={t("正在读取系统设置…")} /> : t("按你的习惯调整系统行为，所有变更都可以重新扫描后恢复")}
+      actions={
+        <>
+          {loading && <Button variant="secondary" icon={X} onClick={() => void cancelSystemOptimizationScan()}>{t("取消扫描")}</Button>}
+          {(loading || visible.length > 0) && <Button variant="primary" icon={RefreshCw} spinning={loading} disabled={loading || saving} onClick={() => void scan()}>{t("重新扫描")}</Button>}
+        </>
+      }
       toolbar={(Object.keys(categoryLabels) as Category[]).map((key) => <button key={key} type="button" onClick={() => setCategory(key)} className={toolTabClass(category === key)}>{t(categoryLabels[key])}<span className="ml-1.5 tabular text-2xs opacity-70">{counts[key] ?? 0}</span></button>)}
       footer={<>
         <button type="button" disabled={saving} onClick={() => setCategory("pending")} className="flex items-baseline gap-2 text-left text-sm disabled:opacity-50"><span className="text-xs text-text-muted">{t("待应用的更改")}</span><strong className="tabular">{pending.length} {t("项")}</strong></button>
         <div className="flex items-center gap-2"><span className="hidden text-xs text-text-muted sm:inline">{t("优化方案")}</span><Select<PresetMode> value={mode} onChange={(next) => { if (next !== "manual") void applyPreset(next); }} options={presetOptions.map((option) => ({ value: option.value, label: t(option.label) }))} label={t("优化方案")} /><Button variant="primary" icon={pending.length ? Sparkles : Check} disabled={!pending.length || saving} onClick={requestApply}>{saving ? t("应用中…") : pending.length ? t("应用 {n} 项变更", { n: pending.length }) : t("暂无待应用的更改")}</Button></div>
       </>}
     >
-      {loading && <div className="flex items-center justify-center py-20 text-sm text-text-muted"><RefreshCw size={16} className="mr-2 animate-spin" />{t("正在读取系统设置…")}</div>}
+      {loading && <ScanState title={t("正在读取系统设置")} description={t("读取当前系统行为，变更后可重新扫描恢复")} rows={5} />}
       {!loading && visible.map((item) => <OptimizationRow key={item.id} item={item} checked={draft.has(item.id)} pending={pending.some((change) => change.id === item.id)} disabled={saving} onChange={(value) => update(item, value)} onDetail={() => setDetail(item)} t={t} />)}
-      {!loading && visible.length === 0 && <div className={toolEmptyClass()}><Rocket className="mx-auto mb-2 text-accent" size={22} />{t(category === "pending" ? "当前没有待应用的变更" : "此分类没有可用设置")}</div>}
+      {!loading && visible.length === 0 && (
+        <ToolEmptyState
+          title={t(category === "pending" ? "当前没有待应用的变更" : "此分类没有可用设置")}
+          description={t("重新扫描或调整筛选条件后查看结果。")}
+          action={<Button variant="primary" icon={RefreshCw} onClick={() => void scan()}>{t("重新扫描")}</Button>}
+        />
+      )}
     </ToolPageShell>
     <Modal open={confirm !== null} onClose={() => setConfirm(null)} label={t("确认高风险系统优化")} initialFocusSelector="[data-safe-action]"><div><div className="flex items-start gap-3"><span className="flex size-9 items-center justify-center rounded-lg bg-redownload-soft text-redownload"><AlertTriangle size={18} /></span><div><h2 className="text-lg font-semibold">{t("确认高风险设置")}</h2><p className="mt-1 text-sm text-text-secondary">{t("这些设置可能改变系统默认行为，请确认你了解影响")}</p></div></div><div className="mt-4 divide-y divide-border rounded-lg border border-border">{confirm?.map((item) => <div key={item.id} className="px-3 py-2.5"><div className="text-sm font-medium">{t(item.name)}</div><div className="mt-0.5 text-xs text-text-muted">{t(item.description)}</div></div>)}</div><div className="mt-5 flex justify-end gap-2"><Button variant="ghost" data-safe-action onClick={() => setConfirm(null)}>{t("取消")}</Button><Button variant="danger" onClick={() => void apply()}>{t("确认应用")}</Button></div></div></Modal>
     <Drawer open={detail !== null} onClose={() => setDetail(null)} title={t("优化项详情")}>

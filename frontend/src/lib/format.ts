@@ -53,6 +53,13 @@ export function formatBytes(bytes: number): string {
 }
 
 /** Full precision for the hover tooltip (§1). */
+/** 带符号的空间变化：用于预测 vs 实际对账，正值表示可用空间净增加。 */
+export function formatSignedBytes(bytes: number): string {
+  if (bytes > 0) return `+${formatBytes(bytes)}`;
+  if (bytes < 0) return `-${formatBytes(-bytes)}`;
+  return formatBytes(0);
+}
+
 export function formatBytesExact(bytes: number): string {
   return `${bytes.toLocaleString("en-US")} ${t("字节")}`;
 }

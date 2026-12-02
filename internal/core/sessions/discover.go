@@ -35,14 +35,41 @@ type Info struct {
 	LastUsed   time.Time `json:"lastUsed"`
 }
 
-// Discover 返回 home 下 Claude Code 与 Codex 的全部会话，按 LastUsed 倒序。
+// Discover 返回 home 下全部 CLI 会话，按 LastUsed 倒序。
 // 单个会话解析失败只跳过该会话。
+//
+// 文件型 agent（Claude Code / Codex / WorkBuddy / Qoder / WorkBuddy AI /
+// CodeBuddy）按会话文件发现；共享数据库型（ZCode / OpenCode）与压缩型（DSH）
+// 的会话不是独占文件，不能进入按文件移动的隔离区，故不在此发现。
 func Discover(home string) []Info {
 	var out []Info
 	out = append(out, discoverClaude(home)...)
 	out = append(out, discoverCodex(home)...)
+	for _, a := range []struct{ agent, env, dir string }{
+		{"workbuddy", "WORKBUDDY_CONFIG_DIR", ".workbuddy"},
+		{"qoder", "QODER_CONFIG_DIR", ".qoder"},
+		{"workbuddy-ai", "", ".workbuddy-ai"},
+		{"codebuddy", "CODEBUDDY_CONFIG_DIR", ".codebuddy"},
+	} {
+		out = append(out, discoverCLI(configHome(home, a.env, a.dir), a.agent)...)
+	}
 	sort.Slice(out, func(i, j int) bool { return out[i].LastUsed.After(out[j].LastUsed) })
 	return out
+}
+
+// configHome 遵循各 CLI 的配置目录环境变量，相对路径按 home 解析。
+// 注入非真实 home（测试 / 多用户目录）时忽略环境变量，避免扫到宿主目录。
+func configHome(home, env, dir string) string {
+	realHome, _ := os.UserHomeDir()
+	if home == realHome && env != "" {
+		if v := strings.TrimSpace(os.Getenv(env)); v != "" {
+			if filepath.IsAbs(v) {
+				return v
+			}
+			return filepath.Join(home, v)
+		}
+	}
+	return filepath.Join(home, dir)
 }
 
 var uuidRe = regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
@@ -104,6 +131,132 @@ func discoverCodex(home string) []Info {
 		return nil
 	})
 	return out
+}
+
+// discoverCLI 发现 WorkBuddy / Qoder / WorkBuddy AI / CodeBuddy 这类
+// 「配置目录/projects/<项目>/<会话 id>.jsonl」布局的会话。
+//
+// 子代理记录位于同名 <id>/ 目录下，归入父会话作为 sidecar，不再单独计数；
+// file-history/<id> 与 <id>.meta.json 同样按 id 归属。只读头部取标题与项目，
+// 消息数不做全文扫描（这几个 agent 的会话目录可达数十 GB）。
+func discoverCLI(base, agent string) []Info {
+	root := filepath.Join(base, "projects")
+	byID := map[string]quarantine.Session{}
+	var order []string
+	_ = filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".jsonl") {
+			return nil
+		}
+		rel, err := filepath.Rel(root, p)
+		if err != nil {
+			return nil
+		}
+		parts := strings.Split(rel, string(filepath.Separator))
+		if len(parts) != 2 {
+			return nil // 子代理 / 工作流文件由父会话的 sidecar 覆盖
+		}
+		id := strings.TrimSuffix(parts[1], ".jsonl")
+		if !uuidRe.MatchString(id) {
+			return nil
+		}
+		if _, ok := byID[id]; ok {
+			return nil
+		}
+		// 消息数未统计：-1 是显示层约定；不做全文扫描，避免数十 GB 首屏卡顿。
+		s := quarantine.Session{ID: id, Agent: agent, Project: parts[0], MessageCount: -1}
+		s.Artifacts = append(s.Artifacts, quarantine.Artifact{Path: p, Role: "transcript"})
+		for _, side := range []string{
+			filepath.Join(filepath.Dir(p), id),              // tool-results / subagents
+			filepath.Join(filepath.Dir(p), id+".meta.json"), // WorkBuddy cwd
+			filepath.Join(base, "file-history", id),         // 文件编辑历史
+		} {
+			if _, err := os.Lstat(side); err == nil {
+				s.Artifacts = append(s.Artifacts, quarantine.Artifact{Path: side, Role: "sidecar"})
+			}
+		}
+		s.Title, s.Project = peekCLIHead(p, s.Project)
+		byID[id] = s
+		order = append(order, id)
+		return nil
+	})
+	out := make([]Info, 0, len(order))
+	for _, id := range order {
+		out = append(out, finishLight(byID[id], artifactPath(byID[id])))
+	}
+	return out
+}
+
+// finishLight 为文件型 agent 提供首屏友好 sizes：只 stat 顶层路径，
+// 不递归遍历 tool-results / subagents（确认清单阶段会精确 measure）。
+func finishLight(s quarantine.Session, transcript string) Info {
+	in := Info{Session: s}
+	for _, a := range s.Artifacts {
+		if fi, err := os.Lstat(a.Path); err == nil {
+			if fi.Mode().IsRegular() {
+				in.TotalBytes += fi.Size()
+				in.FileCount++
+			}
+		}
+	}
+	if fi, err := os.Lstat(transcript); err == nil {
+		in.ModTime = fi.ModTime()
+		in.AccessTime = accessTimeFromInfo(fi)
+	}
+	in.LastUsed = in.ModTime
+	if in.AccessTime.After(in.LastUsed) {
+		in.LastUsed = in.AccessTime
+	}
+	in.Session.LastActive = in.LastUsed
+	return in
+}
+
+func artifactPath(s quarantine.Session) string {
+	for _, a := range s.Artifacts {
+		if a.Role == "transcript" {
+			return a.Path
+		}
+	}
+	return ""
+}
+
+// peekCLIHead 只读会话记录头部，提取标题与 cwd；命中即停，不做全文解析。
+func peekCLIHead(path, fallbackProject string) (title, project string) {
+	project = fallbackProject
+	f, err := os.Open(path)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	buf := make([]byte, 16<<10)
+	n, _ := f.Read(buf)
+	head := buf[:n]
+	for _, re := range []struct {
+		pattern *regexp.Regexp
+		set     func(string)
+	}{
+		{regexp.MustCompile(`"customTitle":"([^"]{1,120})"`), func(v string) { title = v }},
+		{regexp.MustCompile(`"aiTitle":"([^"]{1,120})"`), func(v string) {
+			if title == "" {
+				title = v
+			}
+		}},
+		{regexp.MustCompile(`"title":"([^"]{1,120})"`), func(v string) {
+			if title == "" {
+				title = v
+			}
+		}},
+		{regexp.MustCompile(`"cwd":"([^"]+)"`), func(v string) { project = v }},
+		{regexp.MustCompile(`"directories":\["([^"]+)"`), func(v string) {
+			if project == fallbackProject {
+				project = v
+			}
+		}},
+	} {
+		if m := re.pattern.FindSubmatch(head); len(m) == 2 {
+			re.set(string(m[1]))
+		}
+	}
+	return
 }
 
 func finish(s quarantine.Session, transcript string) Info {

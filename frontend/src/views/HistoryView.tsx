@@ -17,16 +17,26 @@ import {
   Package,
   Timer,
   Check,
+  Undo2,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { CleanRecord, ScanRecord } from "@/services/types";
 import { useScanStore } from "@/stores/scanStore";
 import { useTaskStore } from "@/stores/taskStore";
 import { useSettingsStore } from "@/stores/settingsStore";
-import { fetchScanHistory, fetchHistory, clearSpaceHistory } from "@/services/api";
+import {
+  fetchScanHistory,
+  fetchHistory,
+  clearSpaceHistory,
+  undoClean,
+  undoUninstall,
+  undoLargeFiles,
+  undoDuplicates,
+  undoDiskDelete,
+} from "@/services/api";
 import { showToast } from "@/stores/toastStore";
 import { SizeText } from "@/components/SizeText";
-import { formatBytes, formatCount, formatScanTime } from "@/lib/format";
+import { formatBytes, formatCount, formatScanTime, formatSignedBytes } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import { OperationResultDetails } from "@/components/OperationResultDetails";
 import { ToolPageShell } from "@/components/ToolPageShell";
@@ -47,11 +57,88 @@ const METHOD_META: Record<CleanRecord["method"], { icon: LucideIcon; label: stri
   permanent: { icon: HardDriveDownload, label: "永久删除" },
 };
 
+/** 预测释放 vs 实际可用空间变化；两者口径不同，并排展示而不互相覆盖。 */
+function ReconcilePanel({ record }: { record: CleanRecord }) {
+  const rec = record.spaceReconcile;
+  if (!rec) return null;
+  const diff = rec.actualBytes - rec.estimatedBytes;
+  return (
+    <section className="mb-3 rounded-lg border border-border bg-surface p-2.5">
+      <div className="mb-2 flex items-center gap-2 text-2xs font-medium">
+        <HardDriveDownload size={12} className="text-text-muted" />
+        {t("预测 vs 实际")}
+      </div>
+      <div className="grid grid-cols-3 gap-2 text-2xs">
+        <div>
+          <div className="text-text-muted">{t("预估释放")}</div>
+          <div className="tabular-nums text-text">{formatBytes(rec.estimatedBytes)}</div>
+        </div>
+        <div>
+          <div className="text-text-muted">{t("实际可用空间变化")}</div>
+          <div className="tabular-nums text-text">{formatSignedBytes(rec.actualBytes)}</div>
+        </div>
+        <div>
+          <div className="text-text-muted">{t("差异")}</div>
+          <div className="tabular-nums text-text">{formatSignedBytes(diff)}</div>
+        </div>
+      </div>
+      {rec.note && <p className="mt-2 text-2xs text-text-muted">{t(rec.note)}</p>}
+    </section>
+  );
+}
+
+/** 清理前快照：本次实际移入回收站的条目，撤销时按此台账还原。 */
+function SnapshotPanel({ record }: { record: CleanRecord }) {
+  const entries = record.snapshot ?? [];
+  const count = record.snapshotCount ?? entries.length;
+  if (count === 0 && entries.length === 0) return null;
+  const visible = entries.slice(0, 8);
+  return (
+    <section className="mt-3 rounded-lg border border-border bg-surface p-2.5">
+      <div className="mb-2 flex items-center gap-2 text-2xs font-medium">
+        <PackageOpen size={12} className="text-text-muted" />
+        {t("清理前快照")}
+        <span className="tabular-nums text-text-muted">{formatCount(count)} {t("项")}</span>
+      </div>
+      {visible.length > 0 ? (
+        <div className="space-y-1">
+          {visible.map((entry) => (
+            <div key={`${entry.originalPath}:${entry.movedAt ?? ""}`} className="flex items-center gap-2 text-2xs">
+              <span className="min-w-0 flex-1 truncate text-text-secondary" title={entry.originalPath}>
+                {entry.originalPath}
+              </span>
+              <span className="shrink-0 tabular-nums text-text-muted">{formatBytes(entry.sizeBytes)}</span>
+            </div>
+          ))}
+          {count > visible.length && (
+            <div className="text-2xs text-text-muted">
+              {t("另有 {n} 项", { n: count - visible.length })}
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="text-2xs text-text-muted">{t("快照详情不可用，仍可尝试从回收站手动还原。")}</div>
+      )}
+      <p className="mt-2 text-2xs text-text-muted">
+        {t("撤销时按此台账从系统回收站还原；清空回收站后将无法还原。")}
+      </p>
+    </section>
+  );
+}
+
 /** Expandable history row. */
-function HistoryRow({ record }: { record: CleanRecord }) {
+function HistoryRow({
+  record,
+  onUndo,
+}: {
+  record: CleanRecord;
+  onUndo: (record: CleanRecord) => Promise<void>;
+}) {
   const [open, setOpen] = useState(false);
+  const [undoing, setUndoing] = useState(false);
   const method = METHOD_META[record.method];
   const source = SOURCE_META[record.source ?? "clean"];
+  const canUndo = record.undoable === true && record.method !== "permanent";
   return (
     <div className="border-b border-border last:border-b-0">
       <button
@@ -89,7 +176,27 @@ function HistoryRow({ record }: { record: CleanRecord }) {
       {open && (
         <div className="bg-surface-2/50 px-4 pb-4 pt-2">
           <div className="ml-6">
+            <ReconcilePanel record={record} />
             <OperationResultDetails entries={record.results} />
+            {(record.source ?? "clean") === "clean" && <SnapshotPanel record={record} />}
+            {canUndo && (
+              <div className="mt-3 flex items-center gap-2">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  icon={Undo2}
+                  spinning={undoing}
+                  disabled={undoing}
+                  onClick={() => {
+                    setUndoing(true);
+                    void onUndo(record).finally(() => setUndoing(false));
+                  }}
+                >
+                  {undoing ? t("撤销中…") : t("撤销此记录")}
+                </Button>
+                <span className="text-2xs text-text-muted">{t("撤销只还原本次记录，不影响其他清理。")}</span>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -167,6 +274,38 @@ export function HistoryView() {
     }
   };
 
+  // 五类历史共用统一时间线，撤销按来源分派到各自服务；后端都复用同一条
+  // clean.Executor.Undo，不会绕过风险闸门或产生新的删除通道。
+  const undoRecord = async (record: CleanRecord): Promise<void> => {
+    try {
+      let ok = false;
+      switch (record.source ?? "clean") {
+        case "uninstall":
+          ok = await undoUninstall(record.id);
+          break;
+        case "largefiles":
+          ok = await undoLargeFiles(record.id);
+          break;
+        case "duplicates":
+          ok = await undoDuplicates(record.id);
+          break;
+        case "diskanalysis":
+          ok = await undoDiskDelete(record.id);
+          break;
+        default:
+          ok = await undoClean(record.id);
+      }
+      if (ok) {
+        showToast(t("已还原本次清理"), "success");
+        reload();
+      } else {
+        showToast(t("无法还原：回收站条目可能已被清空或目标路径已被占用"), "error");
+      }
+    } catch (err) {
+      showToast(t("撤销失败") + "：" + String(err), "error");
+    }
+  };
+
   return (
     <>
       <ToolPageShell
@@ -213,7 +352,7 @@ export function HistoryView() {
         {history.length > 0 ? (
           <div className="card overflow-hidden">
             {history.map((r) => (
-              <HistoryRow key={`${r.id}-${r.startedAt}`} record={r} />
+              <HistoryRow key={`${r.id}-${r.startedAt}`} record={r} onUndo={undoRecord} />
             ))}
           </div>
         ) : (

@@ -165,8 +165,9 @@ type diskSession struct {
 // 大小未变 + safety 拦截 + 回收站可用性闸门 + 撤销），不提供永久删除。
 // 空间变化以本地快照对比实现（本项目自设计）。
 type DiskAnalysisService struct {
-	ctx      context.Context
-	Settings *SettingsService
+	ctx           context.Context
+	Settings      *SettingsService
+	CustomCleanup *CustomCleanupService
 
 	session   *diskanalysis.Session
 	snapshots *diskanalysis.SnapStore

@@ -90,6 +90,12 @@ func (s *SlimService) AnalyzeWinSxS() SlimWinSxSDTO {
 	return SlimWinSxSDTO{OK: true, StatusText: "分析已启动，完成后自动更新"}
 }
 
+// CancelWinSxSAnalyze 中断进行中的 WinSxS 分析（杀掉 DISM 只读分析进程）。
+// 取消后不发事件、不更新结果，前端自行把「分析中」标记复位。
+func (s *SlimService) CancelWinSxSAnalyze() bool {
+	return slim.CancelWinSxSAnalyze()
+}
+
 // startWinSxSAnalyze 非阻塞触发分析并把结果经事件推给前端。
 func (s *SlimService) startWinSxSAnalyze() {
 	slim.StartWinSxSAnalyze(func(res slim.WinSxSResult) {

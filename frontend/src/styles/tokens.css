@@ -118,7 +118,7 @@
        Pages select a semantic size instead of owning arbitrary pixel values.
        Keeping these in one place prevents headers, toolbars, rows and dialogs
        from drifting to different rhythms across views. */
-    --layout-sidebar-collapsed-width: 56px;
+    --layout-sidebar-collapsed-width: 68px;
     --layout-sidebar-expanded-width: 200px;
     --layout-page-padding-inline: 20px;
     --layout-page-header-height: 58px;
@@ -127,7 +127,7 @@
     --layout-result-header-height: 36px;
     --layout-result-row-height: 40px;
     --layout-action-bar-height: 64px;
-    --layout-scrollbar-width: 10px;
+    --layout-scrollbar-width: 8px;
     --layout-page-readable-width: 1160px;
     --layout-page-wide-width: 1280px;
     --layout-dialog-compact-width: 440px;
