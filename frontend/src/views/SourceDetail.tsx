@@ -1,5 +1,6 @@
+import { VirtualList } from "@/components/VirtualList";
 import { t } from "@/lib/i18n";
-import { useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Events } from "@wailsio/runtime";
 import { useScrollFade } from "@/lib/useScrollFade";
 import type { ReactNode } from "react";
@@ -19,6 +20,7 @@ import { Modal } from "@/components/Modal";
 import { runElevatedGuide } from "@/services/api";
 import { ruleCheckState, sourceBytes, sourceCheckState } from "@/components/SourceCard";
 import { formatBytes, formatCount, formatDaysAgo } from "@/lib/format";
+import { copyText } from "@/lib/clipboard";
 import { categoryLabel, getVendorLogo, vendorLabel } from "@/lib/vendors";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { AiExplainService } from "../../bindings/github.com/HanoCode/CachePal/internal/services";
@@ -82,9 +84,11 @@ export function SourceDetail({
   };
 
   // 每次展开都重新列出，使列表反映磁盘当前状态，并刷新后端快照。
-  const load = async (ruleId: string, dirPath: string) => {
+  const loadingRef = useRef(new Set<string>());
+  const load = useCallback(async (ruleId: string, dirPath: string) => {
     const key = dirCacheKey(ruleId, dirPath);
-    if (loading.has(key)) return;
+    if (loadingRef.current.has(key)) return;
+    loadingRef.current.add(key);
     setLoading((p) => new Set(p).add(key));
     try {
       const list = await listChildren(ruleId, dirPath);
@@ -97,16 +101,17 @@ export function SourceDetail({
     } catch (e) {
       setErrors((p) => ({ ...p, [key]: e instanceof Error ? e.message : t("读取失败") }));
     } finally {
+      loadingRef.current.delete(key);
       setLoading((p) => {
         const n = new Set(p);
         n.delete(key);
         return n;
       });
     }
-  };
+  }, [setDirKids]);
 
   // 展开/收起某一层：dirPath 为空表示规则根，非空表示下钻到的子目录。
-  const toggleDir = (item: CacheItem, dirPath: string) => {
+  const toggleDir = useCallback((item: CacheItem, dirPath: string) => {
     const key = dirCacheKey(item.id, dirPath);
     const open = expanded.has(key);
     setExpanded((p) => {
@@ -116,32 +121,32 @@ export function SourceDetail({
       return n;
     });
     if (!open) void load(item.id, dirPath);
-  };
+  }, [expanded, load]);
 
   // 整条规则的勾选。不可选项（protected/unknown）不响应。
-  const toggleItem = (item: CacheItem) => {
+  const toggleItem = useCallback((item: CacheItem) => {
     if (item.selectable === false) return;
     setRuleChecked(item.id, ruleCheckState(item.id, selected) !== "all");
-  };
+  }, [selected, setRuleChecked]);
 
   // 文件是否显示为选中：整条选中时其下文件也视为选中。
-  const childOn = (item: CacheItem, c: ChildEntry) => selected.has(item.id) || selected.has(c.key);
+  const childOn = useCallback((item: CacheItem, c: ChildEntry) => selected.has(item.id) || selected.has(c.key), [selected]);
 
   // 只勾选具体文件；siblingKeys 为同层全部文件，用于整条选中时的拆分。
-  const toggleChild = (item: CacheItem, dirPath: string, c: ChildEntry) => {
+  const toggleChild = useCallback((item: CacheItem, dirPath: string, c: ChildEntry) => {
     const list = dirLists[dirCacheKey(item.id, dirPath)] ?? [];
     const siblingKeys = list.filter((x) => !x.isDir).map((x) => x.key);
     setChildChecked(item.id, siblingKeys, c.key, !childOn(item, c));
-  };
+  }, [dirLists, setChildChecked, childOn]);
 
-  const openItem = (item: CacheItem) => {
+  const openItem = useCallback((item: CacheItem) => {
     setTarget({ item });
     setInfoOpen(true);
-  };
-  const openChild = (item: CacheItem, child: ChildEntry) => {
+  }, []);
+  const openChild = useCallback((item: CacheItem, child: ChildEntry) => {
     setTarget({ item, child });
     setInfoOpen(true);
-  };
+  }, []);
 
   const stateText = state === "all" ? t("已全选") : state === "partial" ? t("部分选中") : t("未选中");
 
@@ -156,7 +161,7 @@ export function SourceDetail({
   const primaryBytes = primary.reduce((a, i) => a + i.bytes, 0);
   const maxBytes = Math.max(1, ...source.items.map((i) => i.bytes));
 
-  const rowProps = {
+  const rowProps = useMemo(() => ({
     dirLists,
     expanded,
     loading,
@@ -165,7 +170,7 @@ export function SourceDetail({
     onDirExpand: toggleDir,
     onChildToggle: toggleChild,
     onChildOpen: openChild,
-  };
+  }), [dirLists, expanded, loading, errors, childOn, toggleDir, toggleChild, openChild]);
 
   return (
     <div ref={scrollRef} className={`${embedded ? "deep-clean-embedded" : "deep-clean-page flex min-h-0 flex-1 flex-col overflow-hidden"}`}>
@@ -199,13 +204,13 @@ export function SourceDetail({
         </div>
       </div>}
       <div className={embedded ? "" : "deep-clean-body flex min-h-0 flex-1"}>
-        {!embedded && <aside className="deep-clean-sidebar flex w-[260px] shrink-0 flex-col border-r border-border bg-surface-2/40"><div className="border-b border-border px-4 py-3"><div className="flex items-center justify-between gap-2"><span className="text-sm font-semibold">{t("清理分类")}</span><span className="tabular text-2xs text-text-muted">{t("{n} 项", { n: source.items.length })}</span></div><div className="relative mt-3"><Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-text-muted" /><input aria-label={t("搜索清理项")} placeholder={t("搜索清理项")} className="h-8 w-full rounded-md border border-border bg-surface pl-8 pr-2 text-xs outline-none focus:border-accent" /></div></div><div className="min-h-0 flex-1 overflow-auto p-2"><button type="button" onClick={toggleSource} className="deep-clean-category flex w-full items-center gap-3 rounded-lg px-3 py-3 text-left"><span className="flex h-8 w-8 items-center justify-center rounded-md bg-accent-soft text-accent">{getVendorLogo(source.vendor) ? <img src={getVendorLogo(source.vendor) ?? undefined} alt="" className="h-5 w-5 object-contain" /> : <Package size={17} />}</span><span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{source.name}</span><span className="mt-0.5 block text-2xs text-text-muted">{stateText} · {formatBytes(sourceBytes(source))}</span></span><TriStateCheckbox checked={state === "all"} indeterminate={state === "partial"} onChange={toggleSource} label={t("选择 {n} 全部项", { n: source.name })} /></button></div></aside>}
+        {!embedded && <aside className="deep-clean-sidebar flex w-[260px] shrink-0 flex-col border-r border-border bg-surface-2/40"><div className="border-b border-border px-4 py-3"><div className="flex items-center justify-between gap-2"><span className="text-sm font-semibold">{t("清理分类")}</span><span className="tabular text-2xs text-text-muted">{t("{n} 项", { n: source.items.length })}</span></div><div className="relative mt-3"><Search size={13} className="absolute left-2.5 top-1/2 z-10 -translate-y-1/2 text-text-muted" /><input aria-label={t("搜索清理项")} placeholder={t("搜索清理项")} className="h-8 w-full rounded-md border border-border bg-surface pl-8 pr-2 text-xs outline-none focus:border-accent" /></div></div><div className="min-h-0 flex-1 overflow-auto p-2"><button type="button" onClick={toggleSource} className="deep-clean-category flex w-full items-center gap-3 rounded-lg px-3 py-3 text-left"><span className="flex h-8 w-8 items-center justify-center rounded-md bg-accent-soft text-accent">{getVendorLogo(source.vendor) ? <img src={getVendorLogo(source.vendor) ?? undefined} alt="" className="h-5 w-5 object-contain" /> : <Package size={17} />}</span><span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{source.name}</span><span className="mt-0.5 block text-2xs text-text-muted">{stateText} · {formatBytes(sourceBytes(source))}</span></span><TriStateCheckbox checked={state === "all"} indeterminate={state === "partial"} onChange={toggleSource} label={t("选择 {n} 全部项", { n: source.name })} /></button></div></aside>}
         <section className={embedded ? "deep-clean-list min-w-0" : "deep-clean-list min-w-0 flex-1 overflow-auto"}>
           <div className="flex items-center justify-between border-b border-border px-5 py-3"><div><h2 className="text-md font-semibold">{source.name}</h2><p className="mt-0.5 text-2xs text-text-muted">{t("选择项目，点击项目行查看文件和文件夹")}</p></div><div className="flex items-center gap-2">{onPickRegenerable && <Button variant="secondary" size="sm" onClick={onPickRegenerable}>{t("仅勾选可再生项")}</Button>}<TriStateCheckbox checked={state === "all"} indeterminate={state === "partial"} onChange={toggleSource} label={t("选择 {n} 全部项", { n: source.name })} /><span className="text-xs text-text-secondary">{stateText}</span></div></div>
           <div className="p-4">
-            {primary.length > 0 && <Group title={t("首要清理")} tone="safe" hint={t("可以自动重建的缓存，删除不会丢数据，已默认勾选")} count={primary.length} bytes={primaryBytes} onDeselectAll={() => primary.forEach((i) => setRuleChecked(i.id, false))}>{primary.map((item) => <ReviewRow key={item.id} item={item} checked={ruleCheckState(item.id, selected)} maxBytes={maxBytes} isOpen={expanded.has(dirCacheKey(item.id, ""))} onToggle={() => toggleItem(item)} onOpen={() => openItem(item)} {...rowProps} />)}</Group>}
-            {review.length > 0 && <Group title={t("需你决定")} tone="review" hint={t("删除后需要重新下载或可能丢失历史，逐项确认后再勾选")} count={review.length} bytes={review.reduce((a, i) => a + i.bytes, 0)}>{review.map((item) => <ReviewRow key={item.id} item={item} checked={ruleCheckState(item.id, selected)} maxBytes={maxBytes} isOpen={expanded.has(dirCacheKey(item.id, ""))} onToggle={() => toggleItem(item)} onOpen={() => openItem(item)} {...rowProps} />)}</Group>}
-            {locked.length > 0 && <Group title={t("仅测量")} tone="locked" hint={t("这些项由引擎锁定，不提供清理；只列出大小供参考")} count={locked.length} bytes={locked.reduce((a, i) => a + i.bytes, 0)}>{locked.map((item) => <ReviewRow key={item.id} item={item} checked="none" maxBytes={maxBytes} isOpen={expanded.has(dirCacheKey(item.id, ""))} onToggle={() => {}} onOpen={() => openItem(item)} {...rowProps} />)}</Group>}
+            {primary.length > 0 && <Group title={t("首要清理")} tone="safe" hint={t("可以自动重建的缓存，删除不会丢数据，已默认勾选")} count={primary.length} bytes={primaryBytes} onDeselectAll={() => primary.forEach((i) => setRuleChecked(i.id, false))}>{primary.map((item) => <ReviewRow key={item.id} item={item} checked={ruleCheckState(item.id, selected)} maxBytes={maxBytes} isOpen={expanded.has(dirCacheKey(item.id, ""))} onToggle={toggleItem} onOpen={openItem} {...rowProps} />)}</Group>}
+            {review.length > 0 && <Group title={t("需你决定")} tone="review" hint={t("删除后需要重新下载或可能丢失历史，逐项确认后再勾选")} count={review.length} bytes={review.reduce((a, i) => a + i.bytes, 0)}>{review.map((item) => <ReviewRow key={item.id} item={item} checked={ruleCheckState(item.id, selected)} maxBytes={maxBytes} isOpen={expanded.has(dirCacheKey(item.id, ""))} onToggle={toggleItem} onOpen={openItem} {...rowProps} />)}</Group>}
+            {locked.length > 0 && <Group title={t("仅测量")} tone="locked" hint={t("这些项由引擎锁定，不提供清理；只列出大小供参考")} count={locked.length} bytes={locked.reduce((a, i) => a + i.bytes, 0)}>{locked.map((item) => <ReviewRow key={item.id} item={item} checked="none" maxBytes={maxBytes} isOpen={expanded.has(dirCacheKey(item.id, ""))} onToggle={toggleItem} onOpen={openItem} {...rowProps} />)}</Group>}
           </div>
         </section>
       </div>
@@ -274,7 +279,7 @@ function Group({
 }
 
 /** 审查行：勾选 + 名称/路径 + meter 比例条 + 大小 + 展开。 */
-function ReviewRow({
+const ReviewRow = memo(function ReviewRow({
   item,
   checked,
   maxBytes,
@@ -299,8 +304,8 @@ function ReviewRow({
   loading: Set<string>;
   errors: Record<string, string>;
   childOn: (item: CacheItem, c: ChildEntry) => boolean;
-  onToggle: () => void;
-  onOpen: () => void;
+  onToggle: (item: CacheItem) => void;
+  onOpen: (item: CacheItem) => void;
   onDirExpand: (item: CacheItem, dirPath: string) => void;
   onChildToggle: (item: CacheItem, dirPath: string, c: ChildEntry) => void;
   onChildOpen: (item: CacheItem, c: ChildEntry) => void;
@@ -319,7 +324,7 @@ function ReviewRow({
             <TriStateCheckbox
               checked={checked === "all"}
               indeterminate={checked === "partial"}
-              onChange={onToggle}
+              onChange={() => onToggle(item)}
               label={t("选择 {n}", { n: item.displayName })}
             />
           </span>
@@ -345,7 +350,7 @@ function ReviewRow({
               onClick={(e) => {
                 // 标题是详情的唯一入口；阻止冒泡，避免同时展开子项列表。
                 e.stopPropagation();
-                onOpen();
+                onOpen(item);
               }}
               className="focus-ring truncate text-md font-medium text-text hover:text-accent"
             >
@@ -407,7 +412,7 @@ function ReviewRow({
       )}
     </div>
   );
-}
+});
 
 /** 一层子项：文件可勾选并可打开详情；文件夹仅用于逐级下钻展开。 */
 function ChildRows({
@@ -448,7 +453,7 @@ function ChildRows({
       {!isLoading && !error && list.length === 0 && (
         <div className="py-2 text-xs text-text-muted">{t("没有可列出的文件")}</div>
       )}
-      {list.map((c) => {
+      <VirtualList items={list} itemKey={(c) => c.key} label={t("文件列表")} estimateSize={36} maxHeight={360} renderItem={(c) => {
         const dirOpen = expanded.has(dirCacheKey(item.id, c.path));
         return (
           <div key={c.key}>
@@ -520,7 +525,7 @@ function ChildRows({
             )}
           </div>
         );
-      })}
+      }} />
     </div>
   );
 }
@@ -805,9 +810,11 @@ function TargetInfo({ target }: { target: Target }) {
                 variant="ghost"
                 size="sm"
                 onClick={() => {
-                  void navigator.clipboard.writeText(cmdText).then(() => {
-                    setCopied(true);
-                    window.setTimeout(() => setCopied(false), 1500);
+                  void copyText(cmdText).then((ok) => {
+                    if (ok) {
+                      setCopied(true);
+                      window.setTimeout(() => setCopied(false), 1500);
+                    }
                   });
                 }}
               >

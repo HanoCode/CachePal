@@ -1,3 +1,5 @@
+import { useShallow } from "zustand/react/shallow";
+import { VirtualList } from "@/components/VirtualList";
 import { t } from "@/lib/i18n";
 import { useEffect, useState } from "react";
 import { useScrollFade } from "@/lib/useScrollFade";
@@ -113,10 +115,13 @@ function formatDuration(sec: number): string {
  */
 function ScanMeter({ progress, startedAt }: { progress: ScanProgress; startedAt: number | null }) {
   const [now, setNow] = useState(() => Date.now());
+  const complete = progress.total > 0 && progress.done >= progress.total;
   useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 500);
-    return () => clearInterval(t);
-  }, []);
+    if (!startedAt || complete) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [startedAt, complete]);
 
   const { done, total } = progress;
   const known = total > 0;
@@ -247,7 +252,7 @@ export function ScanBackgroundBar() {
 }
 
 export function CleanProgressPanel() {
-  const { items, processed, total, currentLabel, phase } = useTaskStore();
+  const { items, processed, total, currentLabel, phase } = useTaskStore(useShallow((s) => ({ items: s.items, processed: s.processed, total: s.total, currentLabel: s.currentLabel, phase: s.phase })));
   const scrollRef = useScrollFade<HTMLDivElement>();
   if (phase !== "cleaning") return null;
   const pct = total > 0 ? Math.round((processed / total) * 100) : 0;
@@ -282,7 +287,7 @@ export function CleanProgressPanel() {
 
       {/* Per-item live list — max height + scroll for long selections */}
       <div ref={scrollRef} className="scroll-fade max-h-56 space-y-1 overflow-auto pr-1">
-        {items.map((it) => (
+        <VirtualList items={items} itemKey={(it) => it.ruleId} label={t("清理进度")} estimateSize={36} maxHeight={224} renderItem={(it) => (
           <div
             key={it.ruleId}
             className="flex items-center gap-2.5 rounded-md px-2 py-1.5 text-sm hover:bg-surface-2/60"
@@ -309,7 +314,7 @@ export function CleanProgressPanel() {
               <span className="text-2xs text-destructive">{t("失败")}</span>
             )}
           </div>
-        ))}
+        )} />
       </div>
     </div>
   );

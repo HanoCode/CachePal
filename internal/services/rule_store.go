@@ -761,12 +761,7 @@ func enabledPackRegistry() (*rule.Registry, []string) {
 		var partial rule.Registry
 		bad := false
 		for _, path := range paths {
-			b, err := os.ReadFile(path)
-			if err != nil {
-				bad = true
-				break
-			}
-			one, err := rule.Load(b)
+			one, err := rule.LoadFile(path)
 			if err != nil {
 				bad = true
 				break

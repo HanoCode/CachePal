@@ -14,6 +14,14 @@ func platformCapture(path string) FileIdentity {
 	if err != nil {
 		return FileIdentity{}
 	}
+	return FromInfo(fi)
+}
+
+// FromInfo 复用 Lstat/DirEntry.Info 元数据，不产生额外系统调用。
+func FromInfo(fi os.FileInfo) FileIdentity {
+	if fi == nil {
+		return FileIdentity{}
+	}
 	return FileIdentity{
 		Size:    fi.Size(),
 		ModTime: fi.ModTime(),

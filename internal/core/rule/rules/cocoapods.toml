@@ -10,5 +10,6 @@ category = "devenv"
 vendor = "cocoapods"
 data_type = "cache"
 impact = "CocoaPods 下载的 specs 与 pod 包。删除后下次 pod install 需要重新下载（需联网）"
+post_clean_hint = "pod install 重新下载（需联网）"
 paths = ["~/Library/Caches/CocoaPods"]
 mode = "contents"

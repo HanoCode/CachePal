@@ -1,3 +1,4 @@
+import { VirtualList } from "@/components/VirtualList";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Copy, FolderOpen, Loader2, RefreshCw, Search, Trash2, Undo2, X } from "lucide-react";
 import { Events } from "@wailsio/runtime";
@@ -575,7 +576,7 @@ export function DuplicatesView() {
             <span className="text-2xs text-text-muted">{t("受保护位置中的文件始终保留；每组至少保留 1 个副本")}</span>
           </div>
           <div className="space-y-3">
-            {groups.map((g) => {
+            <VirtualList items={groups} itemKey={(g) => g.id} label={t("重复文件组")} estimateSize={200} maxHeight={600} gap={12} renderItem={(g) => {
               const protectedCount = g.members.filter((m) => m.policy === "protected").length;
               const allProtected = protectedCount === g.members.length;
               const selectableCount = g.members.length - protectedCount;
@@ -600,7 +601,7 @@ export function DuplicatesView() {
                   </div>
                   {g.note && <div className="mt-1 text-2xs text-text-muted">{t(g.note)}</div>}
                   <div className="mt-2 space-y-1">
-                    {g.members.map((m) => {
+                    <VirtualList items={g.members} itemKey={(m) => m.path} label={t("重复文件副本")} maxHeight={360} renderItem={(m) => {
                       const isProtected = m.policy === "protected";
                       const checked = selected.has(m.path);
                       return (
@@ -627,7 +628,7 @@ export function DuplicatesView() {
                           )}
                         </label>
                       );
-                    })}
+                    }} />
                   </div>
                   {selectedInGroup > 0 && (
                     <div className="mt-1 text-2xs text-text-muted">
@@ -636,7 +637,7 @@ export function DuplicatesView() {
                   )}
                 </div>
               );
-            })}
+            }} />
           </div>
           {groups.length < result!.groupCount && (
             <div className="mt-3 text-center">

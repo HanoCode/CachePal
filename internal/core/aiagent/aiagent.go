@@ -22,6 +22,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -768,7 +769,9 @@ func detectInstalled(home string, a Agent) bool {
 
 // Scan 扫描一个 agent：检测安装状态，逐目标测量大小。
 // 目录不存在是常态，静默跳过；读取失败逐项容错，不中断整体。
-func Scan(home string, a Agent) AgentScan {
+func Scan(home string, a Agent) AgentScan { return scanWithMeasure(home, a, measure) }
+
+func scanWithMeasure(home string, a Agent, measure func(string) (int64, int)) AgentScan {
 	out := AgentScan{
 		Key:       a.Key,
 		Name:      a.Name,
@@ -825,10 +828,37 @@ func Scan(home string, a Agent) AgentScan {
 
 // ScanAll 扫描注册表里的全部 agent。
 func ScanAll(home string, agents []Agent) []AgentScan {
-	out := make([]AgentScan, 0, len(agents))
-	for _, a := range agents {
-		out = append(out, Scan(home, a))
+	out := make([]AgentScan, len(agents))
+	// 仅在本次扫描内复用结果；目录 mtime 无法代表深层文件变化，不据此跨扫描放行。
+	var mu sync.Mutex
+	measurements := map[string]func() (int64, int){}
+	cachedMeasure := func(path string) (int64, int) {
+		path = filepath.Clean(path)
+		mu.Lock()
+		load := measurements[path]
+		if load == nil {
+			load = sync.OnceValues(func() (int64, int) { return measure(path) })
+			measurements[path] = load
+		}
+		mu.Unlock()
+		return load()
 	}
+	jobs := make(chan int)
+	var workers sync.WaitGroup
+	for i := 0; i < min(4, len(agents)); i++ {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			for i := range jobs {
+				out[i] = scanWithMeasure(home, agents[i], cachedMeasure)
+			}
+		}()
+	}
+	for i := range agents {
+		jobs <- i
+	}
+	close(jobs)
+	workers.Wait()
 	return out
 }
 

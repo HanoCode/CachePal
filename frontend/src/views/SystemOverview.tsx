@@ -7,6 +7,7 @@ import {
   Copy,
   Cpu,
   HardDrive,
+  HeartPulse,
   History,
   Info,
   MemoryStick,
@@ -20,7 +21,8 @@ import { useSystemStatus } from "@/components/SystemStatusPanel";
 import { useScanStore } from "@/stores/scanStore";
 import { useT } from "@/lib/i18n";
 import { formatBytes, formatScanTime } from "@/lib/format";
-import { fetchHistory, fetchOverview } from "@/services/api";
+import { copyText as copyToClipboard } from "@/lib/clipboard";
+import { fetchHistory, fetchOverview, fetchProcesses, type ProcessInfo } from "@/services/api";
 import type { CleanRecord, OverviewDisk, OverviewSnapshot } from "@/services/types";
 
 const RECORD_RANGES = [7, 30, 90] as const;
@@ -131,7 +133,18 @@ export function SystemOverview({
       {/* 设备状态 + 硬件信息 */}
       <section className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <section className="card min-w-0 rounded-xl border border-border p-5">
-          <div className="text-lg font-medium">{t("设备状态")}</div>
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-lg font-medium">{t("设备状态")}</div>
+            <div className="tabular flex items-center gap-1.5 rounded-lg bg-surface-2 px-2.5 py-1 text-sm">
+              <HeartPulse size={14} className="shrink-0 text-text-secondary" aria-hidden="true" />
+              <span className="text-text-secondary">{t("健康")}</span>
+              <span
+                className={`font-semibold ${sample ? (sample.health >= 80 ? TONE_TEXT.ok : sample.health >= 60 ? TONE_TEXT.warn : TONE_TEXT.crit) : ""}`}
+              >
+                {sample ? sample.health : "—"}
+              </span>
+            </div>
+          </div>
           <div className="mt-4 grid grid-cols-2 gap-x-4 gap-y-4 sm:grid-cols-4">
             <Metric
               icon={Cpu}
@@ -166,7 +179,13 @@ export function SystemOverview({
             <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
               <span className="flex shrink-0 items-center gap-2 text-text-secondary">
                 <Wifi size={14} aria-hidden="true" />
-                {machine?.netKind === "ethernet" ? t("以太网") : t("Wi-Fi")}
+                {machine?.netKind === "ethernet"
+                  ? t("以太网")
+                  : machine?.netKind === "wifi"
+                    ? t("Wi-Fi")
+                    : machine?.netKind === "tunnel"
+                      ? t("VPN / 隧道")
+                      : t("网络")}
               </span>
               <span className="tabular flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-1">
                 <span className="text-text-secondary">{t("上传")}</span>
@@ -192,6 +211,9 @@ export function SystemOverview({
 
         <HardwareCard overview={overview} model={info?.model} osName={osName} />
       </section>
+
+      {/* 最忙进程：复用进程服务，仅展示前五名；sysmaintProcess 关闭时显示引导 */}
+      <BusiestProcesses />
 
       {/* 空间清理 + 磁盘空间 */}
       <section className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
@@ -381,13 +403,12 @@ function HardwareCard({
   ].join("\n");
 
   const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(copyText);
+    const ok = await copyToClipboard(copyText);
+    if (ok) {
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1500);
-    } catch {
-      // 剪贴板不可用时静默失败，不阻断页面。
     }
+    // 剪贴板不可用时静默失败，不阻断页面。
   };
 
   return (
@@ -570,6 +591,55 @@ function RecordsCard({
         )
       ) : (
         <SpaceTab />
+      )}
+    </section>
+  );
+}
+
+/** 最忙进程卡：按 CPU 降序取前五，只读；进程模块关闭时不伪造数据。 */
+function BusiestProcesses() {
+  const t = useT();
+  const [items, setItems] = useState<ProcessInfo[]>([]);
+  const [denied, setDenied] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    const load = async () => {
+      try {
+        const next = await fetchProcesses(1, 5, "");
+        if (!alive) return;
+        setDenied(next.denied);
+        setItems(next.items.slice(0, 5));
+      } catch {
+        if (alive) setItems([]);
+      }
+    };
+    void load();
+    const timer = window.setInterval(() => void load(), 5000);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  return (
+    <section className="card mt-4 min-w-0 rounded-xl border border-border p-5">
+      <div className="text-lg font-medium">{t("最忙进程")}</div>
+      {denied ? (
+        <p className="mt-3 text-sm text-text-secondary">
+          {t("进程模块未开启。可在设置 → 系统维护中开启后在「进程」页查看完整列表。")}
+        </p>
+      ) : items.length > 0 ? (
+        <ul className="mt-3 divide-y divide-border">
+          {items.map((p) => (
+            <li key={p.pid} className="flex items-center justify-between gap-3 py-2 text-sm">
+              <span className="min-w-0 truncate font-medium">{p.name}</span>
+              <span className="tabular shrink-0 text-text-secondary">{p.cpu.toFixed(1)}%</span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="mt-3 text-sm text-text-muted">{t("暂无进程数据")}</p>
       )}
     </section>
   );

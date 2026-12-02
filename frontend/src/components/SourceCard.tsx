@@ -5,7 +5,7 @@ import { TriStateCheckbox } from "@/components/TriStateCheckbox";
 import { SizeText } from "@/components/SizeText";
 import { RegenerabilityPill } from "@/components/pills";
 import { getVendorLogo } from "@/lib/vendors";
-import { isChildKey, ruleIdOfKey } from "@/lib/selectionKeys";
+import { selectedChildRuleIds } from "@/lib/selectionKeys";
 
 /** 勾选三态：全部选中、部分选中、未选中。 */
 export type CheckState = "all" | "partial" | "none";
@@ -18,7 +18,7 @@ export type CheckState = "all" | "partial" | "none";
  */
 export function ruleCheckState(ruleId: string, selected: Set<string>): CheckState {
   if (selected.has(ruleId)) return "all";
-  const touched = Array.from(selected).some((k) => isChildKey(k) && ruleIdOfKey(k) === ruleId);
+  const touched = selectedChildRuleIds(selected).has(ruleId);
   return touched ? "partial" : "none";
 }
 

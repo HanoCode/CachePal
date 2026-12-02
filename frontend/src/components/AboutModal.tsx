@@ -6,6 +6,7 @@ import { Button } from "@/components/Button";
 import { Modal } from "@/components/Modal";
 import { siteInfo, type InfoIcon } from "@/lib/siteInfo";
 import { openExternal } from "@/lib/links";
+import { copyText } from "@/lib/clipboard";
 import { useUpdateStore } from "@/stores/updateStore";
 import { showToast } from "@/stores/toastStore";
 import { GitHubIcon, QQIcon, WeChatIcon } from "@/components/icons/SocialIcons";
@@ -82,12 +83,9 @@ export function AboutModal({
 
   /** QQ 群：展示二维码的同时复制群号并轻提示。 */
   const copyGroupNo = async (no: string) => {
-    try {
-      await navigator.clipboard.writeText(no);
-      showToast(t("群号复制成功"));
-    } catch {
-      // 剪贴板不可用：二维码仍展示，不打断流程。
-    }
+    const ok = await copyText(no);
+    if (ok) showToast(t("群号复制成功"));
+    // 剪贴板不可用：二维码仍展示，不打断流程。
   };
 
   return (

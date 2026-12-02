@@ -18,7 +18,10 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
+
+	"github.com/HanoCode/CachePal/internal/core/identity"
 )
 
 // 问题标记。UI 据此着色与提示，语义与 cleanzo 技能管理对齐。
@@ -306,13 +309,22 @@ func parseFrontmatter(content string) (skillMeta, bool) {
 	return m, found
 }
 
+var skillHashes = struct {
+	sync.Mutex
+	entries map[string]struct{ fingerprint, hash string }
+}{entries: map[string]struct{ fingerprint, hash string }{}}
+
 // hashDir 计算目录内容哈希：对每个文件按相对路径排序后增量 SHA-256，
 // 包含路径名与内容。跳过软链与超过总量限制的情况（返回错误，不判重复）。
 func hashDir(root string) (string, error) {
 	var total int64
 	var files []string
+	metadata := sha256.New()
+	identities := map[string]identity.FileIdentity{}
+	complete := true
 	err := filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
 		if err != nil {
+			complete = false
 			return nil
 		}
 		if d.Type()&os.ModeSymlink != 0 {
@@ -323,8 +335,12 @@ func hashDir(root string) (string, error) {
 		}
 		total += func() int64 {
 			if st, err := d.Info(); err == nil {
+				id := identity.FromInfo(st)
+				identities[p] = id
+				fmt.Fprintf(metadata, "%q:%+v;", p, id)
 				return st.Size()
 			}
+			complete = false
 			return 0
 		}()
 		files = append(files, p)
@@ -337,6 +353,13 @@ func hashDir(root string) (string, error) {
 		return "", fmt.Errorf("directory too large to hash (%d bytes)", total)
 	}
 	sort.Strings(files)
+	fingerprint := fmt.Sprintf("%x", metadata.Sum(nil))
+	skillHashes.Lock()
+	cached, ok := skillHashes.entries[root]
+	skillHashes.Unlock()
+	if complete && ok && cached.fingerprint == fingerprint {
+		return cached.hash, nil
+	}
 
 	h := sha256.New()
 	for _, p := range files {
@@ -354,8 +377,20 @@ func hashDir(root string) (string, error) {
 			return "", err
 		}
 		f.Close()
+		if live := identity.Capture(p); live != identities[p] {
+			complete = false
+		}
 	}
-	return fmt.Sprintf("%x", h.Sum(nil)), nil
+	hash := fmt.Sprintf("%x", h.Sum(nil))
+	if complete {
+		skillHashes.Lock()
+		if len(skillHashes.entries) >= 256 {
+			clear(skillHashes.entries)
+		}
+		skillHashes.entries[root] = struct{ fingerprint, hash string }{fingerprint, hash}
+		skillHashes.Unlock()
+	}
+	return hash, nil
 }
 
 // markDuplicates 给同名（name 相同）的实体目录标记 duplicate / diverged。

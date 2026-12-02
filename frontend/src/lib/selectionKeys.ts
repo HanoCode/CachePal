@@ -24,3 +24,15 @@ export function ruleIdOfKey(key: string): string {
   const i = key.indexOf(CHILD_KEY_SEP);
   return i < 0 ? key : key.slice(0, i);
 }
+
+// store 使用不可变 Set；同一份选择集合只建立一次子项规则索引。
+const selectedRulesCache = new WeakMap<Set<string>, Set<string>>();
+export function selectedChildRuleIds(selected: Set<string>): Set<string> {
+  let rules = selectedRulesCache.get(selected);
+  if (!rules) {
+    rules = new Set<string>();
+    for (const key of selected) if (isChildKey(key)) rules.add(ruleIdOfKey(key));
+    selectedRulesCache.set(selected, rules);
+  }
+  return rules;
+}

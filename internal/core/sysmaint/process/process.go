@@ -1,7 +1,7 @@
 // Package process 提供进程清单与结束进程能力（系统维护模块，docs/sysmaint-design.md §3.2）。
 //
 // 设计要点：
-//   - 信息全部来自 ps / tasklist，只读；结束仅限当前用户进程，他人进程直接拒绝。
+//   - 信息全部来自 ps / tasklist 与 lsof / netstat，只读；结束仅限当前用户进程，他人进程直接拒绝。
 //   - 与 guard 联动：结束 AI agent 进程时由调用方（services 层）额外确认，
 //     core 层只提供进程名匹配判断，不做 veto 决策（风险语义不在本层）。
 //   - 平台差异用 build tag 分文件；解析失败的字段留空，不整行丢弃。
@@ -9,9 +9,13 @@ package process
 
 import (
 	"fmt"
+	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/HanoCode/CachePal/internal/core/procmon"
 )
 
 // Info 是一个正在运行的进程（字段对齐 dsh ProcessService.RunningProcess）。
@@ -23,6 +27,7 @@ type Info struct {
 	StartTime string  // ps etime 原样（如 "3-02:11:45"），展示用
 	Command   string  // 完整 args，供「如何启动」展示
 	User      string  // 属主用户名；空表示未知（未取到不阻塞清单）
+	Ports     []int   // 监听端口（去重升序）；端口查询失败时为空，不阻塞清单
 }
 
 // Name 返回进程名：Command 第一个 token 的 basename，与 dsh 一致。
@@ -48,6 +53,46 @@ type Lister interface {
 // DefaultLister 返回当前平台的默认枚举器（Unix 用 ps，Windows 用 tasklist）。
 // services 层只能经此取实例，不能直接引用平台专属类型，避免破坏交叉编译。
 func DefaultLister() Lister { return defaultLister() }
+
+// fillPorts 查询平台监听端口并聚合到进程清单。端口查询失败（命令缺失或
+// 权限不足）时静默跳过：进程列表本身必须可用，与 procmon 的容错策略一致。
+func fillPorts(infos []Info, command []string) {
+	if len(command) == 0 {
+		return
+	}
+	out, err := exec.Command(command[0], command[1:]...).Output()
+	if err != nil {
+		return
+	}
+	byPID := portsByPID(out)
+	for i := range infos {
+		if ports, ok := byPID[infos[i].PID]; ok {
+			infos[i].Ports = ports
+		}
+	}
+}
+
+// portsByPID 把 lsof / netstat 输出按 PID 聚合为去重升序的端口列表。
+// 同一端口的 IPv4/IPv6 两条监听记录只保留一个。
+func portsByPID(out []byte) map[int32][]int {
+	byPID := make(map[int32][]int)
+	seen := make(map[int32]map[int]bool)
+	for _, owner := range procmon.ParsePorts(out, nil) {
+		pid := int32(owner.PID)
+		if seen[pid] == nil {
+			seen[pid] = make(map[int]bool)
+		}
+		if seen[pid][owner.Port] {
+			continue
+		}
+		seen[pid][owner.Port] = true
+		byPID[pid] = append(byPID[pid], owner.Port)
+	}
+	for pid := range byPID {
+		sort.Ints(byPID[pid])
+	}
+	return byPID
+}
 
 // Kill 符号常量：结束动作的结果分类。
 type KillOutcome string

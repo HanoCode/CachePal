@@ -16,3 +16,9 @@ export async function openExternal(url: string) {
     window.open(url, "_blank", "noopener");
   }
 }
+
+/** 用 Bing 搜索应用名，作为官网入口。 */
+export function bingSearchUrl(query: string): string {
+  const q = query.trim();
+  return q ? `https://www.bing.com/search?q=${encodeURIComponent(q)}` : "";
+}

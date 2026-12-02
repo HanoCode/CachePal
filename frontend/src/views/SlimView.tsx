@@ -7,6 +7,7 @@ import { ToolEmptyState } from "@/components/FileScanIntro";
 import { ToolPageShell, toolIconClass, toolRowClass } from "@/components/ToolPageShell";
 import { ScanState } from "@/components/ScanState";
 import { formatBytes } from "@/lib/format";
+import { copyText } from "@/lib/clipboard";
 import { useT } from "@/lib/i18n";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useToastStore } from "@/stores/toastStore";
@@ -17,6 +18,7 @@ import { fetchSlimItems, analyzeWinSxS, cancelSlimAnalyze, type SlimItem, type S
  * 系统瘦身页（系统维护模块 M5，仅 Windows；docs/sysmaint-design.md §3.6）。
  * 全部条目为「测量 + 官方命令引导」：CachePal 不代跑任何开关/清理命令，
  * Guide 字段只供复制。WinSxS 分析后台跑，完成经 sysmaint:winsxs-ready 事件补推。
+ * wsl2vhdx 条目列出发现的 .vhdx 虚拟磁盘；虚拟盘只涨不缩，引导先 wsl --shutdown 再压缩。
  */
 export function SlimView() {
   const settings = useSettingsStore((s) => s.settings);
@@ -70,8 +72,9 @@ export function SlimView() {
 
   const copyGuide = useCallback(
     (item: SlimItem) => {
-      void navigator.clipboard.writeText(item.guide);
-      showToast(tt("已复制官方命令，请在终端自行执行"), "success");
+      void copyText(item.guide).then((ok) => {
+        if (ok) showToast(tt("已复制官方命令，请在终端自行执行"), "success");
+      });
     },
     [showToast, tt],
   );
@@ -111,7 +114,7 @@ export function SlimView() {
     return (
       <EmptyState
         title={tt("系统瘦身未开启")}
-        description={tt("开启后，这里会测量休眠文件 / 页面文件 / WinSxS 组件存储的占用。CachePal 只提供官方命令，不会代为执行。")}
+        description={tt("开启后，这里会测量休眠文件 / 页面文件 / WinSxS 组件存储 / WSL2 虚拟磁盘的占用。CachePal 只提供官方命令，不会代为执行。")}
         actionLabel={tt("启用系统瘦身")}
         onAction={() => useSettingsStore.getState().update("sysmaintSlim", true)}
       />
@@ -186,13 +189,13 @@ export function SlimView() {
       {!loading && items.length === 0 && (
         <ToolEmptyState
           title={tt("系统瘦身仅支持 Windows")}
-          description={tt("此功能用于测量休眠文件、页面文件与 WinSxS 组件存储，目前仅在 Windows 上可用。")}
+          description={tt("此功能用于测量休眠文件、页面文件、WinSxS 组件存储与 WSL2 虚拟磁盘，目前仅在 Windows 上可用。")}
           action={<Button variant="primary" icon={RefreshCw} onClick={() => void load()}>{tt("重新测量")}</Button>}
         />
       )}
     </ToolPageShell>
     <Drawer open={detail !== null} onClose={() => setDetail(null)} title={tt("瘦身项详情")}>
-      {detail && <div className="space-y-5"><div><h2 className="text-lg font-semibold">{detail.name}</h2><p className="mt-1 text-sm text-text-muted">{detail.description}</p></div><div className="rounded-lg bg-surface-2 px-3 py-3 text-sm text-text-secondary">{detail.statusText}</div>{detail.warning && <div className="rounded-lg bg-redownload-soft px-3 py-3 text-sm text-redownload">{tt("注意：{w}", { w: detail.warning })}</div>}<div><h3 className="mb-2 text-xs font-medium text-text-muted">{tt("官方命令")}</h3><code className="block break-all rounded-lg bg-surface-2 px-3 py-3 text-xs text-text-secondary">{detail.guide || tt("暂无官方命令")}</code></div></div>}
+      {detail && <div className="space-y-5"><div><h2 className="text-lg font-semibold">{detail.name}</h2><p className="mt-1 text-sm text-text-muted">{detail.description}</p></div><div className="rounded-lg bg-surface-2 px-3 py-3 text-sm text-text-secondary">{detail.statusText}</div>{detail.warning && <div className="rounded-lg bg-redownload-soft px-3 py-3 text-sm text-redownload">{tt("注意：{w}", { w: detail.warning })}</div>}{detail.vhds && detail.vhds.length > 0 && <div><h3 className="mb-2 text-xs font-medium text-text-muted">{tt("发现的虚拟磁盘（{n}）", { n: detail.vhds.length })}</h3><ul className="space-y-1 rounded-lg bg-surface-2 px-3 py-3 text-xs text-text-secondary">{detail.vhds.map((d) => <li key={d.path} className="flex items-center justify-between gap-2"><code className="break-all">{d.path}</code><span className="shrink-0 font-mono">{formatBytes(d.sizeBytes)}</span></li>)}</ul></div>}<div><h3 className="mb-2 text-xs font-medium text-text-muted">{tt("官方命令")}</h3><code className="block break-all whitespace-pre-wrap rounded-lg bg-surface-2 px-3 py-3 text-xs text-text-secondary">{detail.guide || tt("暂无官方命令")}</code></div></div>}
     </Drawer>
   </>;
 }

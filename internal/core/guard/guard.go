@@ -9,7 +9,7 @@ import (
 )
 
 // defaultInterval 是后台检测的默认间隔。
-const defaultInterval = 30 * time.Second
+const defaultInterval = 60 * time.Second
 
 // AgentState 是某个 agent 在一次检测中的状态。
 type AgentState struct {
@@ -33,7 +33,7 @@ type Config struct {
 	Agents   []Agent       // 要守护的 agent，默认 Builtins()
 	Lister   Lister        // 进程枚举，默认 SystemLister{}
 	Env      Env           // 安装检测环境，默认 DefaultEnv()
-	Interval time.Duration // 后台检测间隔，默认 30s
+	Interval time.Duration // 后台检测间隔，默认 60s；删除否决仍使用独立的 2s 新鲜度上限
 }
 
 // Guard 检测 agent 运行状态，并为清理提供否决依据。

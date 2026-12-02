@@ -404,7 +404,7 @@ internal/services/               # 每模块一个 XxxService（Wails 导出）
 | 阶段 | 内容 | 量级 | 依赖 | 状态 |
 | --- | --- | --- | --- | --- |
 | M1 | 菜单栏仪表盘（磁盘余量） + 设置项框架扩展 | 小 | 无 | ✅ 落地（增量改为开关接线，托盘每秒刷新为既有能力） |
-| M2 | 进程管理（List/Kill/guard 联动） | 中 | 设置项 | ✅ 落地（macOS 实测；Windows 待实机；端口过滤 lsof 未做） |
+| M2 | 进程管理（List/Kill/guard 联动） | 中 | 设置项 | ✅ 落地（macOS 实测；Windows 待实机；端口列 + `port:` 过滤已落地） |
 | M3 | 开机启动项（macOS 全量 + Windows 只读） | 中 | 设置项 | ✅ 落地（macOS 实测；disable 重启保持/bootstrap already 待实机） |
 | M4 | 应用卸载（macOS 清单 + 残留 + 回收站卸载） | 大 | trash 管线 | ✅ 落地（macOS；Windows 二期 MSI 未做） |
 | M5 | 系统瘦身（测量 + DISM 异步 + 引导） | 中 | 事件机制 | ✅ 代码落地（Windows 实机行为待验证） |
@@ -447,7 +447,6 @@ internal/services/               # 每模块一个 XxxService（Wails 导出）
 
 **未做（设计内明确裁剪或二期）**：
 
-- 进程端口过滤（lsof，设计 §3.2 提及但列为后续）；
 - 应用卸载 Windows 侧（MSI 注册表只读 + 跳转系统卸载，设计 §3.4 二期）；
 - 启动项 Windows 写操作（一期只读，二期接 HKCU Run）；
 - 菜单栏 CPU/内存/温度（重依赖，设计 §3.1 明确不做）。

@@ -51,13 +51,25 @@ func main() {
 	out := flag.String("out", "internal/core/appcatalog/data/catalog.json.gz", "输出数据文件")
 	translate := flag.String("translate", "on", "是否把简介译为中文：on / off")
 	cachePath := flag.String("zh-cache", "internal/core/appcatalog/data/zh-cache.json", "中文翻译缓存")
+	baiduAppID := flag.String("baidu-appid", "", "百度翻译 APP ID（也可用环境变量 BAIDU_APPID）")
+	baiduKey := flag.String("baidu-key", "", "百度翻译密钥（也可用环境变量 BAIDU_KEY）")
 	deeplKey := flag.String("deepl-key", "", "DeepL API Key（也可用环境变量 DEEPL_API_KEY）")
 	deeplURL := flag.String("deepl-url", "", "DeepL 端点，留空则按 key 后缀自动选择（:fx 为 Free 版）")
 	liteURL := flag.String("lt-url", "", "LibreTranslate 端点（POST /translate），留空则不启用")
 	liteKey := flag.String("lt-key", "", "LibreTranslate API Key（也可用环境变量 LIBRETRANSLATE_API_KEY）")
 	useGoogle := flag.Bool("google", true, "是否把 Google 免密接口作为最后兜底")
-	batchSize := flag.Int("batch", 50, "批量端点的每批条数（DeepL 上限 50）")
+	batchSize := flag.Int("batch", 50, "批量端点的每批条数（DeepL 上限 50，百度可到 100）")
+	batchInterval := flag.Duration("batch-interval", 0, "两批之间的间隔（百度建议 2s）")
 	flag.Parse()
+
+	baiduID := *baiduAppID
+	if baiduID == "" {
+		baiduID = os.Getenv("BAIDU_APPID")
+	}
+	baiduSecret := *baiduKey
+	if baiduSecret == "" {
+		baiduSecret = os.Getenv("BAIDU_KEY")
+	}
 
 	deepl := *deeplKey
 	if deepl == "" {
@@ -107,10 +119,12 @@ func main() {
 
 	if *translate == "on" {
 		applyTranslation(&cleaned, *cachePath, translateOpts{
-			DeepL:     deeplConfig{URL: dlURL, APIKey: deepl, Target: "ZH"},
-			Libre:     liteConfig{URL: *liteURL, APIKey: lite, Target: "zh-Hans"},
-			UseGoogle: *useGoogle,
-			BatchSize: *batchSize,
+			Baidu:         baiduConfig{AppID: baiduID, Key: baiduSecret, From: "en", To: "zh"},
+			DeepL:         deeplConfig{URL: dlURL, APIKey: deepl, Target: "ZH"},
+			Libre:         liteConfig{URL: *liteURL, APIKey: lite, Target: "zh-Hans"},
+			UseGoogle:     *useGoogle,
+			BatchSize:     *batchSize,
+			BatchInterval: *batchInterval,
 		})
 	}
 

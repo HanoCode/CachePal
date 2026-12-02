@@ -26,6 +26,7 @@ type ProcessDTO struct {
 	RSSBytes    int64   `json:"rssBytes"`
 	StartTime   string  `json:"startTime"`
 	User        string  `json:"user"`
+	Ports       []int   `json:"ports"`
 	AppName     string  `json:"appName,omitempty"`
 	IconDataURL string  `json:"iconDataUrl,omitempty"`
 	// AgentID 命中的 agent 标识（如 claude/ollama）；空表示非 AI agent 进程。
@@ -106,7 +107,20 @@ func (s *ProcessService) List(page int, pageSize int, query string) ProcessListD
 	items = append([]ProcessDTO(nil), items...)
 	sort.SliceStable(items, func(i, j int) bool { return items[i].CPU > items[j].CPU })
 	q := strings.ToLower(strings.TrimSpace(query))
-	if q != "" {
+	if strings.HasPrefix(q, "port:") {
+		// 端口过滤走独立的监听端口字段，不误命中 PID 或命令行里的数字。
+		want := strings.TrimSpace(strings.TrimPrefix(q, "port:"))
+		filtered := items[:0]
+		for _, item := range items {
+			for _, p := range item.Ports {
+				if strconv.Itoa(p) == want {
+					filtered = append(filtered, item)
+					break
+				}
+			}
+		}
+		items = filtered
+	} else if q != "" {
 		filtered := items[:0]
 		for _, item := range items {
 			if strings.Contains(strings.ToLower(item.Name), q) || strings.Contains(strings.ToLower(item.Command), q) || strings.Contains(strconv.Itoa(int(item.PID)), q) {
@@ -149,7 +163,7 @@ func (s *ProcessService) snapshot() (string, []ProcessDTO, error) {
 	agentNames := agentProcessNames()
 	items := make([]ProcessDTO, 0, len(infos))
 	for _, in := range infos {
-		dto := ProcessDTO{PID: in.PID, PPID: in.PPID, Name: in.Name(), Command: in.Command, CPU: in.CPU, RSSBytes: in.RSS, StartTime: in.StartTime, User: in.User, AppName: in.Name(), IconDataURL: processIcon(in.Command)}
+		dto := ProcessDTO{PID: in.PID, PPID: in.PPID, Name: in.Name(), Command: in.Command, CPU: in.CPU, RSSBytes: in.RSS, StartTime: in.StartTime, User: in.User, Ports: in.Ports, AppName: in.Name(), IconDataURL: processIcon(in.Command)}
 		if id, name, ok := matchAgent(dto.Name, agentNames); ok {
 			dto.AgentID = id
 			dto.Agent = name

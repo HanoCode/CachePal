@@ -104,6 +104,19 @@ export function PrivacyView() {
     });
   };
 
+  /** 仅对可清理项全选；excluded 项不纳入。 */
+  const allCleanableSelected = cleanable.length > 0 && cleanable.every((i) => selected.has(i.id));
+  const toggleAll = () => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      for (const i of cleanable) {
+        if (allCleanableSelected) next.delete(i.id);
+        else next.add(i.id);
+      }
+      return next;
+    });
+  };
+
   const onPrepare = async () => {
     if (!scan || selected.size === 0) return;
     setRunning(true);
@@ -205,9 +218,14 @@ export function PrivacyView() {
                 ? tt("已选 {n} 项 · {size}", { n: selected.size, size: tt("{s}", { s: formatBytes(totalBytes) }) })
                 : tt("先生成清单再确认，清理结果进入回收站")}
             </span>
-            <Button variant="danger" size="sm" icon={Trash2} disabled={selected.size === 0 || running} onClick={() => void onPrepare()}>
-              {tt("生成清理清单")}
-            </Button>
+            <div className="flex items-center gap-2">
+              <Button variant="ghost" size="sm" disabled={cleanable.length === 0 || running} onClick={toggleAll}>
+                {allCleanableSelected ? tt("取消全选") : tt("全选")}
+              </Button>
+              <Button variant="danger" size="sm" icon={Trash2} disabled={selected.size === 0 || running} onClick={() => void onPrepare()}>
+                {tt("生成清理清单")}
+              </Button>
+            </div>
           </div>
         }
       >

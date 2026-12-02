@@ -59,6 +59,7 @@ export function useMouseHalo(enabled: boolean) {
 
     const handleMouseMove = (e: MouseEvent) => {
       mouse.current = { x: e.clientX, y: e.clientY };
+      if (raf.current === null && !document.hidden) raf.current = requestAnimationFrame(update);
     };
     window.addEventListener("mousemove", handleMouseMove);
 
@@ -75,10 +76,13 @@ export function useMouseHalo(enabled: boolean) {
       lastY = y;
       halo.current.style.left = `${x}px`;
       halo.current.style.top = `${y}px`;
-      raf.current = requestAnimationFrame(update);
+      // 追上指针后暂停；下次移动重新唤醒，不在静止状态常驻 rAF。
+      if (!document.hidden && (Math.abs(targetX - x) > 0.1 || Math.abs(targetY - y) > 0.1)) {
+        raf.current = requestAnimationFrame(update);
+      } else {
+        raf.current = null;
+      }
     };
-
-    raf.current = requestAnimationFrame(update);
 
     return () => {
       window.removeEventListener("mousemove", handleMouseMove);

@@ -1,8 +1,10 @@
 package clean
 
 import (
+	"bufio"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"time"
@@ -178,6 +180,32 @@ func SaveJournal(path string, j *Journal) error {
 	return nil
 }
 
+// journalCheckpoint 是追加日志的一条记录，避免每项重写完整候选清单。
+type journalCheckpoint struct {
+	Index  int           `json:"index"`
+	RuleID string        `json:"ruleId"`
+	Name   string        `json:"name"`
+	Moved  []trash.Entry `json:"moved,omitempty"`
+}
+
+// AppendJournalResult 每个完成项立即追加，保留原有逐项崩溃恢复粒度。
+func AppendJournalResult(path string, index int, ruleID, name string, moved []trash.Entry) error {
+	raw, err := json.Marshal(journalCheckpoint{index, ruleID, name, moved})
+	if err != nil {
+		return err
+	}
+	f, err := os.OpenFile(path+".events", os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(append(raw, '\n'))
+	closeErr := f.Close()
+	if err != nil {
+		return err
+	}
+	return closeErr
+}
+
 // LoadJournal 读取台账。文件不存在、JSON 损坏或版本不兼容时返回 (nil, nil)，
 // 即「没有可恢复任务」。损坏文件保持原样，下一次清理会原子覆写它。
 func LoadJournal(path string) (*Journal, error) {
@@ -198,6 +226,30 @@ func LoadJournal(path string) (*Journal, error) {
 	if j.Version != journalVersion || len(j.Entries) == 0 {
 		return nil, nil
 	}
+	// 崩溃只可能截断最后一行；已完成的行仍可恢复，损坏中段则停止重放。
+	f, err := os.Open(path + ".events")
+	if err != nil {
+		if os.IsNotExist(err) {
+			return &j, nil
+		}
+		return nil, err
+	}
+	defer f.Close()
+	r := bufio.NewReader(f)
+	for {
+		line, readErr := r.ReadBytes('\n')
+		if readErr != nil {
+			if readErr != io.EOF {
+				return nil, readErr
+			}
+			break
+		}
+		var checkpoint journalCheckpoint
+		if json.Unmarshal(line, &checkpoint) != nil {
+			break
+		}
+		j.RecordResultAt(checkpoint.Index, checkpoint.RuleID, checkpoint.Name, checkpoint.Moved)
+	}
 	return &j, nil
 }
 
@@ -205,6 +257,9 @@ func LoadJournal(path string) (*Journal, error) {
 func DiscardJournal(path string) error {
 	if path == "" {
 		return nil
+	}
+	if err := os.Remove(path + ".events"); err != nil && !os.IsNotExist(err) {
+		return err
 	}
 	err := os.Remove(path)
 	if err != nil && !os.IsNotExist(err) {

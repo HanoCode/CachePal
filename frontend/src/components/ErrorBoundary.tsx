@@ -1,5 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { t } from "@/lib/i18n";
+import { copyText } from "@/lib/clipboard";
 
 /**
  * 顶层错误边界：任何视图渲染异常都只影响当前界面，不再整窗白屏。
@@ -34,11 +35,11 @@ export class ErrorBoundary extends Component<
   private copy = async () => {
     const { error } = this.state;
     const text = [error?.message ?? "unknown error", error?.stack ?? ""].join("\n\n");
-    try {
-      await navigator.clipboard.writeText(text);
+    const ok = await copyText(text);
+    if (ok) {
       this.setState({ copied: true });
       window.setTimeout(() => this.setState({ copied: false }), 1600);
-    } catch {
+    } else {
       // 剪贴板不可用时保持原文可见，用户可手动选择复制。
     }
   };

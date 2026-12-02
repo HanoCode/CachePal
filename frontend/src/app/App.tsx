@@ -1,3 +1,4 @@
+import { useShallow } from "zustand/react/shallow";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Events } from "@wailsio/runtime";
 import * as Tooltip from "@radix-ui/react-tooltip";
@@ -34,6 +35,7 @@ import {
   CircleHelp,
   Wrench,
   Rocket,
+  FileArchive,
   FileSearch,
   Copy,
   PieChart,
@@ -82,23 +84,50 @@ import { RecoveryNotice } from "@/components/RecoveryNotice";
 import { SelectionBar } from "@/components/SelectionBar";
 import { PageShell } from "@/components/PageShell";
 import { ScanCoverageNotice } from "@/components/ScanCoverageNotice";
-import { SkillsView } from "@/views/SkillsView";
-import { AiHubView } from "@/views/AiHubView";
-import { QuarantineView } from "@/views/QuarantineView";
-import { PrivacyView } from "@/views/PrivacyView";
-import { ProcessView } from "@/views/ProcessView";
-import { StartupView } from "@/views/StartupView";
-import { AppManagementView } from "@/views/AppManagementView";
-import { SlimView } from "@/views/SlimView";
-import { RegistryView } from "@/views/RegistryView";
-import { LargeFilesView } from "@/views/LargeFilesView";
-import { DuplicatesView } from "@/views/DuplicatesView";
-import { DiskAnalysisView } from "@/views/DiskAnalysisView";
-import { ProjectsView } from "@/views/ProjectsView";
+const SkillsView = lazy(() => import("@/views/SkillsView").then((m) => ({ default: m.SkillsView })));
+const AiHubView = lazy(() => import("@/views/AiHubView").then((m) => ({ default: m.AiHubView })));
+const QuarantineView = lazy(() => import("@/views/QuarantineView").then((m) => ({ default: m.QuarantineView })));
+const PrivacyView = lazy(() => import("@/views/PrivacyView").then((m) => ({ default: m.PrivacyView })));
+const ProcessView = lazy(() => import("@/views/ProcessView").then((m) => ({ default: m.ProcessView })));
+const StartupView = lazy(() => import("@/views/StartupView").then((m) => ({ default: m.StartupView })));
+const AppManagementView = lazy(() => import("@/views/AppManagementView").then((m) => ({ default: m.AppManagementView })));
+const SlimView = lazy(() => import("@/views/SlimView").then((m) => ({ default: m.SlimView })));
+const RegistryView = lazy(() => import("@/views/RegistryView").then((m) => ({ default: m.RegistryView })));
+const LargeFilesView = lazy(() => import("@/views/LargeFilesView").then((m) => ({ default: m.LargeFilesView })));
+const DuplicatesView = lazy(() => import("@/views/DuplicatesView").then((m) => ({ default: m.DuplicatesView })));
+const InstallerView = lazy(() => import("@/views/InstallerView").then((m) => ({ default: m.InstallerView })));
+const CleanWorkbenchView = lazy(() => import("@/views/CleanWorkbenchView").then((m) => ({ default: m.CleanWorkbenchView })));
+const DiskAnalysisView = lazy(() => import("@/views/DiskAnalysisView").then((m) => ({ default: m.DiskAnalysisView })));
+const ProjectsView = lazy(() => import("@/views/ProjectsView").then((m) => ({ default: m.ProjectsView })));
 import { Modal } from "@/components/Modal";
-import { SystemMaintenanceView } from "@/views/SystemMaintenanceView";
-import { SystemOptimizationView } from "@/views/SystemOptimizationView";
+const SystemMaintenanceView = lazy(() => import("@/views/SystemMaintenanceView").then((m) => ({ default: m.SystemMaintenanceView })));
+const SystemOptimizationView = lazy(() => import("@/views/SystemOptimizationView").then((m) => ({ default: m.SystemOptimizationView })));
 import { CommandPalette, type CommandItem } from "@/components/CommandPalette";
+
+// 懒加载视图的 chunk 预取清单：首帧渲染后空闲时统一拉取（Wails 本地资源，体积小），
+// 消除「首次点击菜单 → chunk 未加载 → 内容区短暂空白」的闪动。
+const PRELOAD_VIEWS: (() => Promise<unknown>)[] = [
+  () => import("@/views/SystemOverview"),
+  () => import("@/views/HistoryView"),
+  () => import("@/views/RuleStoreView"),
+  () => import("@/views/SettingsView"),
+  () => import("@/views/SkillsView"),
+  () => import("@/views/AiHubView"),
+  () => import("@/views/QuarantineView"),
+  () => import("@/views/PrivacyView"),
+  () => import("@/views/ProcessView"),
+  () => import("@/views/StartupView"),
+  () => import("@/views/AppManagementView"),
+  () => import("@/views/SlimView"),
+  () => import("@/views/RegistryView"),
+  () => import("@/views/LargeFilesView"),
+  () => import("@/views/DuplicatesView"),
+  () => import("@/views/InstallerView"),
+  () => import("@/views/DiskAnalysisView"),
+  () => import("@/views/ProjectsView"),
+  () => import("@/views/SystemMaintenanceView"),
+  () => import("@/views/SystemOptimizationView"),
+];
 
 type View =
   | { name: "overview" }
@@ -115,6 +144,8 @@ type View =
   | { name: "registry" }
   | { name: "largefiles" }
   | { name: "dupes" }
+  | { name: "installer" }
+  | { name: "cleanworkbench" }
   | { name: "disk" }
   | { name: "projects" }
   | { name: "maintenance" }
@@ -150,7 +181,10 @@ const NAV_GROUPS: NavGroup[] = [
   // 概览：设备状态，独立分类置于最顶部。
   {
     labelKey: "nav.group.overview",
-    items: [{ key: "overview", labelKey: "nav.overview", icon: Home, view: { name: "overview" } }],
+    items: [
+      { key: "overview", labelKey: "nav.overview", icon: Home, view: { name: "overview" } },
+      { key: "cleanworkbench", labelKey: "nav.cleanworkbench", icon: Rocket, view: { name: "cleanworkbench" } },
+    ],
   },
   // 清理与规则商店：清理是默认首页；规则商店常驻第二位，便于发现社区规则。
   {
@@ -168,6 +202,7 @@ const NAV_GROUPS: NavGroup[] = [
       { key: "projects", labelKey: "nav.projects", icon: FolderGit2, view: { name: "projects" } },
       { key: "largefiles", labelKey: "nav.largefiles", icon: FileSearch, view: { name: "largefiles" } },
       { key: "dupes", labelKey: "nav.dupes", icon: Copy, view: { name: "dupes" } },
+      { key: "installer", labelKey: "nav.installer", icon: FileArchive, view: { name: "installer" } },
     ],
   },
   // AI 工作区：按 Agent 组织会话、缓存、技能与隔离区。
@@ -506,7 +541,7 @@ function DiskSummary() {
           {t("已使用")} {formatBytes(d.usedBytes)}/{formatBytes(d.totalBytes)}
         </span>
       </div>
-      <DiskSegmentsBar d={d} className="h-1.5" showFreeLabel={false} accentOnly />
+      <DiskSegmentsBar d={d} className="h-1" showFreeLabel={false} accentOnly />
     </div>
   );
 }
@@ -633,25 +668,24 @@ export function App() {
   const { theme, toggle } = useTheme();
   const tHook = useT();
 
-  const {
-    summary,
-    state: scanState,
-    startScan,
-    loadDisk,
-    loadLastScan,
-    error: scanError,
-    clearError: clearScanError,
-    background: scanBackground,
-    setBackground: setScanBackground,
-    permissionPrompt,
-    permissionPaths,
-    dismissPermissionPrompt,
-    openPermissionSettings,
-  } = useScanStore();
+  const summary = useScanStore((s) => s.summary);
+  const scanState = useScanStore((s) => s.state);
+  const startScan = useScanStore((s) => s.startScan);
+  const loadDisk = useScanStore((s) => s.loadDisk);
+  const loadLastScan = useScanStore((s) => s.loadLastScan);
+  const scanError = useScanStore((s) => s.error);
+  const clearScanError = useScanStore((s) => s.clearError);
+  const scanBackground = useScanStore((s) => s.background);
+  const setScanBackground = useScanStore((s) => s.setBackground);
+  const permissionPrompt = useScanStore((s) => s.permissionPrompt);
+  const permissionPaths = useScanStore((s) => s.permissionPaths);
+  const dismissPermissionPrompt = useScanStore((s) => s.dismissPermissionPrompt);
+  const openPermissionSettings = useScanStore((s) => s.openPermissionSettings);
   const scanCoverage = useScanStore((s) => s.summary?.coverage);
-  const { selected, clear } = useSelectionStore();
+  const selected = useSelectionStore((s) => s.selected);
+  const clear = useSelectionStore((s) => s.clear);
   const loadSettings = useSettingsStore((s) => s.load);
-  const task = useTaskStore();
+  const task = useTaskStore(useShallow((s) => ({ items: s.items, lastResult: s.lastResult, phase: s.phase, runClean: s.runClean, undoLast: s.undoLast, undoing: s.undoing })));
 
   // 命令面板：与侧栏共用同一份 NAV_GROUPS，避免出现第二套导航真相源。
   const commandItems = useMemo<CommandItem[]>(() => {
@@ -733,7 +767,7 @@ export function App() {
 
   // 托盘菜单动作：跳转视图、开始扫描或清理选中项。事件载荷按 Wails3 的多种包装形式解包。
   useEffect(() => {
-    Events.On("tray:navigate", (e: any) => {
+    return Events.On("tray:navigate", (e: any) => {
       const raw = e?.data ?? e;
       const action = Array.isArray(raw) ? raw[0] : raw;
       if (action === "scan") {
@@ -765,6 +799,21 @@ export function App() {
     void loadDisk();
     void loadLastScan();
   }, [loadDisk, loadLastScan]);
+
+  // 首帧渲染后空闲时预取全部懒加载视图 chunk，首次点击菜单不再有空白帧。
+  useEffect(() => {
+    const preload = () => { PRELOAD_VIEWS.forEach((load) => void load()); };
+    const w = window as typeof window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof w.requestIdleCallback === "function") {
+      const id = w.requestIdleCallback(preload, { timeout: 3000 });
+      return () => w.cancelIdleCallback?.(id);
+    }
+    const timer = window.setTimeout(preload, 300);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   // 启动后是否后台自动扫描由设置 autoScanOnLaunch 决定。设置加载完成后只判断一次，
   // 之后的重新扫描仍走各视图里的按钮。
@@ -861,6 +910,10 @@ export function App() {
     setMeasurePending({ keys: pending, labels, allNoPathDelete });
   }, [selected, itemById, kids]);
 
+  const selectedRuleIds = useMemo(() => Array.from(new Set(Array.from(selected).filter(isChildKey).map(ruleIdOfKey))), [selected]);
+  const selectedChildLists = useChildStore(useShallow((s) => selectedRuleIds.map((id) => s.kids[id])));
+  const selectedChildren = useMemo(() => new Map(selectedChildLists.flatMap((list) => (list ?? []).map((child) => [child.key, child] as const))), [selectedChildLists]);
+
   // 清单行：规则键取规则名与大小；子项键取子项名与大小（来自 childStore）。
   const selectedItems = useMemo(() => {
     const rows: {
@@ -884,7 +937,7 @@ export function App() {
         const ruleId = ruleIdOfKey(key);
         const parent = itemById.get(ruleId);
         if (!parent) continue;
-        const c = (kids[ruleId] ?? []).find((x) => x.key === key);
+        const c = selectedChildren.get(key);
         const fallback = key.slice(key.indexOf(CHILD_KEY_SEP) + 1).split(/[\\/]/).pop() ?? key;
         rows.push({
           id: key,
@@ -924,14 +977,18 @@ export function App() {
       }
     }
     return rows;
-  }, [selected, itemById, kids]);
-  const selectedBytes = selectedItems.reduce((a, i) => a + i.bytes, 0);
+  }, [selected, itemById, selectedChildren]);
+  const selectedBytes = useMemo(() => selectedItems.reduce((a, i) => a + i.bytes, 0), [selectedItems]);
+  const selectedNames = useMemo(() => new Map(selectedItems.map((i) => [i.id, i.displayName])), [selectedItems]);
+  // 重建代价等级本地化：low/medium/high 来自规则库固定值域。
+  const rebuildLevelLabel = (level?: string) =>
+    level === "low" ? t("低") : level === "medium" ? t("中") : level === "high" ? t("高") : (level ?? "");
 
   /** 执行清理（清单抽屉确认后与免确认路径共用）。 */
   const runCleanNow = async (confirmMeasureOnly = false) => {
     const payload = Array.from(selected).map((id) => ({
       id,
-      name: selectedItems.find((i) => i.id === id)?.displayName ?? id,
+      name: selectedNames.get(id) ?? id,
     }));
     const reclaimed = await task.runClean(payload, confirmMeasureOnly);
     clear();
@@ -998,52 +1055,50 @@ export function App() {
           }
         >
           <RecoveryNotice />
-          {view.name === "overview" && (
-            <Suspense fallback={null}>
+          {/* 局部 Suspense 边界：懒加载视图 chunk 未就绪时只换内容区，
+              不再冒泡到 main.tsx 的根边界导致整个 App 卸载重建（页面闪动）。 */}
+          <Suspense fallback={null}>
+            {view.name === "overview" && (
               <SystemOverview
                 onOpenScan={() => setView({ name: "dashboard" })}
                 onOpenAnalysis={() => setView({ name: "dashboard" })}
                 onOpenAgents={() => setView({ name: "skills" })}
                 onOpenHistory={() => setView({ name: "history" })}
               />
-            </Suspense>
-          )}
-          {view.name === "dashboard" && (
-            <Dashboard onOpenSource={(id) => setView({ name: "source", id })} />
-          )}
-          {view.name === "rulestore" && (
-            <Suspense fallback={null}>
+            )}
+            {view.name === "dashboard" && (
+              <Dashboard onOpenSource={(id) => setView({ name: "source", id })} />
+            )}
+            {view.name === "rulestore" && (
               <RuleStoreView />
-            </Suspense>
-          )}
-          {view.name === "skills" && <SkillsView />}
-          {view.name === "aihub" && <AiHubView />}
-          {view.name === "quarantine" && <QuarantineView />}
-          {view.name === "privacy" && <PrivacyView />}
-          {view.name === "optimization" && <SystemOptimizationView />}
-          {view.name === "maintenance" && <SystemMaintenanceView onNavigate={(next) => setView(next as View)} onOpenSettings={() => setSettingsOpen(true)} />}
-          {view.name === "process" && <ProcessView />}
-          {view.name === "startup" && <StartupView />}
-          {view.name === "uninstall" && <AppManagementView />}
-          {view.name === "slim" && <SlimView />}
-          {view.name === "registry" && <RegistryView />}
-          {view.name === "largefiles" && <LargeFilesView />}
-          {view.name === "dupes" && <DuplicatesView />}
-          {view.name === "disk" && <DiskAnalysisView />}
-          {view.name === "projects" && <ProjectsView />}
-          {view.name === "source" && source && (
-            <Suspense fallback={null}>
+            )}
+            {view.name === "skills" && <SkillsView />}
+            {view.name === "aihub" && <AiHubView />}
+            {view.name === "quarantine" && <QuarantineView />}
+            {view.name === "privacy" && <PrivacyView />}
+            {view.name === "optimization" && <SystemOptimizationView />}
+            {view.name === "maintenance" && <SystemMaintenanceView onNavigate={(next) => setView(next as View)} onOpenSettings={() => setSettingsOpen(true)} />}
+            {view.name === "process" && <ProcessView />}
+            {view.name === "startup" && <StartupView />}
+            {view.name === "uninstall" && <AppManagementView />}
+            {view.name === "slim" && <SlimView />}
+            {view.name === "registry" && <RegistryView />}
+            {view.name === "largefiles" && <LargeFilesView />}
+            {view.name === "dupes" && <DuplicatesView />}
+            {view.name === "installer" && <InstallerView />}
+            {view.name === "cleanworkbench" && <CleanWorkbenchView onNavigate={(name) => setView({ name } as View)} />}
+            {view.name === "disk" && <DiskAnalysisView />}
+            {view.name === "projects" && <ProjectsView />}
+            {view.name === "source" && source && (
               <SourceDetail
                 source={source}
                 onBack={() => setView({ name: "dashboard" })}
               />
-            </Suspense>
-          )}
-          {view.name === "history" && (
-            <Suspense fallback={null}>
+            )}
+            {view.name === "history" && (
               <HistoryView />
-            </Suspense>
-          )}
+            )}
+          </Suspense>
 
           {/* 选中项浮动栏：扫描概览与明细页共用，有勾选才显示。 */}
           {(view.name === "dashboard" || view.name === "source") && (
@@ -1292,25 +1347,27 @@ export function App() {
 
         {selectedItems.map((item) => (
           <div key={item.id} className="card mb-2 p-3">
-            <div className="flex items-center justify-between">
-              <span className="text-sm">{item.displayName}</span>
-              <SizeText bytes={item.bytes} />
+            <div className="flex items-center justify-between gap-2">
+              <span className="min-w-0 truncate text-sm">{item.displayName}</span>
+              <span className="flex shrink-0 items-center gap-1.5">
+                <SizeText bytes={item.bytes} />
+                {item.rebuildCost && (
+                  <span
+                    className="rounded-full bg-surface-2 px-1.5 py-0.5 text-2xs text-text-secondary"
+                    title={item.rebuildCostNote || undefined}
+                  >
+                    {t("重建代价：{level}", { level: rebuildLevelLabel(item.rebuildCost) })}
+                  </span>
+                )}
+              </span>
             </div>
             <div className="mt-1.5 flex items-center gap-1.5">
               <TypePill value={item.kind} />
               <RegenerabilityPill value={item.regenerability} />
             </div>
-            {(item.rebuildCost || item.requiresNetwork || item.shared || item.affectsLoginState || item.postCleanHint || item.impactWarning) && (
+            {(item.rebuildCostNote || item.requiresNetwork || item.shared || item.affectsLoginState || item.postCleanHint || item.impactWarning) && (
               <div className="mt-2 space-y-0.5 rounded-md bg-muted/50 px-2 py-1.5 text-xs text-muted-foreground">
-                {item.rebuildCost && (
-                  <div>
-                    {t("重建代价：{level}", {
-                      level: item.rebuildCostNote
-                        ? `${item.rebuildCost}（${item.rebuildCostNote}）`
-                        : item.rebuildCost,
-                    })}
-                  </div>
-                )}
+                {item.rebuildCostNote && <div>{t("重建代价说明：{note}", { note: item.rebuildCostNote })}</div>}
                 {item.requiresNetwork && <div>{t("需联网重建")}</div>}
                 {item.shared && <div>{t("与其他工具共享，实际释放空间可能小于显示值")}</div>}
                 {item.affectsLoginState && <div>{t("可能影响登录态")}</div>}

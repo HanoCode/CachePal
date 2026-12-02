@@ -45,12 +45,12 @@ func listChildren(ctx context.Context, policy *safety.Policy, root string, enfor
 			return out, err
 		}
 		p := filepath.Join(root, e.Name())
+		fi, err := e.Info()
+		if err != nil {
+			continue
+		}
 		if policy != nil {
-			if err := policy.Check(p); err != nil {
-				continue
-			}
-			fi, err := e.Info()
-			if err != nil {
+			if err := policy.CheckInfo(p, fi); err != nil {
 				continue
 			}
 			if enforceFileRules {
@@ -66,7 +66,7 @@ func listChildren(ctx context.Context, policy *safety.Policy, root string, enfor
 			IsDir:     e.Type().IsDir(),
 			SizeBytes: size,
 			ItemCount: count,
-			Identity:  identity.Capture(p),
+			Identity:  identity.FromInfo(fi),
 		})
 	}
 	return out, nil

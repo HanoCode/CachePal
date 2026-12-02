@@ -35,6 +35,9 @@ type ItemDTO struct {
 	Impact          string   `json:"impact"`
 	ImpactWarning   string   `json:"impactWarning,omitempty"`
 	Paths           []string `json:"paths"`
+	// PathSizes 是逐路径测量结果，仅用于趋势快照的目录级增长追踪。
+	// 只读遥测，不参与任何清理/选择决策；>=1MB 才记录。
+	PathSizes []PathSizeDTO `json:"pathSizes,omitempty"`
 	// Structured impact metadata (design-baseline §2.2). Optional.
 	RebuildCost       string `json:"rebuildCost,omitempty"`
 	RebuildCostNote   string `json:"rebuildCostNote,omitempty"`
@@ -58,6 +61,24 @@ type ItemDTO struct {
 	AIStatus string `json:"aiStatus,omitempty"`
 	// AIError 是可展示的简短错误原因（不含敏感信息）。
 	AIError string `json:"aiError,omitempty"`
+}
+
+// PathSizeDTO is one measured path carried into trend snapshots.
+type PathSizeDTO struct {
+	Path  string `json:"path"`
+	Bytes int64  `json:"bytes"`
+	Count int    `json:"count"`
+}
+
+func pathSizesDTO(in []scan.PathSize) []PathSizeDTO {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]PathSizeDTO, len(in))
+	for i, p := range in {
+		out[i] = PathSizeDTO{Path: p.Path, Bytes: p.Bytes, Count: p.Count}
+	}
+	return out
 }
 
 // Regenerability is the frontend's single delete-risk axis: regenerable (auto
@@ -277,6 +298,7 @@ func toSummary(plan *scan.Plan, scannedAt string) SummaryDTO {
 			Impact:            c.Impact,
 			ImpactWarning:     c.ImpactWarning,
 			Paths:             c.Paths,
+			PathSizes:         pathSizesDTO(c.PathSizes),
 			RebuildCost:       c.RebuildCost,
 			RebuildCostNote:   c.RebuildCostNote,
 			RequiresNetwork:   c.RequiresNetwork,

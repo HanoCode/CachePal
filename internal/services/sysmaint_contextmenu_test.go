@@ -25,10 +25,10 @@ func TestContextMenuDeniedWhenDisabled(t *testing.T) {
 	}
 }
 
-func TestContextMenuDefaultOff(t *testing.T) {
+func TestContextMenuDefaultOn(t *testing.T) {
 	ss := &SettingsService{}
-	if ss.DefaultSettings().SysmaintContextMenu {
-		t.Fatal("sysmaintContextMenu must default to false")
+	if !ss.DefaultSettings().SysmaintContextMenu {
+		t.Fatal("sysmaintContextMenu must default to true")
 	}
 }
 

@@ -1,3 +1,4 @@
+import { useShallow } from "zustand/react/shallow";
 import { useEffect, useState } from "react";
 import { useScrollFade } from "@/lib/useScrollFade";
 import {
@@ -47,6 +48,7 @@ import { t } from "@/lib/i18n";
 import { OperationResultDetails } from "@/components/OperationResultDetails";
 import { ToolPageShell } from "@/components/ToolPageShell";
 import { Button } from "@/components/Button";
+import { FileArchiveCard } from "@/components/FileArchiveCard";
 import { Modal } from "@/components/Modal";
 
 /** 记录来源模块的图标与名称，对应后端 HistoryDTO.Source。 */
@@ -248,9 +250,9 @@ function ScanRow({ record, latest }: { record: ScanRecord; latest: boolean }) {
 
 export function HistoryView() {
   const scrollRef = useScrollFade<HTMLDivElement>();
-  const { summary } = useScanStore();
+  const summary = useScanStore((s) => s.summary);
   const settings = useSettingsStore((s) => s.settings);
-  const task = useTaskStore();
+  const task = useTaskStore(useShallow((s) => ({ lastResult: s.lastResult })));
   // 统一「空间变化历史」：深度清理 + 应用卸载 + 大文件/重复文件/磁盘分析（后端聚合，最新在前）。
   const [history, setHistory] = useState<CleanRecord[]>([]);
   const [scanHistory, setScanHistory] = useState<ScanRecord[]>([]);
@@ -355,6 +357,8 @@ export function HistoryView() {
             <div className="stat-number tabular text-2xl tabular-nums">{formatCount(history.length)}</div>
           </div>
         </div>
+
+        <FileArchiveCard />
 
         {/* Records：深度清理 / 应用卸载 / 大文件 / 重复文件 / 磁盘分析 */}
         {history.length > 0 ? (

@@ -16,6 +16,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/md5"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -24,6 +26,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -36,6 +39,104 @@ var httpClient = &http.Client{Timeout: 30 * time.Second}
 type rateLimitError struct{ msg string }
 
 func (e *rateLimitError) Error() string { return e.msg }
+
+// baiduConfig 是百度翻译（标准版 v2）端点配置。
+//
+// 接口：GET https://fanyi-api.baidu.com/api/trans/vip/translate
+// 鉴权：sign = md5(appid + q + salt + 密钥)，全小写十六进制。
+// 批量：把多行文本用 \n 拼成一个 q，返回的 trans_result 按行一一对应；
+// 实测单请求 100 行可正常返回，因此用它大幅减少请求次数（百度 QPS 限制很严，
+// 约 1 次/秒，超出返回 54003「访问频率受限」）。
+type baiduConfig struct {
+	AppID string
+	Key   string
+	// From / To 是语言方向，默认 en -> zh。
+	From string
+	To   string
+}
+
+// baiduBatchSize 是百度批量翻译每批行数。实测 100 行可正常返回。
+const baiduBatchSize = 100
+
+// 常见错误码。
+const (
+	baiduRateLimit  = "54003" // 访问频率受限
+	baiduQuota      = "54004" // 账户余额不足
+	baiduAuthFailed = "52003" // 未授权用户（appid/密钥不匹配）
+)
+
+// translateBatch 批量翻译一批文本。
+// 若返回行数与输入不一致，视为失败，避免译文与原文错位。
+func (c baiduConfig) translateBatch(texts []string) ([]string, error) {
+	if len(texts) == 0 {
+		return nil, nil
+	}
+	q := strings.Join(texts, "\n")
+	// salt 只需每请求唯一；秒级时间戳即可，纳秒串长度过大时部分网关会误判。
+	salt := strconv.FormatInt(time.Now().Unix(), 10)
+	sum := md5.Sum([]byte(c.AppID + q + salt + c.Key))
+	sign := hex.EncodeToString(sum[:])
+
+	vals := url.Values{}
+	vals.Set("q", q)
+	vals.Set("from", c.From)
+	vals.Set("to", c.To)
+	vals.Set("appid", c.AppID)
+	vals.Set("salt", salt)
+	vals.Set("sign", sign)
+	endpoint := c.endpoint() + "?" + vals.Encode()
+
+	res, err := httpClient.Get(endpoint)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(res.Body, 8<<20))
+
+	var out struct {
+		ErrorCode string `json:"error_code"`
+		ErrorMsg  string `json:"error_msg"`
+		Trans     []struct {
+			Src string `json:"src"`
+			Dst string `json:"dst"`
+		} `json:"trans_result"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, fmt.Errorf("解析失败: %w", err)
+	}
+	if out.ErrorCode != "" {
+		if debugTranslate {
+			fmt.Fprintf(os.Stderr, "  [debug] 百度错误 %s: http=%d qlen=%d lines=%d\n",
+				out.ErrorCode, res.StatusCode, len(q), len(texts))
+		}
+		switch out.ErrorCode {
+		case baiduRateLimit:
+			return nil, &rateLimitError{"百度翻译频率受限: " + out.ErrorMsg}
+		case baiduQuota:
+			return nil, &rateLimitError{"百度翻译额度不足: " + out.ErrorMsg}
+		case baiduAuthFailed:
+			return nil, fmt.Errorf("百度翻译鉴权失败（appid 或密钥不正确）: %s", out.ErrorMsg)
+		default:
+			return nil, fmt.Errorf("百度翻译返回 %s: %s", out.ErrorCode, out.ErrorMsg)
+		}
+	}
+	if len(out.Trans) != len(texts) {
+		return nil, fmt.Errorf("百度返回行数不匹配（%d != %d）", len(out.Trans), len(texts))
+	}
+	result := make([]string, len(texts))
+	for i, tr := range out.Trans {
+		result[i] = strings.TrimSpace(tr.Dst)
+	}
+	return result, nil
+}
+
+// debugTranslate 打开后会打印百度错误细节，便于排查参数问题。
+var debugTranslate = os.Getenv("CACHEPAL_TRANSLATE_DEBUG") != ""
+
+// baiduEndpoint 是接口地址；单独抽出便于测试替换。
+var baiduEndpoint = "https://fanyi-api.baidu.com/api/trans/vip/translate"
+
+func (c baiduConfig) endpoint() string { return baiduEndpoint }
 
 // deeplConfig 是 DeepL 端点配置。
 type deeplConfig struct {
@@ -237,13 +338,16 @@ func snippet(b []byte) string {
 // 批量端点优先：DeepL 一次可提交 50 条，请求数与配额消耗都更低；
 // 批量失败时退回逐条端点，保证长任务能尽量跑完。
 type translator struct {
-	deepl *deeplConfig
-	// single 是逐条端点（按顺序尝试）。
-	single        []func(string) (string, error)
-	singleNames   []string
-	mu            sync.Mutex
-	cooldownUntil []time.Time
-	deeplCooling  time.Time
+	// batch 是批量端点（按顺序尝试）：DeepL / 百度，效率最高。
+	batch      []func([]string) ([]string, error)
+	batchNames []string
+	// single 是逐条端点（批量端点全部失败时兜底）。
+	single      []func(string) (string, error)
+	singleNames []string
+	mu          sync.Mutex
+	// batchCooling / singleCooling 记录被限流端点的解禁时间。
+	batchCooling  []time.Time
+	singleCooling []time.Time
 	preferred     int
 }
 
@@ -251,7 +355,22 @@ func newTranslator(opts translateOpts) *translator {
 	t := &translator{}
 	if opts.DeepL.URL != "" && opts.DeepL.APIKey != "" {
 		cfg := opts.DeepL
-		t.deepl = &cfg
+		t.batch = append(t.batch, cfg.translateBatch)
+		t.batchNames = append(t.batchNames, "DeepL")
+	}
+	if opts.Baidu.AppID != "" && opts.Baidu.Key != "" {
+		cfg := opts.Baidu
+		if cfg.From == "" {
+			cfg.From = "en"
+		}
+		if cfg.To == "" {
+			cfg.To = "zh"
+		}
+		// 多套一层取值，避免闭包捕获到后续修改的副本。
+		t.batch = append(t.batch, func(texts []string) ([]string, error) {
+			return cfg.translateBatch(texts)
+		})
+		t.batchNames = append(t.batchNames, "百度")
 	}
 	if opts.Libre.URL != "" {
 		t.single = append(t.single, opts.Libre.translate)
@@ -261,49 +380,77 @@ func newTranslator(opts translateOpts) *translator {
 		t.single = append(t.single, translateGoogle)
 		t.singleNames = append(t.singleNames, "Google")
 	}
-	t.cooldownUntil = make([]time.Time, len(t.single))
+	t.batchCooling = make([]time.Time, len(t.batch))
+	t.singleCooling = make([]time.Time, len(t.single))
 	return t
 }
 
 // Names 返回实际启用的端点名（用于日志）。
 func (t *translator) Names() []string {
-	var out []string
-	if t.deepl != nil {
-		out = append(out, "DeepL")
-	}
+	out := append([]string{}, t.batchNames...)
 	return append(out, t.singleNames...)
 }
 
 // TranslateBatch 翻译一批文本；返回与输入等长的结果，失败返回 error。
-// 有 DeepL 时优先整批提交，未启用或失败则逐条降级。
+//
+// 策略：批量端点最多尝试 len(batch) 轮；被限流的端点短暂冷却并顺延到下一次调用，
+// 不在单次调用里长时间等待——否则长任务会卡死在等待上（实测过）。
+// 全部批量端点都不可用时退回逐条端点。
 func (t *translator) TranslateBatch(texts []string) ([]string, error) {
 	if len(texts) == 0 {
 		return nil, nil
 	}
-	if t.deepl != nil {
+	if len(t.batch) == 0 {
+		return t.translateIndividually(texts)
+	}
+
+	var lastErr error
+	tried := 0
+	for tried < len(t.batch) {
+		idx := -1
 		t.mu.Lock()
-		cooling := time.Now().Before(t.deeplCooling)
-		t.mu.Unlock()
-		if !cooling {
-			out, err := t.deepl.translateBatch(texts)
-			if err == nil {
-				return out, nil
-			}
-			if _, ok := err.(*rateLimitError); ok {
-				t.mu.Lock()
-				t.deeplCooling = time.Now().Add(30 * time.Minute)
-				t.mu.Unlock()
-				fmt.Fprintf(os.Stderr, "  DeepL 不可用（%v），切换到备用端点\n", err)
-			} else if len(texts) > 1 {
-				// 整批因个别文本失败时，拆成单条重试，避免一条坏数据拖累一批。
-				return t.translateIndividually(texts)
-			} else {
-				return nil, err
+		for i := range t.batch {
+			if !time.Now().Before(t.batchCooling[i]) {
+				idx = i
+				break
 			}
 		}
+		t.mu.Unlock()
+		if idx < 0 {
+			break // 全部冷却中，交给逐条端点
+		}
+		tried++
+
+		out, err := t.batch[idx](texts)
+		if err == nil {
+			return out, nil
+		}
+		lastErr = err
+		if _, ok := err.(*rateLimitError); ok {
+			// 冷却后顺延：本批先走逐条端点，下一批再试该批量端点。
+			t.mu.Lock()
+			t.batchCooling[idx] = time.Now().Add(batchCoolDown)
+			t.mu.Unlock()
+			fmt.Fprintf(os.Stderr, "  %s 暂不可用（%v），本批改用备用端点\n", t.batchNames[idx], err)
+			continue
+		}
+		// 非限流错误：可能是个别文本的问题，拆成单条重试。
+		if len(texts) > 1 {
+			return t.translateIndividually(texts)
+		}
+		return nil, err
 	}
-	return t.translateIndividually(texts)
+	if out, err := t.translateIndividually(texts); err == nil {
+		return out, nil
+	}
+	if lastErr == nil {
+		lastErr = fmt.Errorf("所有翻译端点均在冷却中")
+	}
+	return nil, lastErr
 }
+
+// batchCoolDown 是批量端点被限流后的冷却时长。
+const batchCoolDown = 15 * time.Second
 
 // translateIndividually 逐条走单条端点。
 func (t *translator) translateIndividually(texts []string) ([]string, error) {
@@ -332,7 +479,7 @@ func (t *translator) translateOne(text string) (string, error) {
 		}
 		idx := (t.preferred + attempt) % len(t.single)
 		t.mu.Lock()
-		cooling := time.Now().Before(t.cooldownUntil[idx])
+		cooling := time.Now().Before(t.singleCooling[idx])
 		t.mu.Unlock()
 		if cooling {
 			continue
@@ -348,10 +495,10 @@ func (t *translator) translateOne(text string) (string, error) {
 		if _, ok := err.(*rateLimitError); ok {
 			t.mu.Lock()
 			wait := 90 * time.Second
-			if t.cooldownUntil[idx].After(time.Now()) {
+			if t.singleCooling[idx].After(time.Now()) {
 				wait = 15 * time.Minute
 			}
-			t.cooldownUntil[idx] = time.Now().Add(wait)
+			t.singleCooling[idx] = time.Now().Add(wait)
 			t.mu.Unlock()
 		}
 	}
@@ -470,6 +617,10 @@ func translateAll(texts []string, cachePath string, opts translateOpts) (map[str
 
 	// 分批顺序处理：便于在额度耗尽时立即停止，不浪费配额。
 	for i := 0; i < total; i += batchSize {
+		// 批间限速：百度等端点对请求频率敏感，留出间隔比事后重试更省事。
+		if i > 0 && opts.BatchInterval > 0 {
+			time.Sleep(opts.BatchInterval)
+		}
 		end := i + batchSize
 		if end > total {
 			end = total
@@ -517,8 +668,11 @@ func translateAll(texts []string, cachePath string, opts translateOpts) (map[str
 
 // translateOpts 汇总翻译相关参数。
 type translateOpts struct {
-	DeepL     deeplConfig
-	Libre     liteConfig
-	UseGoogle bool
-	BatchSize int
+	Baidu baiduConfig
+	// BatchInterval 是两批之间的间隔，用于避开端点频率限制。
+	BatchInterval time.Duration
+	DeepL         deeplConfig
+	Libre         liteConfig
+	UseGoogle     bool
+	BatchSize     int
 }

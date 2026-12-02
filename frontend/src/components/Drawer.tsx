@@ -1,5 +1,6 @@
 import { t } from "@/lib/i18n";
 import { useEffect, useRef } from "react";
+import { createPortal } from "react-dom";
 import { useScrollFade } from "@/lib/useScrollFade";
 import { AnimatePresence, motion } from "motion/react";
 
@@ -77,7 +78,9 @@ export function Drawer({
     };
   }, [open]);
 
-  return (
+  // 与 Modal 一致：父级 .scroll-fade 的 mask-image 会限制 fixed 定位，
+  // 不 Portal 到 body 时抽屉会被裁在内容区（右侧/底部被切）。
+  return createPortal(
     <AnimatePresence>
       {open && (
         <div className="fixed inset-0 z-40">
@@ -131,6 +134,7 @@ export function Drawer({
           </motion.aside>
         </div>
       )}
-    </AnimatePresence>
+    </AnimatePresence>,
+    document.body,
   );
 }

@@ -11,6 +11,7 @@ category = "devenv"
 vendor = "sccache"
 data_type = "cache"
 impact = "sccache 编译缓存。删除后下次编译会变慢，随后自动重建。删除前请先执行 sccache --stop-server"
+post_clean_hint = "sccache --start-server && cargo build 重新生成缓存"
 paths = ["~/AppData/Local/Mozilla/sccache/cache"]
 mode = "contents"
 
@@ -24,5 +25,6 @@ category = "devenv"
 vendor = "sccache"
 data_type = "cache"
 impact = "sccache 编译缓存。删除后下次编译会变慢，随后自动重建。删除前请先执行 sccache --stop-server"
+post_clean_hint = "sccache --start-server && cargo build 重新生成缓存"
 paths = ["~/.cache/sccache", "~/Library/Caches/Mozilla.sccache"]
 mode = "contents"

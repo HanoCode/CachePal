@@ -49,6 +49,29 @@ type Store interface {
 	Save(map[string]Record) error
 }
 
+// pathNode 按路径段索引祖先与后代，事件不再遍历无关记录。
+type pathNode struct {
+	path     string
+	children map[string]*pathNode
+}
+
+func pathParts(path string) []string {
+	return strings.Split(strings.TrimSuffix(filepath.Clean(path), string(filepath.Separator)), string(filepath.Separator))
+}
+
+func (n *pathNode) add(path string) {
+	for _, part := range pathParts(path) {
+		if n.children == nil {
+			n.children = map[string]*pathNode{}
+		}
+		if n.children[part] == nil {
+			n.children[part] = &pathNode{}
+		}
+		n = n.children[part]
+	}
+	n.path = path
+}
+
 // Index 是线程安全的目录标记表。
 type Index struct {
 	mu      sync.Mutex
@@ -56,15 +79,19 @@ type Index struct {
 	store   Store
 	now     func() time.Time
 	enabled bool
+	paths   *pathNode
 }
 
 // Open 加载索引。加载失败返回空表（首次扫描即全量），不返回错误。
 func Open(store Store) *Index {
-	idx := &Index{rows: map[string]Record{}, store: store, now: time.Now, enabled: true}
+	idx := &Index{rows: map[string]Record{}, store: store, now: time.Now, enabled: true, paths: &pathNode{}}
 	if store != nil {
 		if rows, err := store.Load(); err == nil && rows != nil {
 			idx.rows = rows
 		}
+	}
+	for path := range idx.rows {
+		idx.paths.add(path)
 	}
 	return idx
 }
@@ -109,7 +136,10 @@ func (i *Index) Put(dir string, bytes int64, count int, scanStarted time.Time) {
 	}
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	r := i.rows[dir]
+	r, existed := i.rows[dir]
+	if !existed {
+		i.paths.add(dir)
+	}
 	r.DirPath = dir
 	r.LastScanTS = i.now().UnixNano()
 	r.CachedBytes, r.CachedCount = bytes, count
@@ -125,12 +155,34 @@ func (i *Index) MarkChanged(path string) {
 	ts := i.now().UnixNano()
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	for dir, r := range i.rows {
-		if path == dir || strings.HasPrefix(path, dir+string(filepath.Separator)) || strings.HasPrefix(dir, path+string(filepath.Separator)) {
-			r.Dirty, r.LastChangeTS = true, ts
-			i.rows[dir] = r
+	mark := func(dir string) {
+		r := i.rows[dir]
+		r.Dirty, r.LastChangeTS = true, ts
+		i.rows[dir] = r
+	}
+	node := i.paths
+	for _, part := range pathParts(path) {
+		if node == nil {
+			return
+		}
+		if node.path != "" {
+			mark(node.path)
+		}
+		node = node.children[part]
+	}
+	var visit func(*pathNode)
+	visit = func(n *pathNode) {
+		if n == nil {
+			return
+		}
+		if n.path != "" {
+			mark(n.path)
+		}
+		for _, child := range n.children {
+			visit(child)
 		}
 	}
+	visit(node)
 }
 
 // InvalidateAll 把全部记录置脏。用于：监听启动失败、事件溢出、

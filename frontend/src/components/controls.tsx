@@ -235,11 +235,13 @@ export function TagInput({
   onChange,
   label,
   placeholder,
+  className = "w-64",
 }: {
   value: string[];
   onChange: (v: string[]) => void;
   label: string;
   placeholder?: string;
+  className?: string;
 }) {
   const [draft, setDraft] = useState("");
 
@@ -254,7 +256,7 @@ export function TagInput({
   };
 
   return (
-    <div className="w-64 rounded-lg border border-border bg-surface p-2 shadow-sm transition-[border-color,box-shadow] duration-150 focus-within:border-border-strong focus-within:shadow-[0_0_0_3px_var(--accent-soft)]">
+    <div className={`${className} rounded-lg border border-border bg-surface p-2 shadow-sm transition-[border-color,box-shadow] duration-150 focus-within:border-border-strong focus-within:shadow-[0_0_0_3px_var(--accent-soft)]`}>
       <div className="flex flex-wrap items-center gap-1.5">
         {value.map((tag) => (
           <span

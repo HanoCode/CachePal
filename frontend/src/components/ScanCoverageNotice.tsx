@@ -2,6 +2,7 @@ import { useState } from "react";
 import { AlertTriangle, Copy } from "lucide-react";
 import { Button } from "@/components/Button";
 import { useT } from "@/lib/i18n";
+import { copyText } from "@/lib/clipboard";
 import type { ScanCoverage, ScanSkippedItem } from "@/services/types";
 
 /**
@@ -48,9 +49,7 @@ export function ScanCoverageNotice({ coverage }: { coverage: ScanCoverage }) {
       ...g.items.map((it) => it.path),
       "",
     ]);
-    void navigator.clipboard.writeText(lines.join("\n")).catch(() => {
-      /* clipboard unavailable in this runtime */
-    });
+    void copyText(lines.join("\n"));
   };
 
   return (

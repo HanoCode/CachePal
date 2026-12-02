@@ -38,7 +38,13 @@ const EMPTY_DISK: DiskInfo = {
 export function TrayPanel() {
   useTheme();
   const t = useT();
-  const { summary, state, progress, headerDisk, startScan, loadDisk, loadLastScan } = useScanStore();
+  const summary = useScanStore((s) => s.summary);
+  const state = useScanStore((s) => s.state);
+  const progress = useScanStore((s) => s.progress);
+  const headerDisk = useScanStore((s) => s.headerDisk);
+  const startScan = useScanStore((s) => s.startScan);
+  const loadDisk = useScanStore((s) => s.loadDisk);
+  const loadLastScan = useScanStore((s) => s.loadLastScan);
   const act = (action: string) => void PanelService.PanelAction(action);
   const settings = useSettingsStore((s) => s.settings);
   const updateSetting = <K extends keyof Settings>(key: K, value: Settings[K]) => {

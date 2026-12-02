@@ -12,6 +12,7 @@ export default defineConfig({
     // 导致 useRef 等 hook 的 dispatcher 为 null。强制所有 react 导入走前端根目录这一份。
     dedupe: ["react", "react-dom"],
   },
+  build: { emptyOutDir: true },
   server: {
     host: "127.0.0.1",
     port: Number(process.env.WAILS_VITE_PORT) || 9245,

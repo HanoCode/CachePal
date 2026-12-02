@@ -139,7 +139,7 @@ export function ProcessView() {
           <input
             value={query}
             onChange={(e) => { setQuery(e.target.value); setPage(1); }}
-            placeholder={tt("按名称或 PID 过滤")}
+            placeholder={tt("按名称 / PID / port:3000 过滤")}
             className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-text-muted"
           />
         </label>
@@ -163,6 +163,7 @@ export function ProcessView() {
           <tr className="border-b border-border text-left text-xs text-text-muted">
             <th className="px-4 py-2.5 font-medium">{tt("进程")}</th>
             <th className="px-4 py-2.5 font-medium">{tt("PID")}</th>
+            <th className="px-4 py-2.5 font-medium">{tt("端口")}</th>
             <th className="px-4 py-2.5 text-right font-medium">{tt("CPU")}</th>
             <th className="px-4 py-2.5 text-right font-medium">{tt("内存")}</th>
             <th className="px-4 py-2.5 font-medium">{tt("启动时长")}</th>
@@ -188,6 +189,11 @@ export function ProcessView() {
                   </div>
                 </td>
                 <td className="px-4 py-2.5 font-mono text-xs">{p.pid}</td>
+                <td className="max-w-[150px] truncate px-4 py-2.5 font-mono text-xs">
+                  {p.ports && p.ports.length > 0
+                    ? `${p.ports.slice(0, 3).map((port) => `:${port}`).join(" ")}${p.ports.length > 3 ? ` +${p.ports.length - 3}` : ""}`
+                    : "—"}
+                </td>
                 <td className="px-4 py-2.5 text-right font-mono text-xs">{p.cpu.toFixed(1)}%</td>
                 <td className="px-4 py-2.5 text-right font-mono text-xs">{formatBytes(p.rssBytes)}</td>
                 <td className="px-4 py-2.5 text-xs text-text-muted">{p.startTime || "—"}</td>
@@ -206,7 +212,7 @@ export function ProcessView() {
           })}
           {items.length === 0 && !loading && (
             <tr>
-              <td colSpan={7} className="px-4 py-10 text-center text-sm text-text-muted">
+              <td colSpan={8} className="px-4 py-10 text-center text-sm text-text-muted">
                 {query ? tt("没有匹配的进程") : tt("没有正在运行的进程")}
               </td>
             </tr>
@@ -246,6 +252,7 @@ export function ProcessView() {
           </div>
           <dl className="grid grid-cols-[100px_1fr] gap-y-2 text-sm">
             <dt className="text-text-muted">{tt("命令")}</dt><dd className="break-all font-mono text-xs">{detail.command || "—"}</dd>
+            <dt className="text-text-muted">{tt("监听端口")}</dt><dd className="font-mono text-xs">{detail.ports?.length ? detail.ports.map((port) => `:${port}`).join("、") : "—"}</dd>
             <dt className="text-text-muted">{tt("CPU")}</dt><dd>{detail.cpu.toFixed(1)}%</dd>
             <dt className="text-text-muted">{tt("内存")}</dt><dd>{formatBytes(detail.rssBytes)}</dd>
             <dt className="text-text-muted">{tt("启动时长")}</dt><dd>{detail.startTime || "—"}</dd>

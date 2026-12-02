@@ -53,6 +53,22 @@ func TestParsePortsFiltersToAllowedPorts(t *testing.T) {
 	}
 }
 
+func TestParsePortsNilAllowlistReturnsAll(t *testing.T) {
+	owners := ParsePorts([]byte(sampleLSOF), nil)
+	if len(owners) != 3 {
+		t.Fatalf("nil allowlist should keep all ports, got %d: %+v", len(owners), owners)
+	}
+	found := map[int]bool{}
+	for _, o := range owners {
+		found[o.Port] = true
+	}
+	for _, port := range []int{3000, 5173, 7000} {
+		if !found[port] {
+			t.Errorf("port %d missing from full parse", port)
+		}
+	}
+}
+
 func TestParsePortsHandlesNetstat(t *testing.T) {
 	out := `Proto  Local Address          Foreign Address        State           PID
 TCP    0.0.0.0:8000            0.0.0.0:0              LISTENING       515

@@ -113,7 +113,64 @@ type Sample struct {
 	Disk      DiskStat       `json:"disk"`
 	Battery   *BatteryStatus `json:"battery"`
 	Machine   *MachineSample `json:"machine"`
+	Health    int            `json:"health"` // 0–100 的健康分，未知指标按满分处理；只读展示，不参与清理决策
 	UpdatedAt string         `json:"updatedAt"`
+}
+
+// healthScore 按 CPU、内存压力、磁盘余量、电池健康与 SMART 告警计算健康分。
+// 只读派生指标：任何一项取不到时不扣分；不参与清理决策。
+func healthScore(s Sample, ssd *SSDInfo) int {
+	score := 100
+	if s.CPU.Usage > 85 {
+		score -= 15
+	} else if s.CPU.Usage > 65 {
+		score -= 8
+	}
+	if s.Memory.Total > 0 {
+		switch {
+		case s.Memory.Pressure >= 4:
+			score -= 20
+		case s.Memory.Pressure == 2:
+			score -= 10
+		default:
+			used := float64(s.Memory.Used) / float64(s.Memory.Total)
+			switch {
+			case used > 0.9:
+				score -= 15
+			case used > 0.75:
+				score -= 8
+			}
+		}
+	}
+	if s.Disk.Total > 0 {
+		free := float64(s.Disk.Free) / float64(s.Disk.Total)
+		switch {
+		case free < 0.05:
+			score -= 25
+		case free < 0.15:
+			score -= 12
+		}
+	}
+	if b := s.Battery; b != nil {
+		if b.MaxCapacity > 0 && b.MaxCapacity < 80 {
+			score -= 10
+		}
+		if b.Cycles > 500 {
+			score -= 5
+		}
+	}
+	if ssd != nil {
+		if ssd.Warning > 0 {
+			score -= 10
+		}
+		if ssd.TempC > 60 {
+			score -= 5
+		}
+	}
+	if score < 0 {
+		return 0
+	}
+	return score
 }
 
 func newMachineSample() *MachineSample {

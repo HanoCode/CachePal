@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -128,6 +129,10 @@ type Policy struct {
 	protectedSet map[string]bool
 	// protectedPathsSet is a slice of prefix strings for fast under-check.
 	protectedPathsSet []string
+	// prefixSet 按祖先路径查找，开销与路径深度有关而非保护项数量。
+	prefixSet   map[string]bool
+	denyMu      sync.Mutex
+	denyMatches map[string]string
 }
 
 // RedlineCategory labels the kind of protected zone a path falls into.
@@ -370,6 +375,14 @@ func NewPolicy(home string, protected, protectedPaths, denyGlobs []string, allow
 			p.protectedPathsSet = append(p.protectedPathsSet, abs)
 		}
 	}
+	p.prefixSet = make(map[string]bool, len(p.Protected)+len(p.protectedPathsSet))
+	for _, path := range p.Protected {
+		p.prefixSet[path] = true
+	}
+	for _, path := range p.protectedPathsSet {
+		p.prefixSet[path] = true
+	}
+	p.denyMatches = map[string]string{}
 	return p
 }
 
@@ -392,7 +405,12 @@ func normalizePath(path string) string {
 
 // Check validates that target may be scanned and deleted. It returns nil if
 // allowed, or an error describing the violation.
-func (p *Policy) Check(target string) error {
+func (p *Policy) Check(target string) error { return p.checkInfo(target, nil) }
+
+// CheckInfo 复用当前遍历的 Lstat 元数据；执行阶段仍使用 Check/CheckExecution 重新检查。
+func (p *Policy) CheckInfo(target string, info os.FileInfo) error { return p.checkInfo(target, info) }
+
+func (p *Policy) checkInfo(target string, info os.FileInfo) error {
 	clean := normalizePath(target)
 
 	// Match against the basename only, because deny patterns from
@@ -402,34 +420,44 @@ func (p *Policy) Check(target string) error {
 		return fmt.Errorf("refusing to touch protected path %q", clean)
 	}
 
-	// Under a protected directory.
-	for _, prot := range p.Protected {
-		if isUnderNormalized(clean, prot) {
-			return fmt.Errorf("refusing to touch %q: under protected %q", clean, prot)
+	// 只缓存与文件系统无关的匹配；符号链接检查仍在每次调用时执行。
+	for ancestor := clean; ; ancestor = filepath.Dir(ancestor) {
+		if p.prefixSet[ancestor] {
+			return fmt.Errorf("refusing to touch %q: under protected %q", clean, ancestor)
+		}
+		if parent := filepath.Dir(ancestor); parent == ancestor {
+			break
 		}
 	}
-
-	// Under a protected path prefix.
-	for _, prot := range p.protectedPathsSet {
-		if hasPathPrefix(clean, prot) {
-			return fmt.Errorf("refusing to touch %q: under protected redline %q", clean, prot)
+	p.denyMu.Lock()
+	match, cached := p.denyMatches[clean]
+	p.denyMu.Unlock()
+	if !cached {
+		for _, g := range p.DenyGlobs {
+			if matchesDenyGlob(g, clean, basename) {
+				match = g
+				break
+			}
 		}
+		p.denyMu.Lock()
+		if p.denyMatches != nil {
+			if len(p.denyMatches) >= 4096 {
+				clear(p.denyMatches)
+			}
+			p.denyMatches[clean] = match
+		}
+		p.denyMu.Unlock()
 	}
-
-	// Deny globs. Patterns without a path separator (e.g. "*.db",
-	// "auth.json") are matched against the basename so they apply at
-	// any depth. Patterns with a separator are matched against the
-	// full cleaned path. A trailing "/*" or "/**" is also treated as
-	// a subtree match so "~/Dropbox/*" covers nested files.
-	for _, g := range p.DenyGlobs {
-		if matchesDenyGlob(g, clean, basename) {
-			return fmt.Errorf("refusing to touch %q: matches deny pattern %q", clean, g)
-		}
+	if match != "" {
+		return fmt.Errorf("refusing to touch %q: matches deny pattern %q", clean, match)
 	}
 
 	// Symlink policy.
 	if !p.AllowSymlinks {
-		if fi, err := os.Lstat(target); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+		if info == nil {
+			info, _ = os.Lstat(target)
+		}
+		if info != nil && info.Mode()&os.ModeSymlink != 0 {
 			return fmt.Errorf("refusing to touch %q: symlink and policy disallows", clean)
 		}
 	}

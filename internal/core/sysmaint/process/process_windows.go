@@ -12,6 +12,9 @@ import (
 // TasklistLister 用 tasklist 枚举进程（无需管理员，仅当前会话可见性受限于权限）。
 type TasklistLister struct{}
 
+// portCommand 列出全部 TCP 监听端口，交给 procmon.ParsePorts 按 PID 聚合。
+var portCommand = []string{"netstat", "-ano", "-p", "tcp"}
+
 // List 解析 tasklist /fo csv /v 输出。CSV 列（/v）：
 // "映像名","PID","会话名","会话号","内存","状态","用户名","CPU 时间","窗口标题"
 func (TasklistLister) List() ([]Info, error) {
@@ -42,6 +45,7 @@ func (TasklistLister) List() ([]Info, error) {
 			RSS:     rss,
 		})
 	}
+	fillPorts(result, portCommand)
 	return result, nil
 }
 

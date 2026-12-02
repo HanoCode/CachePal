@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"log"
+	"sort"
 	"sync"
 	"time"
 
@@ -177,6 +178,66 @@ func (s *AiExplainService) TestAIConnection() string {
 		return ""
 	}
 	return result.Err
+}
+
+// ExplainSummary 基于最近一次扫描的聚合元数据生成一段只读磁盘摘要。
+// 输入全部来自后端 last-scan.json（前端不传数据，避免篡改），只发类别/大小/风险
+// 等元数据，绝不含文件路径或文件内容。AI 输出仍过 ValidateSummary 闸门，
+// 含执行建议即整段丢弃。未配置/无扫描/失败时返回空串，UI 保持静默。
+func (s *AiExplainService) ExplainSummary() string {
+	st := s.settings.LoadSettings()
+	if !st.AIExplain || st.AIModel == "" {
+		return ""
+	}
+	summary := readLastScan()
+	if summary.ScannedAt == "" {
+		return ""
+	}
+	ctx := explain.SummaryContext{
+		DiskTotalMB: summary.Disk.TotalBytes >> 20,
+		DiskFreeMB:  summary.Disk.FreeBytes >> 20,
+		ReclaimMB:   summary.ReclaimableBytes >> 20,
+		SourceCount: len(summary.Sources),
+	}
+	// 取可回收空间最大的 5 个来源，避免 prompt 过长；只带类别与风险元数据。
+	type ranked struct {
+		name, category, risk string
+		size                 int64
+	}
+	ranks := make([]ranked, 0, len(summary.Sources))
+	for _, src := range summary.Sources {
+		var bytes int64
+		for _, it := range src.Items {
+			bytes += it.SizeBytes
+		}
+		if bytes <= 0 {
+			continue
+		}
+		ranks = append(ranks, ranked{name: src.Name, category: src.Category, risk: src.WorstReg, size: bytes})
+	}
+	sort.Slice(ranks, func(i, j int) bool { return ranks[i].size > ranks[j].size })
+	if len(ranks) > 5 {
+		ranks = ranks[:5]
+	}
+	for _, r := range ranks {
+		ctx.TopSources = append(ctx.TopSources, explain.SummarySource{
+			Name: r.name, Category: r.category, SizeMB: r.size >> 20, Risk: r.risk,
+		})
+	}
+	// 增长归因：从扫描趋势快照取 7 天增长最大的来源（只读，不触发新扫描）。
+	snaps := loadTrends()
+	if len(snaps) >= 2 {
+		if growth := growthBetween(snaps, snaps[len(snaps)-1], 7*24*time.Hour, time.Now()); len(growth) > 0 && growth[0].DeltaBytes > 0 {
+			ctx.GrowthTop = growth[0].Label
+			ctx.GrowthMB = growth[0].DeltaBytes >> 20
+		}
+	}
+	client := s.clientFromSettings()
+	text, ok := client.Summary(context.Background(), ctx)
+	if !ok {
+		return ""
+	}
+	return text
 }
 
 func newRequestID() string {

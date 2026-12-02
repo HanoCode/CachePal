@@ -12,5 +12,6 @@ category = "devenv"
 vendor = "npm"
 data_type = "cache"
 impact = "npm package cache; safe to clear, packages re-download on demand"
+post_clean_hint = "npm install 时按需重新下载"
 command = ["npm", "cache", "clean", "--force"]
 paths = ["~/.npm/_cacache"]

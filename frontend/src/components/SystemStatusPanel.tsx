@@ -5,7 +5,7 @@ import type {
   MachineSample,
   Sample as SystemSample,
 } from "../../bindings/github.com/HanoCode/CachePal/internal/core/sysstatus/models.js";
-import { fetchMachineInfo, fetchSystemSnapshot } from "@/services/api";
+import { retainSystemStatus, useSystemStatusStore } from "@/stores/systemStatusStore";
 import { UnderlineTabs } from "@/components/UnderlineTabs";
 import { formatBytes } from "@/lib/format";
 import { useT } from "@/lib/i18n";
@@ -23,38 +23,9 @@ const EMPTY_HISTORY: History = { cpu: [], gpu: [], temp: [], netDown: [], netUp:
 
 /** 与菜单栏弹窗共用的采样钩子：后端每 2 秒给一次真实读数，前端不计算指标。 */
 export function useSystemStatus() {
-  const [sample, setSample] = useState<SystemSample | null>(null);
-  const [info, setInfo] = useState<MachineInfo | null>(null);
-
-  useEffect(() => {
-    let alive = true;
-    const load = async () => {
-      try {
-        const next = await fetchSystemSnapshot();
-        if (alive) setSample(next);
-      } catch {
-        // 只读面板：单次失败保留上次读数，不阻断其他功能。
-      }
-    };
-    void load();
-    const timer = window.setInterval(() => void load(), 2000);
-    return () => {
-      alive = false;
-      window.clearInterval(timer);
-    };
-  }, []);
-
-  useEffect(() => {
-    let alive = true;
-    void fetchMachineInfo()
-      .then((next) => {
-        if (alive) setInfo(next);
-      })
-      .catch(() => undefined);
-    return () => {
-      alive = false;
-    };
-  }, []);
+  const sample = useSystemStatusStore((s) => s.sample);
+  const info = useSystemStatusStore((s) => s.info);
+  useEffect(retainSystemStatus, []);
 
   return { sample, info };
 }

@@ -1,14 +1,17 @@
 package diskanalysis
 
 import (
+	"bufio"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -28,6 +31,7 @@ type SnapshotMeta struct {
 
 // SnapStore 是快照的文件持久化后端：单 JSON 文件原子写，按根路径分目录。
 type SnapStore struct {
+	mu sync.Mutex
 	// Dir 是存储根目录（通常 ~/.cachepal/diskanalysis/snapshots）。
 	Dir string
 	// Now 用于测试注入；nil 时用 time.Now。
@@ -43,6 +47,8 @@ func (s *SnapStore) now() time.Time {
 
 // Save 原子写入快照并修剪该根路径的超额旧快照。
 func (s *SnapStore) Save(snap *Snapshot) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if snap == nil || snap.Root == "" || snap.ID == "" {
 		return fmt.Errorf("快照缺少 root 或 id")
 	}
@@ -53,17 +59,30 @@ func (s *SnapStore) Save(snap *Snapshot) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	raw, err := json.Marshal(snap)
+	file := filepath.Join(dir, snapshotFile(snap))
+	tmp := file + ".tmp"
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0600)
 	if err != nil {
 		return err
 	}
-	file := filepath.Join(dir, snapshotFile(snap))
-	tmp := file + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
-		return err
+	defer os.Remove(tmp)
+	buffer := bufio.NewWriterSize(f, 64<<10)
+	encodeErr := writeSnapshot(buffer, snap)
+	if encodeErr == nil {
+		encodeErr = buffer.Flush()
+	}
+	closeErr := f.Close()
+	if encodeErr != nil {
+		return encodeErr
+	}
+	if closeErr != nil {
+		return closeErr
 	}
 	if err := os.Rename(tmp, file); err != nil {
 		_ = os.Remove(tmp)
+		return err
+	}
+	if err := s.saveMeta(file, snapshotMeta(snap)); err != nil {
 		return err
 	}
 	s.prune(snap.Root)
@@ -82,15 +101,11 @@ func (s *SnapStore) List(root string) []SnapshotMeta {
 		if ent.IsDir() || !strings.HasSuffix(ent.Name(), ".json") || strings.HasSuffix(ent.Name(), ".tmp") {
 			continue
 		}
-		snap, err := s.loadFile(filepath.Join(dir, ent.Name()))
-		if err != nil || snap.Root != root {
+		meta, err := s.loadMeta(filepath.Join(dir, ent.Name()))
+		if err != nil || meta.Root != root {
 			continue
 		}
-		metas = append(metas, SnapshotMeta{
-			ID: snap.ID, Root: snap.Root, ScannedAt: snap.ScannedAt,
-			TotalBytes: snap.TotalBytes, TotalEntryCount: snap.TotalEntryCount,
-			Truncated: snap.Truncated,
-		})
+		metas = append(metas, meta)
 	}
 	sort.Slice(metas, func(i, j int) bool { return metas[i].ScannedAt.After(metas[j].ScannedAt) })
 	return metas
@@ -129,7 +144,7 @@ func (s *SnapStore) Roots() []string {
 			if f.IsDir() || !strings.HasSuffix(f.Name(), ".json") || strings.HasSuffix(f.Name(), ".tmp") {
 				continue
 			}
-			snap, err := s.loadFile(filepath.Join(s.Dir, ent.Name(), f.Name()))
+			snap, err := s.loadMeta(filepath.Join(s.Dir, ent.Name(), f.Name()))
 			if err != nil || snap.Root == "" || seen[snap.Root] {
 				continue
 			}
@@ -150,7 +165,79 @@ func (s *SnapStore) prune(root string) {
 	dir := filepath.Join(s.Dir, rootSlug(root))
 	for _, m := range metas[SnapshotsPerRoot:] {
 		_ = os.Remove(filepath.Join(dir, m.ID+".json"))
+		_ = os.Remove(filepath.Join(dir, m.ID+".json.meta"))
 	}
+}
+
+// writeSnapshot 分批编码目录记录，避免为几十万条记录构造整份 JSON 缓冲。
+func writeSnapshot(w io.Writer, snap *Snapshot) error {
+	header := struct {
+		SchemaVersion int `json:"schemaVersion"`
+		SnapshotMeta
+	}{snap.SchemaVersion, snapshotMeta(snap)}
+	raw, err := json.Marshal(header)
+	if err != nil {
+		return err
+	}
+	if _, err = w.Write(raw[:len(raw)-1]); err != nil {
+		return err
+	}
+	if _, err = io.WriteString(w, ",\"dirs\":["); err != nil {
+		return err
+	}
+	encoder := json.NewEncoder(w)
+	for i := range snap.Dirs {
+		if i > 0 {
+			if _, err = io.WriteString(w, ","); err != nil {
+				return err
+			}
+		}
+		if err = encoder.Encode(snap.Dirs[i]); err != nil {
+			return err
+		}
+	}
+	_, err = io.WriteString(w, "]}")
+	return err
+}
+
+func snapshotMeta(snap *Snapshot) SnapshotMeta {
+	return SnapshotMeta{ID: snap.ID, Root: snap.Root, ScannedAt: snap.ScannedAt, TotalBytes: snap.TotalBytes, TotalEntryCount: snap.TotalEntryCount, Truncated: snap.Truncated}
+}
+
+// loadMeta 新快照只读取轻量旁车索引；旧格式首次读取后补建索引。
+func (s *SnapStore) loadMeta(path string) (SnapshotMeta, error) {
+	var meta SnapshotMeta
+	if raw, err := os.ReadFile(path + ".meta"); err == nil && json.Unmarshal(raw, &meta) == nil && meta.ID != "" {
+		return meta, nil
+	}
+	snap, err := s.loadFile(path)
+	if err != nil {
+		return meta, err
+	}
+	meta = snapshotMeta(snap)
+	_ = s.saveMeta(path, meta)
+	return meta, nil
+}
+
+func (s *SnapStore) saveMeta(path string, meta SnapshotMeta) error {
+	raw, err := json.Marshal(meta)
+	if err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), ".meta-*.tmp")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	_, writeErr := f.Write(raw)
+	closeErr := f.Close()
+	if writeErr != nil {
+		return writeErr
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	return os.Rename(f.Name(), path+".meta")
 }
 
 func (s *SnapStore) loadFile(path string) (*Snapshot, error) {

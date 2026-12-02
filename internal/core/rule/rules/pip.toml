@@ -12,5 +12,6 @@ category = "devenv"
 vendor = "pip"
 data_type = "cache"
 impact = "pip wheel/source cache; safe to clear, re-fetches on next install"
+post_clean_hint = "pip install <包名> 时重新下载"
 command = ["pip", "cache", "purge"]
 paths = ["~/Library/Caches/pip", "~/.cache/pip"]

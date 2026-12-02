@@ -180,7 +180,33 @@
     .focus-ring:focus-visible {
         outline: 2px solid var(--accent);
         outline-offset: 2px;
-        border-radius: var(--radius-sm);
+    }
+
+    /* 所有原生 checkbox 与技能页一致：16px 圆角方框，选中橙色填充白勾。 */
+    input[type="checkbox"] {
+        width: 16px;
+        height: 16px;
+        flex-shrink: 0;
+        cursor: pointer;
+        accent-color: var(--accent);
+    }
+    input[type="checkbox"]:disabled {
+        cursor: not-allowed;
+        opacity: 0.4;
+    }
+
+    /* 输入框聚焦：统一用柔和暖色光晕替代橙色硬描边，形状不变。
+       自带边框的输入框自身发光；边框在容器上的（focus-within 反馈），由容器发光并关掉内层重复光晕。 */
+    input:not([type="checkbox"]):not([type="radio"]):focus-visible {
+        outline: none;
+        box-shadow: var(--input-glow);
+    }
+    :is(label, div):is([class*="focus-within:border-"], [class*="focus-within:shadow-"]):has(input:not([type="checkbox"]):not([type="radio"]):focus) {
+        border-color: var(--border-strong);
+        box-shadow: var(--input-glow);
+    }
+    :is(label, div):is([class*="focus-within:border-"], [class*="focus-within:shadow-"]) input:not([type="checkbox"]):not([type="radio"]):focus-visible {
+        box-shadow: none;
     }
 
     /* Single interaction-feedback rule (design.md motion):

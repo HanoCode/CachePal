@@ -55,10 +55,45 @@ func fileSize(path string) int64 {
 	return fi.Size()
 }
 
+// vhdxRoots 计算需要扫描虚拟磁盘的根目录（WSL2 / Docker / Hyper-V）。
+// WSL 发行版的 ext4.vhdx 在 %LOCALAPPDATA%\Packages\<distro>\LocalState\
+// （glob 展开）；Docker Desktop 的 WSL2 后端数据在 %LOCALAPPDATA%\Docker\wsl；
+// Hyper-V 常规根为 ProgramData 虚拟磁盘目录与 Public\Documents\Hyper-V。
+func vhdxRoots() []string {
+	local := os.Getenv("LOCALAPPDATA")
+	var roots []string
+	if local != "" {
+		if matches, err := filepath.Glob(filepath.Join(local, "Packages", "*", "LocalState")); err == nil {
+			roots = append(roots, matches...)
+		}
+		docker := filepath.Join(local, "Docker", "wsl")
+		if st, err := os.Stat(docker); err == nil && st.IsDir() {
+			roots = append(roots, docker)
+		}
+	}
+	admin := os.Getenv("ProgramData")
+	if admin == "" {
+		admin = `C:\ProgramData`
+	}
+	vhdDir := filepath.Join(admin, "Microsoft", "Windows", "Virtual Hard Disks")
+	if st, err := os.Stat(vhdDir); err == nil && st.IsDir() {
+		roots = append(roots, vhdDir)
+	}
+	public := os.Getenv("PUBLIC")
+	if public == "" {
+		public = `C:\Users\Public`
+	}
+	hv := filepath.Join(public, "Documents", "Hyper-V")
+	if st, err := os.Stat(hv); err == nil && st.IsDir() {
+		roots = append(roots, hv)
+	}
+	return roots
+}
+
 // Items 返回首屏瘦身条目。winsxs 条目 Analyzing=true 立即返回（DISM 后台跑，
 // 结果经 StartWinSxSAnalyze 的回调/事件补推，不阻塞首屏）。
 func Items() []Item {
-	items := make([]Item, 0, 3)
+	items := make([]Item, 0, 4)
 
 	// 休眠文件。
 	enabled := HibernationEnabled()
@@ -111,7 +146,47 @@ func Items() []Item {
 		item.Analyzing = true // 缓存过期且无后台分析在跑：前端拿到 Analyzing=true 等事件
 	}
 	items = append(items, item)
+
+	// WSL2 / Docker / Hyper-V 虚拟磁盘（发现 + 测量，只引导不执行）。
+	disks := scanVHDs(vhdxRoots())
+	var total int64
+	for _, d := range disks {
+		total += d.SizeBytes
+	}
+	wsl := Item{
+		ID:          ItemWSL2VHDX,
+		Name:        "WSL2 虚拟磁盘",
+		Description: "WSL2 / Docker Desktop / Hyper-V 的 .vhdx 虚拟磁盘；虚拟盘只涨不缩，Linux 内删文件不释放宿主机空间",
+		Warning:     "压缩不可逆但不动文件内容；必须先 wsl --shutdown，否则磁盘被占用压缩会失败",
+		SizeBytes:   total,
+		VHDs:        disks,
+		Guide: func() string {
+			if len(disks) == 0 {
+				return ""
+			}
+			// sifty 文档警示的坑：必须先整体关停 WSL，否则盘被占用 DISM 失败。
+			return "wsl --shutdown\nDism.exe /Online /Optimize-VHD:\"<vhdx 路径>\" /Mode:Full\n（对清单中每一块 vhdx 各执行一次，需管理员终端）"
+		}(),
+	}
+	if wsl.Guide != "" {
+		wsl.StatusText = fmt.Sprintf("发现 %d 块虚拟磁盘，合计 %s；压缩前先 wsl --shutdown（需管理员终端）", len(disks), humanBytes(total))
+	} else {
+		wsl.StatusText = "未发现虚拟磁盘（未安装 WSL2 / Docker / Hyper-V）"
+	}
+	items = append(items, wsl)
 	return items
+}
+
+// humanBytes 极简人类可读尺寸（GB/MB 自适应），失败回退原始字节数。
+func humanBytes(n int64) string {
+	switch {
+	case n >= 1024*1024*1024:
+		return fmt.Sprintf("%.1f GB", float64(n)/(1024*1024*1024))
+	case n >= 1024*1024:
+		return fmt.Sprintf("%.1f MB", float64(n)/(1024*1024))
+	default:
+		return fmt.Sprintf("%d B", n)
+	}
 }
 
 // StartWinSxSAnalyze 非阻塞触发 DISM 分析；完成后调用 onDone（供 services 层

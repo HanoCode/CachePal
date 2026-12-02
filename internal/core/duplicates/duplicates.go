@@ -144,10 +144,19 @@ func (s *Scanner) stop(ctx context.Context) bool {
 // 从不致命；取消时返回错误与未完成的空报告。
 func (s *Scanner) Scan(ctx context.Context, roots []string, minBytes int64, excl Exclusions, protected ProtectedCheck, onProgress func(Progress)) (Report, error) {
 	start := time.Now()
+	var progressMu sync.Mutex
+	var lastProgress time.Time
+	lastStage := ""
 	emit := func(stage, path string, files, bytes, hashed int64) {
 		if onProgress == nil {
 			return
 		}
+		progressMu.Lock()
+		defer progressMu.Unlock()
+		if stage == lastStage && time.Since(lastProgress) < progressInterval {
+			return
+		}
+		lastStage, lastProgress = stage, time.Now()
 		onProgress(Progress{
 			Stage:        stage,
 			CurrentPath:  path,
@@ -159,18 +168,10 @@ func (s *Scanner) Scan(ctx context.Context, roots []string, minBytes int64, excl
 	}
 
 	var filesScanned, bytesScanned, skipped atomic.Int64
-	throttle := atomic.Int64{}
 	step := func(stage, path string) {
-		if onProgress == nil {
-			return
-		}
-		now := time.Now().UnixMilli()
-		if now-throttle.Load() < progressInterval.Milliseconds() {
-			return
-		}
-		throttle.Store(now)
 		emit(stage, path, filesScanned.Load(), bytesScanned.Load(), 0)
 	}
+	workers := min(MaxHashWorkers, max(1, runtime.NumCPU()))
 
 	locations := normalizeRoots(roots)
 
@@ -262,15 +263,42 @@ func (s *Scanner) Scan(ctx context.Context, roots []string, minBytes int64, excl
 		if s.stop(ctx) {
 			break
 		}
-		bySample := map[string][]candidate{}
-		for _, c := range bucket {
-			h, err := sampleHash(c.path, c.size)
-			if err != nil {
-				skipped.Add(1)
-				continue
+		// worker 只写各自结果槽，归并与回调节流保持有界且无共享映射竞争。
+		hashes := make([]string, len(bucket))
+		jobs := make(chan int)
+		var sampleWorkers sync.WaitGroup
+		for i := 0; i < workers; i++ {
+			sampleWorkers.Add(1)
+			go func() {
+				defer sampleWorkers.Done()
+				for i := range jobs {
+					if s.stop(ctx) {
+						continue
+					}
+					c := bucket[i]
+					h, err := sampleHash(c.path, c.size)
+					if err != nil {
+						skipped.Add(1)
+						continue
+					}
+					hashes[i] = h
+					step("validating", c.path)
+				}
+			}()
+		}
+		for i := range bucket {
+			if s.stop(ctx) {
+				break
 			}
-			step("validating", c.path)
-			bySample[h] = append(bySample[h], c)
+			jobs <- i
+		}
+		close(jobs)
+		sampleWorkers.Wait()
+		bySample := map[string][]candidate{}
+		for i, h := range hashes {
+			if h != "" {
+				bySample[h] = append(bySample[h], bucket[i])
+			}
 		}
 		for h, cands := range bySample {
 			if len(cands) > 1 {
@@ -293,14 +321,12 @@ func (s *Scanner) Scan(ctx context.Context, roots []string, minBytes int64, excl
 		cands []candidate
 	}
 	hashedFiles := atomic.Int64{}
-	results := make(chan fullResult, len(sampleGroups))
-	workers := MaxHashWorkers
-	if n := runtime.NumCPU(); n < workers {
-		workers = n
+	fullCount := 0
+	for _, g := range sampleGroups {
+		fullCount += len(g.cands)
 	}
-	if workers < 1 {
-		workers = 1
-	}
+	results := make(chan fullResult, fullCount)
+
 	jobs := make(chan sampleGroup)
 	var wg sync.WaitGroup
 	for i := 0; i < workers; i++ {
@@ -341,7 +367,9 @@ func (s *Scanner) Scan(ctx context.Context, roots []string, minBytes int64, excl
 				if !ok {
 					continue
 				}
-				results <- fullResult{size: g.size, hash: hashes[0], cands: g.cands}
+				for i, c := range g.cands {
+					results <- fullResult{size: g.size, hash: hashes[i], cands: []candidate{c}}
+				}
 			}
 		}()
 	}

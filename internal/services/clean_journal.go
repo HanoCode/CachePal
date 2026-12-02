@@ -59,12 +59,7 @@ func (t *TaskService) checkpointCleanJournal(taskID string, index int, ruleID, n
 	if path == "" {
 		return
 	}
-	j, err := clean.LoadJournal(path)
-	if err != nil || j == nil {
-		return
-	}
-	j.RecordResultAt(index, ruleID, name, moved)
-	if err := clean.SaveJournal(path, j); err != nil {
+	if err := clean.AppendJournalResult(path, index, ruleID, name, moved); err != nil {
 		t.emit(EventError, "更新清理恢复记录失败："+err.Error())
 	}
 }

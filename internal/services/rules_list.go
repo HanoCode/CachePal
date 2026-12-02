@@ -1,6 +1,11 @@
 package services
 
-import "github.com/HanoCode/CachePal/internal/core/rule"
+import (
+	"os"
+	"path/filepath"
+
+	"github.com/HanoCode/CachePal/internal/core/rule"
+)
 
 // RuleDTO 是规则明细页展示用的单条规则摘要。
 type RuleDTO struct {
@@ -39,7 +44,21 @@ func (t *TaskService) ListRules() []RuleDTO {
 			packs[r.ID] = true
 		}
 	}
-	allowOverride := t.settings() != nil && t.settings().AllowBuiltinRuleEdit
+	st := t.settings()
+	allowOverride := st != nil && st.AllowBuiltinRuleEdit
+	// 一次列出覆盖目录，避免每条内置规则都触发设置读取和 Stat。
+	overrides := map[string]bool{}
+	if st != nil && st.CustomRulesDir != "" {
+		entries, _ := os.ReadDir(expandHomePath(st.CustomRulesDir))
+		for _, entry := range entries {
+			if !entry.IsDir() {
+				overrides[entry.Name()] = true
+			}
+		}
+	}
+	modified := func(id string) bool {
+		return st != nil && overrides[filepath.Base(ruleOverridePath(st.CustomRulesDir, id))]
+	}
 	out := make([]RuleDTO, 0, len(reg.Rules))
 	for _, r := range reg.Rules {
 		source := "custom"
@@ -59,7 +78,7 @@ func (t *TaskService) ListRules() []RuleDTO {
 			Guide:         append([]string(nil), r.Guide...),
 			NoPathDelete:  r.NoPathDelete,
 			Source:        source,
-			Modified:      source == "builtin" && hasRuleOverride(t.settings(), r.ID),
+			Modified:      source == "builtin" && modified(r.ID),
 		})
 	}
 	return out

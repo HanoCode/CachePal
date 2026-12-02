@@ -92,8 +92,13 @@ func Run(assets embed.FS) {
 	largeFilesSvc := &services.LargeFilesService{Settings: settingsSvc, CustomCleanup: customCleanupSvc}
 	dupSvc := &services.DuplicatesService{Settings: settingsSvc, CustomCleanup: customCleanupSvc}
 	taskSvc := &services.TaskService{Settings: settingsSvc, Uninstall: uninstallSvc, LargeFiles: largeFilesSvc, Duplicates: dupSvc, CustomCleanup: customCleanupSvc}
+	installerSvc := &services.InstallerService{Settings: settingsSvc}
+	refreshSvc := &services.RefreshService{}
+	cleanWorkbenchSvc := &services.CleanWorkbenchService{Task: taskSvc, Installer: installerSvc}
 	skillsSvc := &services.SkillsService{Settings: settingsSvc}
 	ruleStoreSvc := &services.RuleStoreService{Settings: settingsSvc}
+	// 软件信息库：内置 cask / winget 元数据，支持在线更新（默认由安装包自带）。
+	appCatalogSvc := &services.AppCatalogService{Settings: settingsSvc}
 	aiAgentsSvc := &services.AIAgentsService{}
 	// 会话隔离区：发现/聚合/确认清单/隔离/恢复/清除闭环。
 	quarantineSvc := &services.QuarantineService{Settings: settingsSvc}
@@ -132,6 +137,7 @@ func Run(assets embed.FS) {
 			application.NewService(taskSvc),
 			application.NewService(skillsSvc),
 			application.NewService(ruleStoreSvc),
+			application.NewService(appCatalogSvc),
 			application.NewService(aiAgentsSvc),
 			application.NewService(quarantineSvc),
 			application.NewService(processSvc),
@@ -140,6 +146,9 @@ func Run(assets embed.FS) {
 			application.NewService(appUpdatesSvc),
 			application.NewService(largeFilesSvc),
 			application.NewService(dupSvc),
+			application.NewService(installerSvc),
+			application.NewService(refreshSvc),
+			application.NewService(cleanWorkbenchSvc),
 			application.NewService(slimSvc),
 			application.NewService(registrySvc),
 			application.NewService(contextMenuSvc),
@@ -262,6 +271,16 @@ func Run(assets embed.FS) {
 			defer ticker.Stop()
 			i := 0
 			for range ticker.C {
+				if quitting.Load() {
+					return
+				}
+				if !mainWin.IsVisible() || taskSvc.ScanProgress().Active {
+					if i != 0 {
+						i = 0
+						tray.SetIcon(trayIcons[0])
+					}
+					continue
+				}
 				i = (i + 1) % len(trayIcons)
 				tray.SetIcon(trayIcons[i])
 			}
@@ -297,15 +316,6 @@ func Run(assets embed.FS) {
 			status1.SetLabel(r[0])
 			status2.SetLabel(r[1])
 			last = r
-		}
-	}()
-
-	// Emit a "time" event every second so the frontend can display a live clock.
-	go func() {
-		for {
-			now := time.Now().Format(time.RFC1123)
-			wailsApp.Event.Emit("time", now)
-			time.Sleep(time.Second)
 		}
 	}()
 

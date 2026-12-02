@@ -2,9 +2,9 @@
 
 package sysstatus
 
-// Windows 读数镜像参考实现 temp/cleanzo/status_windows.go：
-// GetSystemTimes / GlobalMemoryStatusEx / K32GetPerformanceInfo / GetSystemPowerStatus。
-// 参考实现在 Windows 上不提供 GPU、网络速率、温度与风扇的实时读数，这里保持一致（nil/-1）。
+// Windows 读数：GetSystemTimes / GlobalMemoryStatusEx / K32GetPerformanceInfo /
+// GetSystemPowerStatus；网络速率由 machine_windows.go 的 GetIfTable2Ex 采样。
+// GPU、温度与风扇没有跨厂商稳定接口，保持未知值（nil/-1）。
 
 import (
 	"context"
@@ -110,4 +110,4 @@ func readLoadAvg() (l1, l5, l15 float64) { return 0, 0, 0 }
 
 func readMachineInfo() MachineInfo { return MachineInfo{Displays: []DisplayInfo{}} }
 
-func newMachineSampler() machineSampler { return nil }
+func newMachineSampler() machineSampler { return newWindowsMachineSampler() }

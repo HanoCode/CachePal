@@ -18,6 +18,14 @@ type SlimItemDTO struct {
 	StatusText  string `json:"statusText"`
 	Guide       string `json:"guide"` // 官方命令原文；前端「复制命令」只复制不执行
 	Analyzing   bool   `json:"analyzing"`
+	// VHDs 是发现的虚拟磁盘清单（仅 wsl2vhdx 条目，其余条目为空）。
+	VHDs []SlimVHDDiskDTO `json:"vhds,omitempty"`
+}
+
+// SlimVHDDiskDTO 一块虚拟磁盘（路径 + 宿主机文件占用）。
+type SlimVHDDiskDTO struct {
+	Path      string `json:"path"`
+	SizeBytes int64  `json:"sizeBytes"`
 }
 
 // SlimListDTO 清单响应。
@@ -72,6 +80,7 @@ func (s *SlimService) List() SlimListDTO {
 			StatusText:  it.StatusText,
 			Guide:       it.Guide,
 			Analyzing:   it.Analyzing,
+			VHDs:        slimVHDs(it.VHDs),
 		})
 	}
 	if needAnalyze {
@@ -94,6 +103,18 @@ func (s *SlimService) AnalyzeWinSxS() SlimWinSxSDTO {
 // 取消后不发事件、不更新结果，前端自行把「分析中」标记复位。
 func (s *SlimService) CancelWinSxSAnalyze() bool {
 	return slim.CancelWinSxSAnalyze()
+}
+
+// slimVHDs 把 core 的虚拟磁盘清单映射为 DTO（空清单保持 nil，前端 omitempty）。
+func slimVHDs(disks []slim.VHDDisk) []SlimVHDDiskDTO {
+	if len(disks) == 0 {
+		return nil
+	}
+	out := make([]SlimVHDDiskDTO, len(disks))
+	for i, d := range disks {
+		out[i] = SlimVHDDiskDTO{Path: d.Path, SizeBytes: d.SizeBytes}
+	}
+	return out
 }
 
 // startWinSxSAnalyze 非阻塞触发分析并把结果经事件推给前端。

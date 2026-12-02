@@ -1,9 +1,11 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { Sparkles, ChevronRight, Search, Package, Clock } from "lucide-react";
 import { BrandMark } from "@/components/BrandMark";
 import { useSelectionStore } from "@/stores/selectionStore";
 import { DiskMeterCard } from "@/components/DiskMeterCard";
 import { AttributionCard } from "@/components/AttributionCard";
+import { TrendCard } from "@/components/TrendCard";
+import { HealthSummaryCard } from "@/components/HealthSummaryCard";
 import { ScanBackgroundBar, ScanProgressPanel } from "@/components/TaskProgressPanel";
 import { Button } from "@/components/Button";
 import { formatBytes, formatScanTime } from "@/lib/format";
@@ -38,7 +40,11 @@ function formatDurationMs(ms: number): string {
  * 全部数据来自后端 DTO；勾选语义仍由 core 决定，这里只展示与聚合。
  */
 export function Dashboard({ onOpenSource: _onOpenSource }: { onOpenSource: (id: string) => void }) {
-  const { summary, state, startScan, error, background } = useScanStore();
+  const summary = useScanStore((s) => s.summary);
+  const state = useScanStore((s) => s.state);
+  const startScan = useScanStore((s) => s.startScan);
+  const error = useScanStore((s) => s.error);
+  const background = useScanStore((s) => s.background);
   const setSummary = useScanStore((s) => s.setSummary);
   const restoreLastScan = useScanStore((s) => s.restoreLastScan);
   const t = useT();
@@ -58,6 +64,14 @@ export function Dashboard({ onOpenSource: _onOpenSource }: { onOpenSource: (id: 
   const clearSelection = useSelectionStore((s) => s.clear);
   const selectForTarget = useSelectionStore((s) => s.selectForTarget);
   const [targetGb, setTargetGb] = useState(20);
+
+  const visibleSources = useMemo(() => (summary?.sources ?? [])
+    .slice()
+    .sort((a, b) => sourceBytes(b) - sourceBytes(a))
+    .filter((source) => {
+      const text = `${source.name} ${vendorLabel(source.vendor)} ${categoryLabel(source.category)}`.toLowerCase();
+      return text.includes(query.trim().toLowerCase());
+    }), [summary?.sources, query]);
 
   // 按目标空间勾选：只取可选 + 可再生项，累加到目标值后进入结果页。
   const applyTarget = () => {
@@ -304,13 +318,7 @@ export function Dashboard({ onOpenSource: _onOpenSource }: { onOpenSource: (id: 
     );
   }
 
-  const visibleSources = summary.sources
-    .slice()
-    .sort((a, b) => sourceBytes(b) - sourceBytes(a))
-    .filter((source) => {
-      const text = `${source.name} ${vendorLabel(source.vendor)} ${categoryLabel(source.category)}`.toLowerCase();
-      return text.includes(query.trim().toLowerCase());
-    });
+
   const activeSource = summary.sources.find((source) => source.id === activeSourceId) ?? visibleSources[0] ?? null;
 
   /** 只勾选可选且可再生的项（会替换当前整体选择）。 */
@@ -345,7 +353,7 @@ export function Dashboard({ onOpenSource: _onOpenSource }: { onOpenSource: (id: 
 function DeepCleanWorkspace({ summary, sources, activeSource, query, setQuery, onSelect, onRescan, scanning, onPickRegenerable, scanMode, onScanMode }: { summary: NonNullable<ReturnType<typeof useScanStore.getState>["summary"]>; sources: CacheSource[]; activeSource: CacheSource | null; query: string; setQuery: (value: string) => void; onSelect: (id: string) => void; onRescan: () => void; scanning: boolean; onPickRegenerable: () => void; scanMode: FileScanMode; onScanMode: (mode: FileScanMode) => void }) {
   const t = useT();
   const selected = useSelectionStore((s) => s.selected);
-  const selectedBytes = summary.sources.flatMap((s) => s.items).filter((i) => selected.has(i.id)).reduce((sum, i) => sum + i.bytes, 0);
+  const selectedBytes = useMemo(() => summary.sources.reduce((sum, source) => sum + source.items.reduce((bytes, item) => bytes + (selected.has(item.id) ? item.bytes : 0), 0), 0), [summary.sources, selected]);
   return (
     <div className="deep-clean-page flex min-h-0 flex-1 flex-col overflow-hidden">
       <header className="deep-clean-header flex shrink-0 items-center gap-4 border-b border-border px-5 py-3">
@@ -356,11 +364,11 @@ function DeepCleanWorkspace({ summary, sources, activeSource, query, setQuery, o
       </header>
       <div className="deep-clean-body flex min-h-0 flex-1">
         <aside className="deep-clean-sidebar flex w-[280px] shrink-0 flex-col border-r border-border bg-surface-2/40">
-          <div className="border-b border-border px-4 py-3"><div className="flex items-center justify-between"><span className="text-sm font-semibold">{t("清理分类")}</span><span className="tabular text-2xs text-text-muted">{formatBytes(summary.reclaimableBytes)}</span></div><div className="relative mt-3"><Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-text-muted" /><input value={query} onChange={(e) => setQuery(e.target.value)} aria-label={t("搜索清理来源")} placeholder={t("搜索清理来源")} className="h-8 w-full rounded-md border border-border bg-surface pl-8 pr-2 text-xs outline-none focus:border-accent" /></div></div>
+          <div className="border-b border-border px-4 py-3"><div className="flex items-center justify-between"><span className="text-sm font-semibold">{t("清理分类")}</span><span className="tabular text-2xs text-text-muted">{formatBytes(summary.reclaimableBytes)}</span></div><div className="relative mt-3"><Search size={13} className="absolute left-2.5 top-1/2 z-10 -translate-y-1/2 text-text-muted" /><input value={query} onChange={(e) => setQuery(e.target.value)} aria-label={t("搜索清理来源")} placeholder={t("搜索清理来源")} className="h-8 w-full rounded-md border border-border bg-surface pl-8 pr-2 text-xs outline-none focus:border-accent" /></div></div>
           <div className="min-h-0 flex-1 overflow-auto p-2">{sources.map((source) => <SourceNavRow key={source.id} source={source} active={source.id === activeSource?.id} onClick={() => onSelect(source.id)} />)}</div>
         </aside>
         <section className="deep-clean-list min-w-0 flex-1 overflow-auto">
-          {activeSource ? <SourceDetailContent source={activeSource} onPickRegenerable={onPickRegenerable} /> : <div className="p-5"><DiskMeterCard summary={summary} /><div className="mt-4"><AttributionCard summary={summary} /></div><div className="mt-4 grid grid-cols-3 gap-3"><div className="card p-4"><div className="text-2xs text-text-muted">{t("可清理空间")}</div><div className="stat-number mt-2 text-2xl text-accent">{formatBytes(summary.reclaimableBytes)}</div></div><div className="card p-4"><div className="text-2xs text-text-muted">{t("扫描来源")}</div><div className="stat-number mt-2 text-2xl">{summary.sources.length}</div></div><div className="card p-4"><div className="text-2xs text-text-muted">{t("当前已选")}</div><div className="stat-number mt-2 text-2xl">{formatBytes(selectedBytes)}</div></div></div></div>}
+          {activeSource ? <SourceDetailContent source={activeSource} onPickRegenerable={onPickRegenerable} /> : <div className="p-5"><DiskMeterCard summary={summary} /><div className="mt-4"><AttributionCard summary={summary} /></div><div className="mt-4"><TrendCard /></div><div className="mt-4"><HealthSummaryCard /></div><div className="mt-4 grid grid-cols-3 gap-3"><div className="card p-4"><div className="text-2xs text-text-muted">{t("可清理空间")}</div><div className="stat-number mt-2 text-2xl text-accent">{formatBytes(summary.reclaimableBytes)}</div></div><div className="card p-4"><div className="text-2xs text-text-muted">{t("扫描来源")}</div><div className="stat-number mt-2 text-2xl">{summary.sources.length}</div></div><div className="card p-4"><div className="text-2xs text-text-muted">{t("当前已选")}</div><div className="stat-number mt-2 text-2xl">{formatBytes(selectedBytes)}</div></div></div></div>}
         </section>
       </div>
     </div>

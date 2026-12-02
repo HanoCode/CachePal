@@ -10,8 +10,7 @@ import (
 const (
 	sampleInterval      = 2 * time.Second
 	batteryRefreshEvery = 60 * time.Second
-	batteryFirstBudget  = 3 * time.Second
-	batteryTimeout      = 10 * time.Second
+	batteryTimeout      = 1500 * time.Millisecond
 )
 
 // machineSampler 只被采样协程/互斥区使用，平台实现负责打开与释放原生句柄。
@@ -25,6 +24,7 @@ type Sampler struct {
 	mu sync.Mutex
 
 	machine             machineSampler
+	info                MachineInfo // 静态机器信息（含 SSD）只在构造时读一次
 	prevBusy, prevTotal uint64
 	prevAt              time.Time
 	lastUsage           float64
@@ -32,16 +32,20 @@ type Sampler struct {
 	battery        *BatteryStatus
 	batteryAt      time.Time
 	batteryReading bool
+	batteryCancel  context.CancelFunc
+	closed         bool
+	lastSample     *Sample
+	sampledAt      time.Time
 }
 
 // NewSampler 创建采样器；机器读数不可用时 machine 为 nil，字段保持未知值。
 func NewSampler() *Sampler {
-	return &Sampler{machine: newMachineSampler()}
+	return &Sampler{machine: newMachineSampler(), info: readMachineInfo()}
 }
 
 // MachineInfo 读取机器静态信息（型号、核数、显示器、SSD），不随采样变化。
 func (s *Sampler) MachineInfo() MachineInfo {
-	info := readMachineInfo()
+	info := s.info
 	if info.Displays == nil {
 		info.Displays = []DisplayInfo{}
 	}
@@ -54,6 +58,9 @@ func (s *Sampler) Snapshot() Sample {
 	defer s.mu.Unlock()
 
 	now := time.Now()
+	if s.lastSample != nil && now.Sub(s.sampledAt) < sampleInterval {
+		return *s.lastSample
+	}
 	elapsed := time.Since(s.prevAt)
 	busy, total := cpuBusyTotal()
 	usage := s.lastUsage
@@ -74,31 +81,34 @@ func (s *Sampler) Snapshot() Sample {
 	if s.machine != nil {
 		sample.Machine = s.machine.Read(now)
 	}
+	sample.Health = healthScore(sample, s.info.SSD)
+	s.lastSample, s.sampledAt = &sample, now
 	return sample
 }
 
-// currentBattery 在需要时同步跑一次系统查询；首读最多 3 秒，后续 10 秒，失败保留上次读数。
+// currentBattery 在锁内只调度查询；慢系统调用在锁外运行，失败保留上次读数。
 func (s *Sampler) currentBattery(now time.Time) *BatteryStatus {
-	if s.battery != nil && now.Sub(s.batteryAt) < batteryRefreshEvery {
-		return s.battery
-	}
-	if s.batteryReading {
+	if s.closed || s.batteryReading || (!s.batteryAt.IsZero() && now.Sub(s.batteryAt) < batteryRefreshEvery) {
 		return s.battery
 	}
 	s.batteryReading = true
-	defer func() { s.batteryReading = false }()
-
-	budget := batteryTimeout
-	if s.battery == nil {
-		budget = batteryFirstBudget
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), budget)
-	defer cancel()
-	if b := readBattery(ctx); b != nil {
-		s.battery, s.batteryAt = b, now
-	} else {
-		s.batteryAt = now // 无电池（台式机）或读取失败时，等下一轮再试
-	}
+	ctx, cancel := context.WithTimeout(context.Background(), batteryTimeout)
+	s.batteryCancel = cancel
+	go func() {
+		defer cancel()
+		b := readBattery(ctx)
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.batteryReading = false
+		s.batteryCancel = nil
+		if s.closed {
+			return
+		}
+		s.batteryAt = time.Now()
+		if b != nil {
+			s.battery = b
+		}
+	}()
 	return s.battery
 }
 
@@ -106,6 +116,10 @@ func (s *Sampler) currentBattery(now time.Time) *BatteryStatus {
 func (s *Sampler) Close() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.closed = true
+	if s.batteryCancel != nil {
+		s.batteryCancel()
+	}
 	if s.machine != nil {
 		s.machine.Close()
 		s.machine = nil

@@ -84,8 +84,8 @@ func TestSettingBoolFailClosed(t *testing.T) {
 	if services.SettingBool(&services.SettingsService{}, "sysmaintMetrics") != true {
 		t.Error("sysmaintMetrics default should be true (pure display, keeps tray behavior)")
 	}
-	if services.SettingBool(&services.SettingsService{}, "sysmaintProcess") {
-		t.Error("sysmaintProcess default should be false")
+	if !services.SettingBool(&services.SettingsService{}, "sysmaintProcess") {
+		t.Error("sysmaintProcess default should be true")
 	}
 }
 

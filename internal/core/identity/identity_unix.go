@@ -19,6 +19,14 @@ func platformCapture(path string) FileIdentity {
 	if err != nil {
 		return FileIdentity{} // zero identity => executor verifies by path+size+mtime
 	}
+	return FromInfo(fi)
+}
+
+// FromInfo 复用 Lstat/DirEntry.Info 元数据，不产生额外系统调用。
+func FromInfo(fi os.FileInfo) FileIdentity {
+	if fi == nil {
+		return FileIdentity{}
+	}
 	st, ok := fi.Sys().(*syscall.Stat_t)
 	if !ok {
 		// Platform has no Stat_t on Unix (shouldn't happen); fall back.

@@ -1,6 +1,7 @@
 name: Release
 
-# 推送 v 开头的 tag（如 v0.1.0）时，构建 Windows 版本，生成 latest.json，并发布 GitHub Release。
+# 推送 v 开头的 tag（如 v0.1.0）时，构建 Windows amd64 / arm64 版本，
+# 生成含两个安装包的 latest.json，并发布 GitHub Release。
 # 服务器的 /api/latest 应返回 latest.json 的内容，见 docs/update-api.md。
 on:
   push:
@@ -13,6 +14,10 @@ permissions:
 jobs:
   windows:
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
     steps:
       - name: 检出代码
         uses: actions/checkout@v4
@@ -45,21 +50,21 @@ jobs:
           fi
           echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
 
-      - name: 构建 Windows 版本
+      - name: 构建 Windows 版本 (${{ matrix.arch }})
         shell: bash
-        run: wails3 task windows:build ARCH=amd64 CACHEPAL_VERSION=$VERSION
+        run: wails3 task windows:build ARCH=${{ matrix.arch }} CACHEPAL_VERSION=$VERSION
 
       - name: 整理安装包
         shell: bash
         run: |
           mkdir -p dist
-          cp bin/cachepal.exe dist/CachePal-windows-amd64.exe
+          cp bin/cachepal.exe dist/CachePal-windows-${{ matrix.arch }}.exe
 
       - name: 上传安装包
         uses: actions/upload-artifact@v4
         with:
-          name: windows-amd64
-          path: dist/CachePal-windows-amd64.exe
+          name: windows-${{ matrix.arch }}
+          path: dist/CachePal-windows-${{ matrix.arch }}.exe
 
   release:
     needs: windows
@@ -72,19 +77,17 @@ jobs:
         shell: bash
         run: echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
 
-      - name: 下载安装包
+      - name: 下载安装包（amd64 + arm64）
         uses: actions/download-artifact@v4
         with:
-          name: windows-amd64
+          pattern: windows-*
+          merge-multiple: true
           path: dist
 
       - name: 生成 latest.json
         shell: bash
         run: |
           cd dist
-          EXE=CachePal-windows-amd64.exe
-          SHA=$(sha256sum "$EXE" | cut -d ' ' -f1)
-          SIZE=$(stat -c %s "$EXE")
           REPO_URL="https://github.com/${{ github.repository }}"
           NOTES_FILE="../docs/release-notes/${VERSION}.md"
           if [ -f "$NOTES_FILE" ]; then
@@ -92,15 +95,22 @@ jobs:
           else
             NOTES="v${VERSION} 更新"
           fi
+          ASSETS='{}'
+          for ARCH in amd64 arm64; do
+            EXE="CachePal-windows-${ARCH}.exe"
+            test -f "$EXE" || { echo "缺少 $EXE" >&2; exit 1; }
+            SHA=$(sha256sum "$EXE" | cut -d ' ' -f1)
+            SIZE=$(stat -c %s "$EXE")
+            DL="$REPO_URL/releases/download/${{ github.ref_name }}/$EXE"
+            ASSETS=$(jq -c --arg exe "$EXE" --arg dl "$DL" --arg sha "$SHA" --argjson size "$SIZE" \
+              '.[$exe] = {url: $dl, size: $size, sha256: $sha}' <<< "$ASSETS")
+          done
           jq -n \
             --arg version "$VERSION" \
             --arg notes "$NOTES" \
             --arg url "$REPO_URL/releases/tag/${{ github.ref_name }}" \
-            --arg exe "$EXE" \
-            --arg dl "$REPO_URL/releases/download/${{ github.ref_name }}/$EXE" \
-            --arg sha "$SHA" \
-            --argjson size "$SIZE" \
-            '{version: $version, notes: $notes, url: $url, assets: {($exe): {url: $dl, size: $size, sha256: $sha}}}' \
+            --argjson assets "$ASSETS" \
+            '{version: $version, notes: $notes, url: $url, assets: $assets}' \
             > latest.json
           cat latest.json
 
@@ -115,6 +125,7 @@ jobs:
           fi
           gh release create "$GITHUB_REF_NAME" \
             dist/CachePal-windows-amd64.exe \
+            dist/CachePal-windows-arm64.exe \
             dist/latest.json \
             --title "CachePal $GITHUB_REF_NAME" \
             --generate-notes \

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, Copy } from "lucide-react";
 import { t } from "@/lib/i18n";
+import { copyText } from "@/lib/clipboard";
 
 export interface OperationResultEntry {
   label: string;
@@ -25,14 +26,10 @@ export function OperationResultDetails({ entries }: { entries: readonly Operatio
   useEffect(() => () => window.clearTimeout(timer.current), []);
 
   async function copy(key: string, text: string) {
-    try {
-      await navigator.clipboard.writeText(text);
-      window.clearTimeout(timer.current);
-      setCopied(key);
-      timer.current = window.setTimeout(() => setCopied(null), 1200);
-    } catch {
-      // Clipboard may be unavailable in the WebView; rows stay readable.
-    }
+    if (!(await copyText(text))) return;
+    window.clearTimeout(timer.current);
+    setCopied(key);
+    timer.current = window.setTimeout(() => setCopied(null), 1200);
   }
 
   return (

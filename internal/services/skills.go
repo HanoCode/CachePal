@@ -74,10 +74,11 @@ func (s *SkillsService) ServiceStartup(ctx context.Context, _ application.Servic
 // 不会被误删。软链不跟随（被动拒绝）。
 func newSkillsPolicy() *safety.Policy {
 	reg, err := rule.LoadBuiltin()
+	paths := currentProtectedPaths()
 	if err != nil {
-		return safety.NewPolicy(homeDir(), nil, nil, nil, false)
+		return safety.NewPolicy(homeDir(), nil, paths, nil, false)
 	}
-	return safety.NewPolicy(homeDir(), reg.Protected, nil, nil, false)
+	return safety.NewPolicy(homeDir(), reg.Protected, paths, nil, false)
 }
 
 // skillDirsOf 读取设置中的技能目录；未配置时用内置默认列表。

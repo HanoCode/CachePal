@@ -39,9 +39,9 @@ func saveLastScan(s SummaryDTO) error {
 	return os.WriteFile(path, raw, 0o644)
 }
 
-// LastScan 返回上次成功扫描保存的结果。ScannedAt 为空表示尚无保存结果
-// （文件不存在或损坏时同样返回空值，由前端保持空态）。
-func (t *TaskService) LastScan() SummaryDTO {
+// readLastScan 从磁盘读取最近一次扫描结果并按当前风险重算 selectable。
+// 包级函数，供 TaskService.LastScan 与只读摘要等模块共用。
+func readLastScan() SummaryDTO {
 	path := lastScanPath()
 	if path == "" {
 		return SummaryDTO{}
@@ -62,6 +62,13 @@ func (t *TaskService) LastScan() SummaryDTO {
 			it.Selectable = rule.Risk(it.Risk).Selectable()
 		}
 	}
+	return s
+}
+
+// LastScan 返回上次成功扫描保存的结果。ScannedAt 为空表示尚无保存结果
+// （文件不存在或损坏时同样返回空值，由前端保持空态）。
+func (t *TaskService) LastScan() SummaryDTO {
+	s := readLastScan()
 	t.mu.Lock()
 	t.lastSummary = s
 	t.mu.Unlock()

@@ -16,6 +16,9 @@ import (
 // PSLister 用 ps 枚举进程，macOS 与 Linux 通用（字段对齐 dsh ProcessService）。
 type PSLister struct{}
 
+// portCommand 列出全部 TCP 监听端口，交给 procmon.ParsePorts 按 PID 聚合。
+var portCommand = []string{"lsof", "-nP", "-iTCP", "-sTCP:LISTEN"}
+
 // psOutput 执行 ps 并按列返回；user 列用于「仅结束当前用户进程」判定。
 func psOutput(ctx context.Context, args ...string) (string, error) {
 	out, err := exec.CommandContext(ctx, "ps", args...).Output()
@@ -37,6 +40,7 @@ func (PSLister) List() ([]Info, error) {
 			result = append(result, info)
 		}
 	}
+	fillPorts(result, portCommand)
 	return result, nil
 }
 

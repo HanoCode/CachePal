@@ -184,6 +184,8 @@ type DiskAnalysisService struct {
 	scanMu     sync.Mutex
 	scanCancel context.CancelFunc
 	scanTaskID string
+	scanWG     sync.WaitGroup
+	stopping   bool
 }
 
 var (
@@ -227,6 +229,18 @@ func (s *DiskAnalysisService) ServiceStartup(ctx context.Context, _ application.
 	s.history = loadFileCleanHistory("diskanalysis")
 	s.taskRuns = map[string][]clean.Result{}
 	s.disk = map[string]*diskSession{}
+	return nil
+}
+
+// ServiceShutdown 等待已完成扫描的后台快照写入，关闭期间不再接收新任务。
+func (s *DiskAnalysisService) ServiceShutdown() error {
+	s.scanMu.Lock()
+	s.stopping = true
+	if s.scanCancel != nil {
+		s.scanCancel()
+	}
+	s.scanMu.Unlock()
+	s.scanWG.Wait()
 	return nil
 }
 
@@ -322,6 +336,10 @@ func (s *DiskAnalysisService) StartScan(root string) string {
 		return ""
 	}
 	s.scanMu.Lock()
+	if s.stopping {
+		s.scanMu.Unlock()
+		return ""
+	}
 	if s.scanCancel != nil {
 		s.scanCancel()
 	}
@@ -329,8 +347,12 @@ func (s *DiskAnalysisService) StartScan(root string) string {
 	s.scanCancel = cancel
 	taskID := newTaskID()
 	s.scanTaskID = taskID
+	s.scanWG.Add(1)
 	s.scanMu.Unlock()
-	go s.runScan(ctx, taskID, root)
+	go func() {
+		defer s.scanWG.Done()
+		s.runScan(ctx, taskID, root)
+	}()
 	return taskID
 }
 
@@ -380,13 +402,7 @@ func (s *DiskAnalysisService) runScan(ctx context.Context, taskID, root string) 
 	res.ScanID = taskID
 	s.session.Put(res)
 	s.storeDiskSession(res)
-	// 快照失败只影响「空间变化」，不影响本次分析结果。
-	if snap := diskanalysis.SnapshotFromResult(res, taskID); snap != nil && s.snapshots != nil {
-		_ = s.snapshots.Save(snap)
-	}
-	if s.index != nil {
-		_ = s.index.Flush()
-	}
+
 	s.emitDisk("sysmaint:diskanalysis:done", DiskScanDoneDTO{
 		TaskID:          taskID,
 		ScanID:          res.ScanID,
@@ -400,6 +416,13 @@ func (s *DiskAnalysisService) runScan(ctx context.Context, taskID, root string) 
 			LinkOrMount:      res.Coverage.LinkOrMount,
 		},
 	})
+	// 快照失败只影响「空间变化」，不影响本次分析结果。
+	if snap := diskanalysis.SnapshotFromResult(res, taskID); snap != nil && s.snapshots != nil {
+		_ = s.snapshots.Save(snap)
+	}
+	if s.index != nil {
+		_ = s.index.Flush()
+	}
 }
 
 // storeDiskSession 记录删除校验会话（路径→扫描时大小，上限 8 个 FIFO 淘汰）。
@@ -408,13 +431,13 @@ func (s *DiskAnalysisService) storeDiskSession(res *diskanalysis.Result) {
 	for _, e := range res.Entries {
 		sess.sizes[e.Path] = e.Bytes
 		sess.isDir[e.Path] = e.IsDir
-		sess.identities[e.Path] = identity.Capture(e.Path)
+		sess.identities[e.Path] = e.Identity
 	}
 	for _, d := range res.Dirs {
 		if _, found := sess.sizes[d.Path]; !found {
 			sess.sizes[d.Path] = d.Bytes
 			sess.isDir[d.Path] = true
-			sess.identities[d.Path] = identity.Capture(d.Path)
+			sess.identities[d.Path] = d.Identity
 		}
 	}
 	s.mu.Lock()

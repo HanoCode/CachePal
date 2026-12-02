@@ -81,6 +81,20 @@ type Candidate struct {
 	// 仅执行期使用（json:"-" 不下发前端），由 services / CLI 在用户确认后置位；
 	// policy 与 clean 都会校验它，未经确认的 measure_only 一律拒绝。
 	ConfirmedMeasureOnly bool `json:"-"`
+	// PathSizes 是逐路径测量结果，供趋势快照做目录级增长追踪。
+	// 只读遥测，不参与清理决策；仅记录 >= PathSizeMinBytes 的路径以控制体积。
+	PathSizes []PathSize `json:"pathSizes,omitempty"`
+}
+
+// PathSizeMinBytes is the minimum measured size for a path to be kept in
+// PathSizes (1 MiB). Smaller paths are noise for growth tracking.
+const PathSizeMinBytes int64 = 1 << 20
+
+// PathSize is one measured path's size, used for directory-level growth trend.
+type PathSize struct {
+	Path  string `json:"path"`
+	Bytes int64  `json:"bytes"`
+	Count int    `json:"count"`
 }
 
 // ExecutionPaths returns the authoritative paths the executor may touch.

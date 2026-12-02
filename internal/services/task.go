@@ -101,6 +101,7 @@ func (t *TaskService) ServiceStartup(ctx context.Context, _ application.ServiceO
 	t.history = loadCleanHistory()
 	go t.autoScanLoop(ctx)
 	go t.autoCleanLoop(ctx)
+	go t.lowDiskWatchLoop(ctx)
 	return nil
 }
 
@@ -230,6 +231,8 @@ func newPolicyForRegistry(reg *rule.Registry, st *Settings) *safety.Policy {
 	var deny []string
 
 	if st != nil {
+		// 用户自定义路径白名单走前缀匹配，与规则包声明的 protected_paths 同等强度。
+		protectedPaths = append(protectedPaths, st.CustomProtectedPaths...)
 		deny = append(deny, st.ProductionGlobs...)
 		if st.CloudSyncProtected {
 			deny = append(deny,

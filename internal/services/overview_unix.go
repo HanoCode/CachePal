@@ -4,19 +4,46 @@ package services
 
 import (
 	"bufio"
+	"context"
 	"os"
 	"os/exec"
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 )
 
-func commandOutput(name string, args ...string) string {
-	out, err := exec.Command(name, args...).Output()
-	if err != nil {
-		return ""
+var overviewCommandCache = struct {
+	sync.Mutex
+	entries map[string]struct {
+		output string
+		at     time.Time
 	}
-	return strings.TrimSpace(string(out))
+}{entries: map[string]struct {
+	output string
+	at     time.Time
+}{}}
+
+func commandOutput(name string, args ...string) string {
+	key := name + "\x00" + strings.Join(args, "\x00")
+	overviewCommandCache.Lock()
+	defer overviewCommandCache.Unlock()
+	if cached, ok := overviewCommandCache.entries[key]; ok && time.Since(cached.at) < 10*time.Second {
+		return cached.output
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, name, args...).Output()
+	output := strings.TrimSpace(string(out))
+	if err != nil {
+		output = ""
+	}
+	overviewCommandCache.entries[key] = struct {
+		output string
+		at     time.Time
+	}{output, time.Now()}
+	return output
 }
 
 func platformHardware() HardwareInfoDTO {

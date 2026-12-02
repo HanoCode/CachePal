@@ -10,6 +10,7 @@ category = "devenv"
 vendor = "bun"
 data_type = "cache"
 impact = "Bun 下载的包缓存。删除后下次安装会重新下载"
+post_clean_hint = "bun install 重新下载"
 command = ["bun", "pm", "cache", "rm"]
 paths = ["~/.bun/install/cache"]
 mode = "contents"

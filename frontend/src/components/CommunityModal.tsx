@@ -7,6 +7,7 @@ import { Button } from "@/components/Button";
 import { Modal } from "@/components/Modal";
 import { siteInfo } from "@/lib/siteInfo";
 import { openExternal } from "@/lib/links";
+import { copyText } from "@/lib/clipboard";
 import { showToast } from "@/stores/toastStore";
 
 type Tab = "qq" | "wechat";
@@ -33,12 +34,8 @@ export function CommunityModal({
       await WailsClipboard.SetText(groupNo);
       showToast(t("群号复制成功"), "success");
     } catch {
-      try {
-        await navigator.clipboard.writeText(groupNo);
-        showToast(t("群号复制成功"), "success");
-      } catch {
-        showToast(t("复制失败，请手动复制"), "error");
-      }
+      const ok = await copyText(groupNo);
+      showToast(t(ok ? "群号复制成功" : "复制失败，请手动复制"), ok ? "success" : "error");
     }
   };
 

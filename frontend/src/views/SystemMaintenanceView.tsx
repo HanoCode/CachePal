@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Check, ChevronRight, RefreshCw, Shield, Sparkles, Wrench, FileSearch, Copy, MousePointerClick } from "lucide-react";
+import { Check, ChevronRight, Loader2, RefreshCw, Shield, Sparkles, Wrench, FileSearch, Copy, MousePointerClick, Zap } from "lucide-react";
+import { RefreshService } from "../../bindings/github.com/HanoCode/CachePal/internal/services";
 import type { LucideIcon } from "lucide-react";
 import { Button } from "@/components/Button";
 import { Modal } from "@/components/Modal";
@@ -75,6 +76,9 @@ function MaintenanceCatalog({ settings, t, showToast, onNavigate, onOpenSettings
   const [confirm, setConfirm] = useState<RuleInfo | null>(null);
   const [running, setRunning] = useState<string | null>(null);
   const [done, setDone] = useState<Set<string>>(new Set());
+  const [refreshes, setRefreshes] = useState<{ id: string; name: string; detail: string }[]>([]);
+  const [diskHealth, setDiskHealth] = useState<{ status: string; detail: string } | null>(null);
+  const [refreshing, setRefreshing] = useState<string | null>(null);
   const [page, setPage] = useState(1);
   const pageSize = 10;
 
@@ -83,6 +87,24 @@ function MaintenanceCatalog({ settings, t, showToast, onNavigate, onOpenSettings
     try { setRules(await fetchRules()); setDone(new Set()); setPage(1); } catch (error) { showToast(error instanceof Error ? error.message : String(error), "error"); } finally { setLoading(false); }
   }, [showToast]);
   useEffect(() => { void scan(); }, [scan]);
+  useEffect(() => {
+    let alive = true;
+    void RefreshService.Actions().then((list) => { if (alive) setRefreshes(list as typeof refreshes); }).catch(() => {});
+    void RefreshService.DiskHealth().then((h) => { if (alive) setDiskHealth(h as typeof diskHealth); }).catch(() => {});
+    return () => { alive = false; };
+  }, []);
+
+  const runRefresh = async (id: string, name: string) => {
+    setRefreshing(id);
+    try {
+      const result = await RefreshService.Run(id);
+      showToast(result.ok ? t("已完成：{name}", { name }) : (result.message || t("执行失败")), result.ok ? "success" : "error");
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : String(error), "error");
+    } finally {
+      setRefreshing(null);
+    }
+  };
 
   // 维护页只展示后端明确提供官方引导命令的条目；分类统计必须使用同一口径。
   const eligibleRules = useMemo(() => rules.filter((rule) => rule.risk === "measure_only" && rule.noPathDelete && rule.guide.length > 0), [rules]);
@@ -139,6 +161,35 @@ function MaintenanceCatalog({ settings, t, showToast, onNavigate, onOpenSettings
         </div>
       </> : <span className="text-xs text-text-muted">{t("没有发现需要维护的项目")}</span>}
     >
+      {refreshes.length > 0 && (
+        <div className="border-b border-border px-5 py-3">
+          <div className="mb-2 flex items-center gap-2 text-xs font-medium text-text-secondary">
+            <Zap size={14} aria-hidden="true" />{t("快速刷新")}
+          </div>
+          {diskHealth && diskHealth.status !== "Unknown" && (
+            <div className="mb-2 text-xs text-text-secondary">
+              {t("磁盘健康")}：<span className="font-medium">{diskHealth.status}</span>
+              <span className="ml-2 text-text-muted">{diskHealth.detail}</span>
+            </div>
+          )}
+          <div className="flex flex-wrap gap-2">
+            {refreshes.map((action) => (
+              <Button
+                key={action.id}
+                variant="secondary"
+                size="sm"
+                icon={refreshing === action.id ? Loader2 : RefreshCw}
+                spinning={refreshing === action.id}
+                disabled={refreshing !== null}
+                title={action.detail}
+                onClick={() => void runRefresh(action.id, action.name)}
+              >
+                {action.name}
+              </Button>
+            ))}
+          </div>
+        </div>
+      )}
       {loading && <ScanState title={t("正在扫描维护项")} description={t("只读检查系统状态，每项单独确认")} rows={5} />}
       {!loading && pagedRules.map((rule) => <MaintenanceRow key={rule.id} rule={rule} running={running === rule.id} completed={done.has(rule.id)} onDetail={() => setDetail(rule)} onExecute={() => setConfirm(rule)} t={t} />)}
       {!loading && visible.length === 0 && (

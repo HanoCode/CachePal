@@ -11,6 +11,7 @@ category = "devenv"
 vendor = "go"
 data_type = "cache"
 impact = "go 下载的模块源码。删除后下次构建需要重新下载依赖（需联网）"
+post_clean_hint = "go mod download 重新下载依赖（需联网）"
 impact_warning = "清理后，下次 go build/test 时会重新下载所有依赖模块，需要网络且耗时较长。"
 requires_network = true
 rebuild_cost = "medium"

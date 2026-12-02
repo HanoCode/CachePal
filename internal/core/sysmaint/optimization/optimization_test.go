@@ -42,6 +42,9 @@ func TestSmartBaselineCoverage(t *testing.T) {
 	for _, def := range Definitions {
 		known[def.ID] = true
 	}
+	for _, def := range WindowsDefinitions {
+		known[def.ID] = true
+	}
 	for id := range smartBaseline {
 		if !known[id] {
 			t.Errorf("smartBaseline 引用了目录中不存在的项: %s", id)

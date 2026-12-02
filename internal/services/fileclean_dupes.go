@@ -259,20 +259,16 @@ func (s *DuplicatesService) Delete(scanID string, paths []string) FileCleanResul
 		result.FailedCount++
 		return result
 	}
+	members := map[string]*duplicates.Member{}
+	for gi := range report.Groups {
+		for mi := range report.Groups[gi].Members {
+			member := &report.Groups[gi].Members[mi]
+			members[member.Path] = member
+		}
+	}
 	var cands []scan.Candidate
 	for _, p := range valid {
-		var member *duplicates.Member
-		for gi := range report.Groups {
-			for mi := range report.Groups[gi].Members {
-				if report.Groups[gi].Members[mi].Path == p {
-					member = &report.Groups[gi].Members[mi]
-					break
-				}
-			}
-			if member != nil {
-				break
-			}
-		}
+		member := members[p]
 		if member == nil {
 			result.SkippedCount++
 			result.Items = append(result.Items, FileCleanItemDTO{Path: p, Status: "skipped", Note: "路径不在扫描结果中"})

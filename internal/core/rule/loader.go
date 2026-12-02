@@ -13,8 +13,11 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"sync"
 
 	"github.com/pelletier/go-toml/v2"
+
+	"github.com/HanoCode/CachePal/internal/core/identity"
 )
 
 //go:embed rules/*.toml
@@ -44,19 +47,62 @@ func Load(data []byte) (*Registry, error) {
 	return &reg, nil
 }
 
-// LoadFile reads and decodes a registry from a file on disk.
+// registryFileCacheEntry 保存解析时的文件身份与不可变规则副本。
+type registryFileCacheEntry struct {
+	identity identity.FileIdentity
+	reg      *Registry
+}
+
+var registryFileCache = struct {
+	sync.Mutex
+	entries map[string]registryFileCacheEntry
+}{entries: map[string]registryFileCacheEntry{}}
+
+// LoadFile 按路径、大小与修改时间复用解析结果；返回副本供调用方合并。
 func LoadFile(path string) (*Registry, error) {
+	registryFileCache.Lock()
+	defer registryFileCache.Unlock()
+	info, err := os.Stat(path)
+	if err != nil {
+		delete(registryFileCache.entries, path)
+		return nil, err
+	}
+	if old, ok := registryFileCache.entries[path]; ok && old.identity == identity.FromInfo(info) {
+		return cloneRegistry(old.reg), nil
+	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
-	return Load(data)
+	reg, err := Load(data)
+	if err != nil {
+		delete(registryFileCache.entries, path)
+		return nil, err
+	}
+	after, err := os.Stat(path)
+	if err == nil && os.SameFile(info, after) && after.Size() == info.Size() && after.ModTime().Equal(info.ModTime()) {
+		if len(registryFileCache.entries) >= 256 {
+			clear(registryFileCache.entries)
+		}
+		registryFileCache.entries[path] = registryFileCacheEntry{identity.FromInfo(info), reg}
+	}
+	return cloneRegistry(reg), nil
 }
+
+var builtinRegistry = sync.OnceValues(loadBuiltin)
 
 // LoadBuiltin merges every embedded rules/*.toml into a single Registry.
 // Each file is a partial registry — typically one tool per file. Shared
 // global config (version, protected, large_scan) lives in _shared.toml.
 func LoadBuiltin() (*Registry, error) {
+	reg, err := builtinRegistry()
+	if err != nil {
+		return nil, err
+	}
+	return cloneRegistry(reg), nil
+}
+
+func loadBuiltin() (*Registry, error) {
 	var merged Registry
 	entries, err := builtinFS.ReadDir("rules")
 	if err != nil {

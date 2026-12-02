@@ -278,29 +278,12 @@ func (s *Scanner) Scan(ctx context.Context) (*Plan, error) {
 	// Add generic cache roots that exceed their threshold, counting only paths
 	// not already covered (ancestor or descendant) by an explicit rule.
 	for _, g := range s.reg.Generic {
-		cand, ok := s.measureGeneric(ctx, g, home, func(n int, b int64) { files.Add(int64(n)); bytes.Add(b) })
+		cand, ok := s.measureGeneric(ctx, g, home, claimed, func(n int, b int64) { files.Add(int64(n)); bytes.Add(b) })
 		report(filepath.Base(expandHome(g.Root, home)))
 		if !ok {
 			continue
 		}
-		var fresh []string
-		var total int64
-		var count int
-		for _, p := range cand.Paths {
-			if overlapsAny(p, claimed) {
-				continue
-			}
-			fresh = append(fresh, p)
-			n, c := measurePathWithCollector(p, s.collect)
-			total += n
-			count += c
-		}
-		if len(fresh) > 0 {
-			cand.Paths = fresh
-			cand.SizeBytes = total
-			cand.ItemCount = count
-			results = append(results, cand)
-		}
+		results = append(results, cand)
 	}
 
 	// Preserve raw measurements before size/recency filters. Hit-rate stats
@@ -437,6 +420,8 @@ func (s *Scanner) measureRule(ctx context.Context, r *rule.Rule, home string, pr
 	var count int
 	var needsReview bool
 	var executePaths []string
+	var ids []identity.FileIdentity
+	var pathSizes []PathSize
 	for _, p := range paths {
 		if ctx.Err() != nil {
 			return Candidate{}, false
@@ -444,17 +429,22 @@ func (s *Scanner) measureRule(ctx context.Context, r *rule.Rule, home string, pr
 		var n int64
 		var c int
 		if r.Mode == rule.PathModeContents {
-			var review bool
-			var targets []string
-			n, c, review, targets = s.measureContentsSafe(ctx, p)
-			executePaths = append(executePaths, targets...)
-			needsReview = needsReview || review
+			measurement := s.measureContentsTree(ctx, p, true, make(map[string]bool))
+			n, c = measurement.size, measurement.count
+			executePaths = append(executePaths, measurement.targets...)
+			ids = append(ids, measurement.identities...)
+			needsReview = needsReview || measurement.review
 		} else {
+			ids = append(ids, identity.Capture(p))
 			n, c = s.measureIndexed(p)
 			executePaths = append(executePaths, p)
 		}
 		total += n
 		count += c
+		// 只读遥测：逐路径大小供趋势快照做目录级增长追踪。
+		if n >= PathSizeMinBytes {
+			pathSizes = append(pathSizes, PathSize{Path: p, Bytes: n, Count: c})
+		}
 		if progress != nil {
 			progress(c, n)
 		}
@@ -465,10 +455,6 @@ func (s *Scanner) measureRule(ctx context.Context, r *rule.Rule, home string, pr
 		return Candidate{}, false
 	}
 
-	ids := make([]identity.FileIdentity, 0, len(executePaths))
-	for _, p := range executePaths {
-		ids = append(ids, identity.Capture(p))
-	}
 	if r.IsCommandBased() {
 		// 命令规则的 paths 只用于测量，永远不能进入路径删除管线。
 		executePaths = nil
@@ -501,12 +487,13 @@ func (s *Scanner) measureRule(ctx context.Context, r *rule.Rule, home string, pr
 		Guide:             r.Guide,
 		Identity:          ids,
 		NeedsReview:       needsReview,
+		PathSizes:         pathSizes,
 	}, true
 }
 
 // measureGeneric measures all entries directly under a generic cache root.
 // Each entry becomes a separate candidate. Entries below MinMB are skipped.
-func (s *Scanner) measureGeneric(ctx context.Context, g rule.GenericCacheRoot, home string, progress func(int, int64)) (Candidate, bool) {
+func (s *Scanner) measureGeneric(ctx context.Context, g rule.GenericCacheRoot, home string, claimed []string, progress func(int, int64)) (Candidate, bool) {
 	if ctx.Err() != nil {
 		return Candidate{}, false
 	}
@@ -524,10 +511,11 @@ func (s *Scanner) measureGeneric(ctx context.Context, g rule.GenericCacheRoot, h
 	var paths []string
 	var total int64
 	var count int
+	var pathSizes []PathSize
 	for _, e := range entries {
 		p := filepath.Join(root, e.Name())
 		// 通用缓存根的条目只有完全位于扫描范围内才计入。
-		if !s.inScope(p) {
+		if !s.inScope(p) || overlapsAny(p, claimed) {
 			continue
 		}
 		if err := s.policy.Check(p); err != nil {
@@ -540,6 +528,9 @@ func (s *Scanner) measureGeneric(ctx context.Context, g rule.GenericCacheRoot, h
 		paths = append(paths, p)
 		total += n
 		count += c
+		if n >= PathSizeMinBytes {
+			pathSizes = append(pathSizes, PathSize{Path: p, Bytes: n, Count: c})
+		}
 		if progress != nil {
 			progress(c, n)
 		}
@@ -567,6 +558,7 @@ func (s *Scanner) measureGeneric(ctx context.Context, g rule.GenericCacheRoot, h
 		Impact:       g.Impact,
 		Category:     g.Category,
 		Identity:     ids,
+		PathSizes:    pathSizes,
 	}, true
 }
 
@@ -637,113 +629,87 @@ func measurePathWithCollector(path string, collect func(string, string)) (size i
 	return size, count
 }
 
-// measureContentsSafe measures a directory for a contents-mode rule and
-// returns the exact child paths that may be executed. The root itself is never
-// returned. A child directory is kept as one execution target only when its
-// whole tree is free of protected names/extensions; otherwise it is expanded
-// recursively so protected descendants remain untouched.
-func (s *Scanner) measureContentsSafe(ctx context.Context, dir string) (size int64, count int, needsReview bool, targets []string) {
-	info, err := os.Lstat(dir)
-	if err != nil {
-		s.collect(dir, skipReasonForError(err))
-		return 0, 0, false, nil
-	}
-	if info.Mode()&os.ModeSymlink != 0 {
-		return 0, 1, false, nil
-	}
-	if !info.IsDir() {
-		review := time.Since(info.ModTime()) < safety.Recency
-		return info.Size(), 1, review, []string{dir}
-	}
-
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		s.collect(dir, skipReasonForError(err))
-		return 0, 0, false, nil
-	}
-	for _, e := range entries {
-		if ctx.Err() != nil {
-			return size, count, needsReview, targets
-		}
-		p := filepath.Join(dir, e.Name())
-		// 符号链接本身也不进入执行清单，避免把链接目标带入删除流程。
-		if e.Type()&fs.ModeSymlink != 0 {
-			count++
-			continue
-		}
-		fi, err := e.Info()
-		if err != nil {
-			s.collect(p, skipReasonForError(err))
-			continue
-		}
-		verdict, _ := s.policy.Judge(p, fi.ModTime())
-		if verdict == safety.VerdictDenied {
-			s.collect(p, SkipExcluded)
-			continue
-		}
-		if verdict == safety.VerdictNeedsReview {
-			needsReview = true
-		}
-		if !e.IsDir() {
-			targets = append(targets, p)
-			size += fi.Size()
-			count++
-			continue
-		}
-		if !s.treeContainsDenied(ctx, p) {
-			targets = append(targets, p)
-			n, c := measurePathWithCollector(p, s.collect)
-			size += n
-			count += c + 1
-			continue
-		}
-		n, c, review, children := s.measureContentsSafe(ctx, p)
-		size += n
-		count += c
-		needsReview = needsReview || review
-		targets = append(targets, children...)
-	}
-	return size, count, needsReview, targets
+// contentsMeasurement 在一次后序遍历中同时完成安全判定、计量与执行目标折叠。
+type contentsMeasurement struct {
+	size       int64
+	count      int
+	review     bool
+	whole      bool
+	targets    []string
+	identities []identity.FileIdentity
 }
 
-// treeContainsDenied reports whether any path in a directory tree is rejected
-// by the active safety policy. Recency-only review is not a denial and does not
-// force the tree apart.
-func (s *Scanner) treeContainsDenied(ctx context.Context, root string) bool {
-	denied := false
-	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return nil
+func (s *Scanner) measureContentsSafe(ctx context.Context, dir string) (int64, int, bool, []string) {
+	result := s.measureContentsTree(ctx, dir, true, make(map[string]bool))
+	return result.size, result.count, result.review, result.targets
+}
+
+// 根目录只保留内容；只有整棵子树均允许时才折叠为单个目录执行目标。
+func (s *Scanner) measureContentsTree(ctx context.Context, path string, root bool, seen map[string]bool) contentsMeasurement {
+	if ctx.Err() != nil {
+		return contentsMeasurement{}
+	}
+	fi, err := os.Lstat(path)
+	if err != nil {
+		s.collect(path, skipReasonForError(err))
+		return contentsMeasurement{}
+	}
+	result := contentsMeasurement{whole: true}
+	if fi.Mode()&os.ModeSymlink != 0 {
+		result.count = 1
+		result.whole = false
+		return result
+	}
+	if !root {
+		if err := s.policy.CheckInfo(path, fi); err != nil {
+			s.collect(path, SkipExcluded)
+			return contentsMeasurement{}
 		}
-		if ctx.Err() != nil {
-			return filepath.SkipAll
-		}
-		if d.Type()&fs.ModeSymlink != 0 {
-			if s.policy.Check(p) != nil {
-				denied = true
-				return filepath.SkipAll
-			}
-			return nil
-		}
-		if d.IsDir() {
-			if s.policy.Check(p) != nil {
-				denied = true
-				return filepath.SkipAll
-			}
-			return nil
-		}
-		fi, infoErr := d.Info()
-		if infoErr != nil {
-			return nil
-		}
-		verdict, _ := s.policy.Judge(p, fi.ModTime())
+		verdict, _ := s.policy.Judge(path, fi.ModTime())
 		if verdict == safety.VerdictDenied {
-			denied = true
-			return filepath.SkipAll
+			s.collect(path, SkipExcluded)
+			return contentsMeasurement{}
 		}
-		return nil
-	})
-	return denied
+		result.review = verdict == safety.VerdictNeedsReview
+	}
+	if !fi.IsDir() {
+		if key, ok := hardLinkKey(path, fi); ok {
+			if !seen[key] {
+				result.size, result.count = fi.Size(), 1
+				seen[key] = true
+			}
+		} else {
+			result.size, result.count = fi.Size(), 1
+		}
+		result.review = result.review || time.Since(fi.ModTime()) < safety.Recency
+		result.targets, result.identities = []string{path}, []identity.FileIdentity{identity.FromInfo(fi)}
+		return result
+	}
+	entries, err := os.ReadDir(path)
+	if err != nil {
+		s.collect(path, skipReasonForError(err))
+		return contentsMeasurement{}
+	}
+	if !root {
+		result.count++
+	}
+	for _, entry := range entries {
+		if ctx.Err() != nil {
+			return contentsMeasurement{}
+		}
+		child := s.measureContentsTree(ctx, filepath.Join(path, entry.Name()), false, seen)
+		result.size += child.size
+		result.count += child.count
+		result.review = result.review || child.review
+		result.whole = result.whole && child.whole
+		result.targets = append(result.targets, child.targets...)
+		result.identities = append(result.identities, child.identities...)
+	}
+	if !root && result.whole {
+		result.targets = []string{path}
+		result.identities = []identity.FileIdentity{identity.FromInfo(fi)}
+	}
+	return result
 }
 
 // expandHome replaces a leading "~" with home.

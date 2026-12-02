@@ -13,5 +13,6 @@ category = "devenv"
 vendor = "uv"
 data_type = "cache"
 impact = "uv package cache; prune removes unreachable versions only"
+post_clean_hint = "uv sync 重新下载；uv cache prune 只清理不可达版本"
 command = ["uv", "cache", "prune"]
 paths = ["~/Library/Caches/uv", "~/.cache/uv"]

@@ -10,6 +10,7 @@ category = "devenv"
 vendor = "homebrew"
 data_type = "cache"
 impact = "Homebrew 下载的 bottle 与旧版本包。官方 brew cleanup 会移除过期内容，已安装的软件不受影响"
+post_clean_hint = "brew reinstall <包名> 按需重装；已安装软件不受影响"
 command = ["brew", "cleanup"]
 paths = ["~/Library/Caches/Homebrew"]
 mode = "contents"

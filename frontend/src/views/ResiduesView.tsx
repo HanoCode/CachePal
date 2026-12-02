@@ -6,6 +6,7 @@ import { EmptyState } from "@/components/EmptyState";
 import { ToolEmptyState } from "@/components/FileScanIntro";
 import { ToolPageShell, toolRowBase, toolTabClass } from "@/components/ToolPageShell";
 import { ScanState } from "@/components/ScanState";
+import { TriStateCheckbox } from "@/components/TriStateCheckbox";
 import { useT } from "@/lib/i18n";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useToastStore } from "@/stores/toastStore";
@@ -143,6 +144,47 @@ export function ResiduesView() {
     return [...map.entries()].sort((a, b) => a[0].localeCompare(b[0]));
   }, [items, filter]);
 
+  /** 当前筛选下可勾选的项（audit 仅审计，不参与全选）。 */
+  const selectableVisible = useMemo(
+    () => groups.flatMap(([, rows]) => rows.filter((r) => r.risk !== "audit")),
+    [groups],
+  );
+  const allVisibleSelected = selectableVisible.length > 0 && selectableVisible.every((r) => selected.has(r.path));
+
+  const toggleAll = () => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      for (const r of selectableVisible) {
+        if (allVisibleSelected) next.delete(r.path);
+        else next.add(r.path);
+      }
+      return next;
+    });
+  };
+
+  /** 程序名勾选框：全选/取消该程序下全部可清理残留。 */
+  const groupSelection = (rows: AppResidue[]) => {
+    const selectable = rows.filter((r) => r.risk !== "audit");
+    const picked = selectable.filter((r) => selected.has(r.path)).length;
+    return {
+      count: selectable.length,
+      all: selectable.length > 0 && picked === selectable.length,
+      some: picked > 0,
+    };
+  };
+
+  const toggleGroup = (rows: AppResidue[], on: boolean) => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      for (const r of rows) {
+        if (r.risk === "audit") continue;
+        if (on) next.add(r.path);
+        else next.delete(r.path);
+      }
+      return next;
+    });
+  };
+
   const selectedPaths = [...selected];
   const riskBadge = (risk: Risk) =>
     risk === "confirm"
@@ -181,16 +223,29 @@ export function ResiduesView() {
       </div>}
       footer={<>
         <span className="text-xs text-text-muted">{tt("已选择")} <strong className="tabular text-text">{selected.size}</strong> {tt("项")}</span>
-        <Button variant="danger" icon={Trash2} disabled={selected.size === 0} onClick={() => setConfirmOpen(true)}>{tt("清理所选")}</Button>
+        <div className="flex items-center gap-2">
+          <Button variant="ghost" size="sm" disabled={selectableVisible.length === 0} onClick={toggleAll}>
+            {allVisibleSelected ? tt("取消全选") : tt("全选")}
+          </Button>
+          <Button variant="danger" icon={Trash2} disabled={selected.size === 0} onClick={() => setConfirmOpen(true)}>{tt("清理所选")}</Button>
+        </div>
       </>}
     >
       {loading && <ScanState title={tt("正在扫描卸载残留")} description={tt("按应用 Bundle ID 归组，只读取数据目录")} rows={5} />}
       {!loading && groups.map(([bundle, rows]) => {
         const bundleId = rows.find((r) => r.bundleId)?.bundleId ?? "";
         const cleanableCount = rows.filter((r) => r.risk !== "audit").length;
+        const groupSel = groupSelection(rows);
         return (
           <div key={bundle}>
             <div className="flex items-center gap-2 border-b border-border bg-surface-2/40 px-5 py-2">
+              <TriStateCheckbox
+                checked={groupSel.all}
+                indeterminate={groupSel.some && !groupSel.all}
+                disabled={groupSel.count === 0}
+                onChange={() => toggleGroup(rows, !groupSel.all)}
+                label={tt("全选 {name} 的可清理项", { name: bundle })}
+              />
               <ShieldAlert size={14} className="shrink-0 text-text-muted" />
               <span className="truncate text-sm font-medium">{bundle}</span>
               {bundleId && <code className="truncate text-2xs text-text-muted">{bundleId}</code>}

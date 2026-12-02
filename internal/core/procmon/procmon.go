@@ -176,7 +176,9 @@ func ZombiesFrom(procs []Process) []Zombie {
 }
 
 // ParsePorts 同时支持 lsof -nP -iTCP -sTCP:LISTEN 与 netstat -ano -p tcp 的输出。
+// allowed 为 nil 时返回全部监听端口；传空切片表示不匹配任何端口。
 func ParsePorts(out []byte, allowed []int) []PortOwner {
+	allPorts := allowed == nil
 	want := make(map[int]bool, len(allowed))
 	for _, p := range allowed {
 		want[p] = true
@@ -218,7 +220,7 @@ func ParsePorts(out []byte, allowed []int) []PortOwner {
 			continue
 		}
 		port := portFromAddress(addr)
-		if !want[port] {
+		if !allPorts && !want[port] {
 			continue
 		}
 		outOwners = append(outOwners, PortOwner{Port: port, PID: pid, Name: name, Address: addr})

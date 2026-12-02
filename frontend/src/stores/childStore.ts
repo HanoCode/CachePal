@@ -2,14 +2,6 @@ import { create } from "zustand";
 import type { ChildEntry } from "@/services/api";
 import { CHILD_KEY_SEP } from "@/lib/selectionKeys";
 
-/**
- * 子项列表缓存。
- * - dirLists：按「规则 ID + 分隔符 + 目录路径」保存每层列出的直接子项，
- *   明细页逐级下钻时读取；根目录的 dirPath 为空串。
- * - kids：按规则 ID 汇总所有已列出层的子项（扁平、按 key 去重），
- *   清单抽屉据此计算子项的名称与大小。
- * 新扫描后后端会作废子项快照，前端通过 clear 同步清空。
- */
 interface ChildStore {
   dirLists: Record<string, ChildEntry[]>;
   kids: Record<string, ChildEntry[]>;
@@ -18,35 +10,51 @@ interface ChildStore {
   clear: () => void;
 }
 
-/** 每层列表的缓存键，与选择键共用分隔符但不冲突（根目录 dirPath 为空）。 */
+/** 每层列表的缓存键，与选择键共用分隔符但不冲突。 */
 export function dirCacheKey(ruleId: string, dirPath: string): string {
   return ruleId + CHILD_KEY_SEP + dirPath;
 }
 
-/** 由所有层列表重建某规则的扁平去重列表。 */
-function flatten(dirLists: Record<string, ChildEntry[]>, ruleId: string): ChildEntry[] {
-  const prefix = ruleId + CHILD_KEY_SEP;
-  const byKey = new Map<string, ChildEntry>();
-  for (const [cacheKey, list] of Object.entries(dirLists)) {
-    if (!cacheKey.startsWith(prefix)) continue;
-    for (const c of list) byKey.set(c.key, c);
-  }
-  return Array.from(byKey.values());
-}
-
-export const useChildStore = create<ChildStore>((set) => ({
-  dirLists: {},
-  kids: {},
-  // 兼容旧调用（仅列出根目录）：同时写入根层列表。
-  setKids: (ruleId, list) =>
-    set((s) => {
-      const dirLists = { ...s.dirLists, [dirCacheKey(ruleId, "")]: list };
-      return { dirLists, kids: { ...s.kids, [ruleId]: flatten(dirLists, ruleId) } };
-    }),
-  setDirKids: (ruleId, dirPath, list) =>
-    set((s) => {
-      const dirLists = { ...s.dirLists, [dirCacheKey(ruleId, dirPath)]: list };
-      return { dirLists, kids: { ...s.kids, [ruleId]: flatten(dirLists, ruleId) } };
-    }),
-  clear: () => set({ dirLists: {}, kids: {} }),
-}));
+export const useChildStore = create<ChildStore>((set) => {
+  // 记录每个子项来自哪些目录，更新单层时只调整这一层的贡献。
+  const owners = new Map<string, Map<string, Map<string, ChildEntry>>>();
+  const order = new Map<string, number>();
+  const update = (ruleId: string, dirPath: string, list: ChildEntry[]) => set((s) => {
+    const cacheKey = dirCacheKey(ruleId, dirPath);
+    if (s.dirLists[cacheKey] === list) return s;
+    if (!order.has(cacheKey)) order.set(cacheKey, order.size);
+    let byKey = owners.get(ruleId);
+    if (!byKey) { byKey = new Map(); owners.set(ruleId, byKey); }
+    for (const child of s.dirLists[cacheKey] ?? []) {
+      const refs = byKey.get(child.key);
+      refs?.delete(cacheKey);
+      if (refs?.size === 0) byKey.delete(child.key);
+    }
+    for (const child of list) {
+      let refs = byKey.get(child.key);
+      if (!refs) { refs = new Map(); byKey.set(child.key, refs); }
+      refs.set(cacheKey, child);
+    }
+    const merged: ChildEntry[] = [];
+    for (const refs of byKey.values()) {
+      let newest = -1;
+      let chosen: ChildEntry | undefined;
+      for (const [dir, child] of refs) {
+        const rank = order.get(dir) ?? 0;
+        if (rank > newest) { newest = rank; chosen = child; }
+      }
+      if (chosen) merged.push(chosen);
+    }
+    return {
+      dirLists: { ...s.dirLists, [cacheKey]: list },
+      kids: { ...s.kids, [ruleId]: merged },
+    };
+  });
+  return {
+    dirLists: {},
+    kids: {},
+    setKids: (ruleId, list) => update(ruleId, "", list),
+    setDirKids: update,
+    clear: () => { owners.clear(); order.clear(); set({ dirLists: {}, kids: {} }); },
+  };
+});

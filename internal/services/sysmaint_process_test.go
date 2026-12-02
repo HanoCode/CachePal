@@ -112,6 +112,32 @@ func TestProcessListMarksAgent(t *testing.T) {
 	}
 }
 
+func TestProcessListPortPrefixFilter(t *testing.T) {
+	svc := newTestProcessService(t, true)
+	svc.listerFn = func() process.Lister {
+		return fakeProcLister{
+			current: "bws",
+			infos: []process.Info{
+				{PID: 101, Command: "/usr/bin/node server.js", User: "bws", Ports: []int{3000, 5173}},
+				{PID: 202, Command: "/usr/bin/python api.py", User: "bws", Ports: []int{8000}},
+				{PID: 303, Command: "/usr/bin/vim", User: "bws"},
+			},
+		}
+	}
+	got := svc.List(1, 25, "port:5173")
+	if len(got.Items) != 1 || got.Items[0].PID != 101 {
+		t.Fatalf("port filter = %+v, want only PID 101", got.Items)
+	}
+	if len(got.Items[0].Ports) != 2 || got.Items[0].Ports[0] != 3000 || got.Items[0].Ports[1] != 5173 {
+		t.Errorf("ports in DTO = %v, want [3000 5173]", got.Items[0].Ports)
+	}
+	// 未带前缀时仍按名称/PID 文本过滤，端口数字不参与。
+	got = svc.List(1, 25, "vim")
+	if len(got.Items) != 1 || got.Items[0].PID != 303 {
+		t.Errorf("name filter = %+v, want only PID 303", got.Items)
+	}
+}
+
 func TestProcessKillGuardConfirmFlow(t *testing.T) {
 	svc := newTestProcessService(t, true)
 	svc.listerFn = func() process.Lister {

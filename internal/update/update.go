@@ -67,7 +67,7 @@ var client = &http.Client{
 		if len(via) >= 5 {
 			return errors.New("更新下载重定向次数过多")
 		}
-		if req.URL.Scheme != "https" || req.URL.Host == "" {
+		if req.URL.Host == "" || (req.URL.Scheme != "https" && !isLoopbackHost(req.URL.Hostname())) {
 			return fmt.Errorf("更新下载必须使用 HTTPS，拒绝重定向到 %q", req.URL.Redacted())
 		}
 		return nil
@@ -75,18 +75,28 @@ var client = &http.Client{
 }
 
 // validateHTTPSURL 要求更新源/资产地址为带主机的 HTTPS URL。
+// 唯一例外是显式指向本机回环地址的 http URL：仅供 scripts/test-update.ps1
+// 等本地端到端测试脚本使用；公网 http 一律拒绝。
 func validateHTTPSURL(raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil {
 		return err
 	}
-	if u.Scheme != "https" || u.Host == "" {
+	if u.Host == "" {
+		return errors.New("更新源必须带有主机")
+	}
+	if u.Scheme != "https" && !(u.Scheme == "http" && isLoopbackHost(u.Hostname())) {
 		return errors.New("更新源必须使用 HTTPS")
 	}
 	if u.User != nil {
 		return errors.New("更新源地址不得内嵌用户名或密码")
 	}
 	return nil
+}
+
+// isLoopbackHost 只识别字面回环地址，不做 DNS 解析，避免域名伪装。
+func isLoopbackHost(host string) bool {
+	return host == "127.0.0.1" || host == "::1" || strings.EqualFold(host, "localhost")
 }
 
 // Latest 向更新源询问最新版本。
@@ -174,12 +184,16 @@ func Released(v string) bool {
 }
 
 // AssetName 返回本机应下载的安装包文件名：Windows 是可执行文件，macOS 是 .app 压缩包。
-func AssetName() string {
-	switch runtime.GOOS {
+func AssetName() string { return assetNameFor(runtime.GOOS, runtime.GOARCH) }
+
+// assetNameFor 与发布流水线产出的文件名保持一致；拆出 goos/goarch 便于
+// 在非 Windows 环境验证 amd64 / arm64 的命名。
+func assetNameFor(goos, goarch string) string {
+	switch goos {
 	case "windows":
-		return "CachePal-windows-" + runtime.GOARCH + ".exe"
+		return "CachePal-windows-" + goarch + ".exe"
 	case "darwin":
-		return "CachePal-darwin-" + runtime.GOARCH + ".zip"
+		return "CachePal-darwin-" + goarch + ".zip"
 	}
 	return ""
 }
@@ -383,17 +397,7 @@ func Install(staged string) error {
 	}
 	switch runtime.GOOS {
 	case "windows":
-		old := self + ".old"
-		os.Remove(old)
-		if err := moveWithRetry(self, old); err != nil {
-			os.Remove(staged)
-			return fmt.Errorf("无法挪开当前程序（可能被杀毒软件或同步盘占用），请稍后重试：%w", err)
-		}
-		if err := os.Rename(staged, self); err != nil {
-			os.Rename(old, self) // 放回原来的程序
-			return fmt.Errorf("无法放入新版本：%w", err)
-		}
-		return nil
+		return installWindows(self, staged)
 	case "darwin":
 		bundle := bundleOf(self)
 		if bundle == "" {
@@ -414,6 +418,24 @@ func Install(staged string) error {
 	}
 	return ErrNotSupported
 }
+
+// installWindows 是 Windows 替换链路的纯文件操作，不含平台判断，
+// 便于在非 Windows 环境对「挪旧 → 放新 → 失败回滚」做单测。
+func installWindows(self, staged string) error {
+	old := self + ".old"
+	os.Remove(old)
+	if err := moveWithRetry(self, old); err != nil {
+		os.Remove(staged)
+		return fmt.Errorf("无法挪开当前程序（可能被杀毒软件或同步盘占用），请稍后重试：%w", err)
+	}
+	if err := os.Rename(staged, self); err != nil {
+		_ = os.Rename(old, self) // 放回原来的程序
+		return fmt.Errorf("无法放入新版本：%w", err)
+	}
+	return nil
+}
+
+func removeOldWindows(self string) { os.Remove(self + ".old") }
 
 // moveWithRetry 重命名文件，被占用时稍后重试几次。
 func moveWithRetry(from, to string) error {
@@ -456,5 +478,5 @@ func RemoveOld() {
 		}
 		return
 	}
-	os.Remove(self + ".old")
+	removeOldWindows(self)
 }

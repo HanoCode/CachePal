@@ -19,8 +19,10 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/HanoCode/CachePal/internal/core/identity"
 	"github.com/HanoCode/CachePal/internal/core/quarantine"
 )
 
@@ -316,6 +318,17 @@ type transcriptStats struct {
 	cwd         string
 }
 
+var transcriptCache = struct {
+	sync.Mutex
+	entries map[string]struct {
+		id    identity.FileIdentity
+		stats transcriptStats
+	}
+}{entries: map[string]struct {
+	id    identity.FileIdentity
+	stats transcriptStats
+}{}}
+
 // scanTranscript 逐行统计消息条数与附件引用数，只解析最外层 type 与 cwd，
 // 不把内容读入内存。附件引用按内容块中 image / document 类型计数（启发式，
 // 仅用于清单展示，不参与任何删除判定）。
@@ -326,6 +339,17 @@ func scanTranscript(path string) transcriptStats {
 		return st
 	}
 	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return st
+	}
+	id := identity.FromInfo(info)
+	transcriptCache.Lock()
+	cached, found := transcriptCache.entries[path]
+	transcriptCache.Unlock()
+	if found && cached.id == id {
+		return cached.stats
+	}
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 0, 1<<20), 64<<20)
 	for sc.Scan() {
@@ -357,6 +381,20 @@ func scanTranscript(path string) transcriptStats {
 		}
 		st.attachments += bytes.Count(line, []byte(`"type":"image"`)) + bytes.Count(line, []byte(`"type":"document"`)) +
 			bytes.Count(line, []byte(`"type":"input_image"`))
+	}
+	if sc.Err() == nil {
+		after, err := f.Stat()
+		if err == nil && identity.FromInfo(after) == id {
+			transcriptCache.Lock()
+			if len(transcriptCache.entries) >= 4096 {
+				clear(transcriptCache.entries)
+			}
+			transcriptCache.entries[path] = struct {
+				id    identity.FileIdentity
+				stats transcriptStats
+			}{id, st}
+			transcriptCache.Unlock()
+		}
 	}
 	return st
 }

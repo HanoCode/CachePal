@@ -29,6 +29,26 @@ func TestInfoName(t *testing.T) {
 }
 
 // TestAgentMatch 验证大小写不敏感精确匹配与空名拒绝。
+// TestPortsByPID 验证 lsof 输出按 PID 聚合、去重并升序。
+func TestPortsByPID(t *testing.T) {
+	out := `COMMAND PID USER FD TYPE DEVICE SIZE/OFF NODE NAME
+ControlCe 646 bws 9u IPv4 0x1 0t0 TCP *:7000 (LISTEN)
+ControlCe 646 bws 10u IPv6 0x2 0t0 TCP *:7000 (LISTEN)
+node 303 bws 20u IPv4 0x3 0t0 TCP 127.0.0.1:5173 (LISTEN)
+node 303 bws 21u IPv4 0x4 0t0 TCP 127.0.0.1:3000 (LISTEN)
+`
+	got := portsByPID([]byte(out))
+	if len(got[646]) != 1 || got[646][0] != 7000 {
+		t.Errorf("IPv4/IPv6 duplicate ports = %v, want [7000]", got[646])
+	}
+	if len(got[303]) != 2 || got[303][0] != 3000 || got[303][1] != 5173 {
+		t.Errorf("node ports = %v, want [3000 5173]", got[303])
+	}
+	if len(got) != 2 {
+		t.Errorf("got %d pid entries, want 2", len(got))
+	}
+}
+
 func TestAgentMatch(t *testing.T) {
 	agents := []string{"claude", "Codex", "ollama"}
 	if !AgentMatch("Claude", agents) {

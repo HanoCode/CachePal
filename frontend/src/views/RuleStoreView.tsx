@@ -5,6 +5,7 @@ import {
   ChevronRight,
   Download,
   FolderOpen,
+  Link2,
   Pencil,
   RefreshCw,
   RotateCcw,
@@ -35,8 +36,10 @@ import { showToast } from "@/stores/toastStore";
 import { formatBytes, formatCount } from "@/lib/format";
 import { Button } from "@/components/Button";
 import { Drawer } from "@/components/Drawer";
+import { ToolPageShell } from "@/components/ToolPageShell";
+import { ToolEmptyState } from "@/components/FileScanIntro";
 import { UnderlineTabs } from "@/components/UnderlineTabs";
-import { Select, TextField } from "@/components/controls";
+import { Select, Switch, TextField } from "@/components/controls";
 import { Modal } from "@/components/Modal";
 
 type StoreTab = "builtin" | "remote";
@@ -80,6 +83,8 @@ export function RuleStoreView() {
   const [remoteBusy, setRemoteBusy] = useState("");
   const [remoteDetail, setRemoteDetail] = useState<RemotePackInfo | null>(null);
   const [uninstallConfirm, setUninstallConfirm] = useState<RemotePackInfo | null>(null);
+  const [storeUrlOpen, setStoreUrlOpen] = useState(false);
+  const [storeUrlDraft, setStoreUrlDraft] = useState("");
   const [detailId, setDetailId] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<RuleDraft | null>(null);
@@ -194,6 +199,14 @@ export function RuleStoreView() {
     if (err) showToast(err, "error");
   };
 
+  /** 行内开关：切换规则是否参与扫描（写/删 ignoredRuleIds，与原设置页同一字段）。 */
+  const toggleRuleIgnored = (id: string, ignored: boolean) => {
+    const next = ignored
+      ? settings.ignoredRuleIds.filter((x) => x !== id)
+      : [...settings.ignoredRuleIds, id];
+    useSettingsStore.getState().update("ignoredRuleIds", next);
+  };
+
   const runPackAction = async (id: string, action: () => Promise<string>, ok: string) => {
     setRemoteBusy(id);
     try {
@@ -224,20 +237,15 @@ export function RuleStoreView() {
   };
 
   return (
-    <div className="mx-auto max-w-[1080px] px-6 py-5">
-      <header className="mb-4 flex items-start justify-between gap-4">
-        <div>
-          <h1 className="text-lg font-semibold">{t("规则商店")}</h1>
-          <p className="mt-1 text-xs text-text-muted">
-            {t("浏览内置规则与本机自定义规则；远程商店将在后续版本开放。")}
-          </p>
-        </div>
-        <Button size="sm" icon={RefreshCw} onClick={() => void load()}>
+    <ToolPageShell
+      title={t("规则商店")}
+      subtitle={t("浏览内置规则与本机自定义规则；远程商店将在后续版本开放。")}
+      actions={
+        <Button size="sm" icon={RefreshCw} onClick={() => (storeTab === "remote" ? void loadRemote(true) : void load())}>
           {t("刷新")}
         </Button>
-      </header>
-
-      <div className="mb-5">
+      }
+      toolbar={
         <UnderlineTabs
           label={t("规则商店分类")}
           value={storeTab}
@@ -247,42 +255,89 @@ export function RuleStoreView() {
             { key: "remote", label: t("远程商店") },
           ]}
         />
-      </div>
-
+      }
+      divided={false}
+      footer={<>
+        <div className="flex min-w-0 items-center gap-3">
+          <span className="text-xs text-text-muted">
+            {storeTab === "remote"
+              ? t("{n} 个规则包 · 已安装 {installed} 个", { n: remotePacks?.length ?? 0, installed: remotePacks?.filter((p) => p.installed).length ?? 0 })
+              : t("共 {total} 条规则 · 当前显示 {shown} 条", { total: rules?.length ?? 0, shown: filtered.length })}
+          </span>
+          {storeTab === "remote" && (
+            <span className="hidden text-xs text-text-muted sm:inline">
+              {t("远程规则只含路径与引导，不会自动执行命令。")}
+            </span>
+          )}
+        </div>
+        <div className="flex items-center gap-3">
+          {storeTab === "builtin" && filtered.length > 0 && (
+            <div className="flex items-center gap-2 text-xs text-text-muted">
+              <label className="flex items-center gap-2">
+                {t("每页")}
+                <Select
+                  value={String(pageSize)}
+                  onChange={(v) => setPageSize(Number(v))}
+                  options={[10, 20, 50, 100].map((n) => ({ value: String(n), label: String(n) }))}
+                  label={t("每页显示数量")}
+                />
+                {t("条")}
+              </label>
+              <div className="flex items-center gap-2">
+                <span className="tabular-nums">{(currentPage - 1) * pageSize + 1}-{Math.min(currentPage * pageSize, filtered.length)} / {filtered.length}</span>
+                <Button variant="ghost" size="sm" icon={ChevronLeft} disabled={currentPage <= 1} onClick={() => setPage(currentPage - 1)} aria-label={t("上一页")} />
+                <span className="tabular-nums">{currentPage} / {totalPages}</span>
+                <Button variant="ghost" size="sm" icon={ChevronRight} disabled={currentPage >= totalPages} onClick={() => setPage(currentPage + 1)} aria-label={t("下一页")} />
+              </div>
+            </div>
+          )}
+          <div className="flex items-center gap-2">
+            <Button size="sm" icon={FolderOpen} onClick={() => void openCustomDir()}>{t("自定义规则目录")}</Button>
+            <Button size="sm" icon={ScrollText} onClick={() => setStatsOpen(true)}>{t("规则命中率")}</Button>
+          </div>
+        </div>
+      </>}
+    >
       {storeTab === "builtin" ? (
         <>
-          <section className="card mb-4 rounded-xl border border-border p-4">
-            <div className="mb-3 flex items-center gap-2 text-sm font-medium">
-              <FolderOpen size={16} className="text-accent" />
-              {t("自定义规则")}
-            </div>
-            <div className="flex items-center gap-2">
-              <code className="min-w-0 flex-1 truncate rounded bg-surface-2 px-2 py-1 font-mono text-2xs text-text-secondary">
-                {settings.customRulesDir}
-              </code>
-              <Button size="sm" icon={FolderOpen} onClick={() => void openCustomDir()}>
-                {t("打开")}
-              </Button>
-            </div>
-            <p className="mt-3 text-xs text-text-muted">
-              {t("把 .toml 规则文件放进目录即可生效；同 ID 的内置规则优先。")}
-            </p>
-          </section>
+          <div className="mb-5 grid grid-cols-2 gap-4">
+            <section className="card h-full rounded-xl border border-border p-4">
+              <div className="mb-3 flex items-center gap-2 text-sm font-medium">
+                <FolderOpen size={16} className="text-accent" />
+                {t("自定义规则")}
+              </div>
+              <div className="flex items-center gap-2">
+                <code className="min-w-0 flex-1 truncate rounded bg-surface-2 px-2 py-1 font-mono text-2xs text-text-secondary">
+                  {settings.customRulesDir}
+                </code>
+                <Button size="sm" icon={FolderOpen} onClick={() => void openCustomDir()}>
+                  {t("打开")}
+                </Button>
+              </div>
+              <p className="mt-3 text-xs text-text-muted">
+                {t("把 .toml 规则文件放进目录即可生效；同 ID 的内置规则优先。")}
+              </p>
+            </section>
 
-          <button
-            type="button"
-            onClick={() => setStatsOpen(true)}
-            aria-label={`${t("规则命中率")} · ${t("查看详情")}`}
-            className="focus-ring interactive mb-5 flex w-full items-center gap-3 rounded-xl border card border-border px-4 py-3 text-left hover:bg-surface-2/40"
-          >
-            <ScrollText size={16} className="shrink-0 text-accent" />
-            <span className="shrink-0 text-sm font-medium">{t("规则命中率")}</span>
-            <span className="min-w-0 flex-1 truncate text-xs text-text-muted">
-              {t("基于 {n} 次 GUI 扫描的本地累计统计", { n: formatCount(stats?.totalScans ?? 0) })}
-            </span>
-            <span className="shrink-0 text-xs text-text-secondary">{t("查看详情")}</span>
-            <ChevronRight size={14} className="shrink-0 text-text-muted" aria-hidden="true" />
-          </button>
+            <button
+              type="button"
+              onClick={() => setStatsOpen(true)}
+              aria-label={`${t("规则命中率")} · ${t("查看详情")}`}
+              className="focus-ring interactive card flex h-full flex-col items-stretch gap-3 rounded-xl border border-border px-4 py-3 text-left hover:bg-surface-2/40"
+            >
+              <span className="flex items-center gap-2 text-sm font-medium">
+                <ScrollText size={16} className="shrink-0 text-accent" />
+                {t("规则命中率")}
+              </span>
+              <span className="min-w-0 flex-1 text-xs text-text-muted">
+                {t("基于 {n} 次 GUI 扫描的本地累计统计", { n: formatCount(stats?.totalScans ?? 0) })}
+              </span>
+              <span className="flex items-center gap-1 text-xs text-text-secondary">
+                {t("查看详情")}
+                <ChevronRight size={14} className="text-text-muted" aria-hidden="true" />
+              </span>
+            </button>
+          </div>
 
           <section className="card overflow-hidden rounded-xl border border-border">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-2.5">
@@ -323,51 +378,45 @@ export function RuleStoreView() {
               <div className="px-4 py-10 text-center text-sm text-text-muted">{t("没有匹配的规则")}</div>
             )}
 
-            {paged.map((r) => (
-              <button
-                key={r.id}
-                type="button"
-                onClick={() => openDetail(r)}
-                aria-label={`${t("查看详情")} ${r.name}`}
-                className="focus-ring interactive flex w-full items-start gap-3 border-b border-border px-4 py-3 text-left last:border-b-0 hover:bg-surface-2/40"
-              >
-                <span className="min-w-0 flex-1">
-                  <span className="flex flex-wrap items-center gap-2">
-                    <span className="truncate text-sm font-medium">{r.name}</span>
-                    <span className="shrink-0 rounded bg-surface-2 px-1.5 py-0.5 text-2xs text-text-muted">
-                      {r.source === "custom" ? t("自定义") : r.source === "pack" ? t("远程包") : t("内置")}
-                      {r.modified ? ` · ${t("已修改")}` : ""}
+            {paged.map((r) => {
+              const ignored = settings.ignoredRuleIds.includes(r.id);
+              return (
+                <div
+                  key={r.id}
+                  className="flex w-full items-center gap-3 border-b border-border px-4 py-3 transition-colors last:border-b-0 hover:bg-surface-2/40"
+                >
+                  <button
+                    type="button"
+                    onClick={() => openDetail(r)}
+                    aria-label={`${t("查看详情")} ${r.name}`}
+                    className="focus-ring interactive flex min-w-0 flex-1 items-start gap-3 text-left"
+                  >
+                    <span className="min-w-0 flex-1">
+                      <span className="flex flex-wrap items-center gap-2">
+                        <span className="truncate text-sm font-medium">{r.name}</span>
+                        {ignored && (
+                          <span className="shrink-0 rounded bg-surface-2 px-1.5 py-0.5 text-2xs text-text-muted">{t("已忽略")}</span>
+                        )}
+                        <span className="shrink-0 rounded bg-surface-2 px-1.5 py-0.5 text-2xs text-text-muted">
+                          {r.source === "custom" ? t("自定义") : r.source === "pack" ? t("远程包") : t("内置")}
+                          {r.modified ? ` · ${t("已修改")}` : ""}
+                        </span>
+                        <span className="shrink-0 rounded bg-surface-2 px-1.5 py-0.5 text-2xs text-text-muted">{r.category}</span>
+                      </span>
+                      <span className="mt-1 block truncate text-xs text-text-secondary">
+                        {r.impact || t("暂无简介")}
+                      </span>
                     </span>
-                  </span>
-                  <span className="mt-1 block truncate text-xs text-text-secondary">
-                    {r.impact || t("暂无简介")}
-                  </span>
-                  <span className="mt-1 block text-2xs text-text-muted">{t("分类")}：{r.category}</span>
-                </span>
-                <ChevronRight size={15} className="mt-1 shrink-0 text-text-muted" aria-hidden="true" />
-              </button>
-            ))}
-
-            {filtered.length > 0 && (
-              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-2.5 text-xs text-text-muted">
-                <label className="flex items-center gap-2">
-                  {t("每页")}
-                  <Select
-                    value={String(pageSize)}
-                    onChange={(v) => setPageSize(Number(v))}
-                    options={[10, 20, 50, 100].map((n) => ({ value: String(n), label: String(n) }))}
-                    label={t("每页显示数量")}
+                  </button>
+                  <Switch
+                    checked={!ignored}
+                    onChange={() => toggleRuleIgnored(r.id, ignored)}
+                    label={`${r.name} ${t("参与扫描")}`}
                   />
-                  {t("条")}
-                </label>
-                <div className="flex items-center gap-2">
-                  <span>{(currentPage - 1) * pageSize + 1}-{Math.min(currentPage * pageSize, filtered.length)} / {filtered.length}</span>
-                  <Button variant="ghost" size="sm" icon={ChevronLeft} disabled={currentPage <= 1} onClick={() => setPage(currentPage - 1)} aria-label={t("上一页")} />
-                  <span>{currentPage} / {totalPages}</span>
-                  <Button variant="ghost" size="sm" icon={ChevronRight} disabled={currentPage >= totalPages} onClick={() => setPage(currentPage + 1)} aria-label={t("下一页")} />
                 </div>
-              </div>
-            )}
+              );
+            })}
+
           </section>
         </>
       ) : (
@@ -379,13 +428,20 @@ export function RuleStoreView() {
               <span className="text-2xs text-text-muted">{remotePacks?.length ?? 0}</span>
             </div>
             <div className="flex flex-wrap items-center gap-2">
+              <Button
+                size="sm"
+                icon={Link2}
+                onClick={() => { setStoreUrlDraft(settings.ruleStoreURL); setStoreUrlOpen(true); }}
+              >
+                {t("清单地址")}
+              </Button>
               <Button size="sm" icon={Upload} onClick={() => void importPack()}>{t("导入本地包")}</Button>
               <Button size="sm" icon={RefreshCw} onClick={() => void loadRemote(true)}>{t("刷新")}</Button>
             </div>
           </div>
           {!settings.ruleStoreURL && (
             <p className="border-b border-border bg-surface-2/40 px-4 py-2.5 text-xs text-text-muted">
-              {t("未设置规则清单地址，当前显示本地缓存或内置清单。可在设置 → 高级中配置。")}
+              {t("未设置规则清单地址，当前显示本地缓存或内置清单。点击右上角「清单地址」可快速设置。")}
             </p>
           )}
           {remoteError && <div className="px-4 py-3 text-xs text-destructive">{t("加载失败")}：{remoteError}</div>}
@@ -393,7 +449,32 @@ export function RuleStoreView() {
             <div className="px-4 py-8 text-center text-xs text-text-muted">{t("加载中…")}</div>
           )}
           {!remoteError && remotePacks?.length === 0 && (
-            <div className="px-4 py-10 text-center text-sm text-text-muted">{t("暂无远程规则包")}</div>
+            <ToolEmptyState
+              kind="tool"
+              title={t("暂无远程规则包")}
+              description={
+                settings.ruleStoreURL
+                  ? t("清单里还没有规则包，可刷新重试，或先导入本地规则包。")
+                  : t("未设置规则清单地址，设置后可拉取远程规则包；也可以先导入本地规则包。")
+              }
+              action={
+                <>
+                  {!settings.ruleStoreURL && (
+                    <Button
+                      variant="primary"
+                      icon={Link2}
+                      onClick={() => { setStoreUrlDraft(settings.ruleStoreURL); setStoreUrlOpen(true); }}
+                    >
+                      {t("设置清单地址")}
+                    </Button>
+                  )}
+                  <Button variant={!settings.ruleStoreURL ? "secondary" : "primary"} icon={RefreshCw} onClick={() => void loadRemote(true)}>
+                    {t("刷新")}
+                  </Button>
+                  <Button variant="secondary" icon={Upload} onClick={() => void importPack()}>{t("导入本地包")}</Button>
+                </>
+              }
+            />
           )}
           {remotePacks?.map((p) => (
             <button
@@ -426,12 +507,14 @@ export function RuleStoreView() {
         </section>
       )}
 
-      <Drawer
+      <Modal
         open={statsOpen}
         onClose={() => setStatsOpen(false)}
-        title={t("规则命中率")}
+        label={t("规则命中率")}
+        width={520}
       >
         <div className="space-y-4">
+          <h2 className="text-sm font-semibold">{t("规则命中率")}</h2>
           <p className="text-xs leading-relaxed text-text-secondary">
             {t("基于 {n} 次 GUI 扫描的本地累计统计。命中 = 规则实际量到内容，不受临时尺寸筛选影响；CLI / MCP 的临时扫描不计入分母。", { n: formatCount(stats?.totalScans ?? 0) })}
           </p>
@@ -455,14 +538,50 @@ export function RuleStoreView() {
             <p className="text-xs text-text-muted">{t("还没有可统计的扫描命中，先运行一次扫描。")}</p>
           )}
         </div>
-      </Drawer>
+      </Modal>
+
+      <Modal
+        open={storeUrlOpen}
+        onClose={() => setStoreUrlOpen(false)}
+        label={t("设置规则清单地址")}
+        width={520}
+      >
+        <div className="space-y-4">
+          <h2 className="text-sm font-semibold">{t("设置规则清单地址")}</h2>
+          <TextField
+            value={storeUrlDraft}
+            onChange={setStoreUrlDraft}
+            label={t("规则清单地址")}
+            placeholder="https://example.com/rules/registry.json"
+            className="w-full"
+          />
+          <p className="text-xs text-text-muted">
+            {t("填入 registry.json 的 http(s) 地址；留空时使用本地缓存或内置空清单。")}
+          </p>
+          <div className="flex justify-end gap-2">
+            <Button size="sm" onClick={() => setStoreUrlOpen(false)}>{t("取消")}</Button>
+            <Button
+              size="sm"
+              variant="primary"
+              icon={Save}
+              onClick={() => {
+                useSettingsStore.getState().update("ruleStoreURL", storeUrlDraft.trim());
+                setStoreUrlOpen(false);
+                showToast(t("规则清单地址已保存"));
+                void loadRemote(true);
+              }}
+            >
+              {t("保存")}
+            </Button>
+          </div>
+        </div>
+      </Modal>
 
       <Drawer
         open={detail !== null}
         onClose={() => { setDetailId(null); setEditing(false); }}
         title={t("规则详情")}
-      >
-        {detail && (
+      >        {detail && (
           <div className="space-y-5">
             <div>
               <div className="flex flex-wrap items-center gap-2">
@@ -486,6 +605,16 @@ export function RuleStoreView() {
               <h3 className="mb-2 text-xs font-medium text-text-muted">{t("基本信息")}</h3>
               <dl className="space-y-2 text-xs">
                 <div className="flex justify-between gap-3"><dt className="text-text-muted">ID</dt><dd className="break-all text-right font-mono text-text-secondary">{detail.id}</dd></div>
+                <div className="flex items-center justify-between gap-3">
+                  <dt className="text-text-muted">{t("参与扫描")}</dt>
+                  <dd>
+                    <Switch
+                      checked={!settings.ignoredRuleIds.includes(detail.id)}
+                      onChange={() => toggleRuleIgnored(detail.id, settings.ignoredRuleIds.includes(detail.id))}
+                      label={`${detail.name} ${t("参与扫描")}`}
+                    />
+                  </dd>
+                </div>
                 <div className="flex justify-between gap-3"><dt className="text-text-muted">{t("分类")}</dt><dd className="text-text-secondary">{detail.category}</dd></div>
                 <div className="flex justify-between gap-3"><dt className="text-text-muted">{t("风险")}</dt><dd className="text-text-secondary">{riskLabel(detail.risk)}</dd></div>
                 <div className="flex justify-between gap-3"><dt className="text-text-muted">{t("命中")}</dt><dd className="text-text-secondary">{detailStat ? `${detailStat.hits}/${detailStat.scans} · ${Math.round(detailStat.hitRate * 100)}% · ${formatBytes(detailStat.lastBytes)}` : t("暂无统计")}</dd></div>
@@ -681,6 +810,6 @@ export function RuleStoreView() {
           </div>
         </div>
       </Modal>
-    </div>
+    </ToolPageShell>
   );
 }

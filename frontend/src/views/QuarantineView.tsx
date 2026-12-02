@@ -144,18 +144,23 @@ export function QuarantineView() {
     });
   };
 
-  const toggleGroup = (groupId: string, ids: string[]) => {
+  /** 展开 / 折叠只改展开态，不碰勾选。 */
+  const toggleExpanded = (groupId: string) => {
     setExpanded((prev) => {
       const next = new Set(prev);
       if (next.has(groupId)) next.delete(groupId);
       else next.add(groupId);
       return next;
     });
-    // 组级勾选 = 展开该组的全部会话；二次点击不取消单选，避免误操作。
+  };
+
+  /** 组级勾选 = 全选 / 取消该组全部会话；部分选中时先补全选。 */
+  const toggleGroupSelection = (ids: string[]) => {
     setSelected((prev) => {
       const next = new Set(prev);
-      const allIn = ids.every((id) => next.has(id));
-      if (!allIn) ids.forEach((id) => next.add(id));
+      const allIn = ids.length > 0 && ids.every((id) => next.has(id));
+      if (allIn) ids.forEach((id) => next.delete(id));
+      else ids.forEach((id) => next.add(id));
       return next;
     });
   };
@@ -330,7 +335,8 @@ export function QuarantineView() {
                     key={g.groupId}
                     group={g}
                     expanded={expanded.has(g.groupId)}
-                    onToggle={() => toggleGroup(g.groupId, g.sessionIds ?? [])}
+                    onToggleExpand={() => toggleExpanded(g.groupId)}
+                    onToggleSelect={() => toggleGroupSelection(g.sessionIds ?? [])}
                     sessions={visibleSessions.filter((s) => (g.sessionIds ?? []).includes(s.id))}
                     selected={selected}
                     onSelect={toggleSelect}
@@ -517,7 +523,8 @@ function EntryRow({ entry, tt, actions }: { entry: Entry; tt: (k: string, p?: Re
 function GroupRow({
   group,
   expanded,
-  onToggle,
+  onToggleExpand,
+  onToggleSelect,
   sessions,
   selected,
   onSelect,
@@ -525,7 +532,8 @@ function GroupRow({
 }: {
   group: QuarantineGroupDTO;
   expanded: boolean;
-  onToggle: () => void;
+  onToggleExpand: () => void;
+  onToggleSelect: () => void;
   sessions: QuarantineSessionDTO[];
   selected: Set<string>;
   onSelect: (id: string) => void;
@@ -540,13 +548,13 @@ function GroupRow({
         onClick={(e) => {
           // 复选框 / 展开按钮各自处理，避免一次点击触发两次 toggle。
           if ((e.target as HTMLElement).closest("input, button")) return;
-          onToggle();
+          onToggleExpand();
         }}
       >
         <button
           className="flex shrink-0 items-center text-text-muted hover:text-text"
           aria-expanded={expanded}
-          onClick={onToggle}
+          onClick={onToggleExpand}
           title={tt("展开会话")}
         >
           {expanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
@@ -556,7 +564,7 @@ function GroupRow({
           className="shrink-0"
           aria-label={tt("全选该组会话")}
           checked={allSelected}
-          onChange={onToggle}
+          onChange={onToggleSelect}
         />
         <div className="min-w-0 flex-1">
           <div className="truncate text-sm font-medium">{agentLabel(group.agent)} · {group.projectPath || tt("未标注项目")}</div>

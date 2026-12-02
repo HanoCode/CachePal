@@ -1,0 +1,228 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { FileArchive, FolderSearch, Loader2, RefreshCw, Trash2, Undo2 } from "lucide-react";
+import {
+  InstallerService,
+} from "../../bindings/github.com/HanoCode/CachePal/internal/services";
+import { Button } from "@/components/Button";
+import { Drawer } from "@/components/Drawer";
+import { OperationResultDetails, type OperationResultEntry } from "@/components/OperationResultDetails";
+import { SizeText } from "@/components/SizeText";
+import { ToolPageShell, toolRowClass, toolStatusClass } from "@/components/ToolPageShell";
+import { formatBytes } from "@/lib/format";
+import { useT } from "@/lib/i18n";
+
+interface CleanItem {
+  path: string;
+  name: string;
+  status: string;
+  note?: string;
+}
+
+interface FileCleanResultDTO {
+  taskId: string;
+  deletedCount: number;
+  skippedCount: number;
+  failedCount: number;
+  reclaimed: number;
+  undoable: boolean;
+  items: CleanItem[];
+}
+
+interface InstallerItem {
+  name: string;
+  path: string;
+  size: number;
+  modified: string;
+  source: string;
+  kind: string;
+}
+
+interface InstallerResult {
+  taskId: string;
+  roots: string[];
+  items: InstallerItem[];
+  totalBytes: number;
+  scannedAt: string;
+  errors?: string[] | null;
+}
+
+/** 安装包清理：只读扫描下载/桌面等位置；删除经回收站，可撤销。 */
+export function InstallerView() {
+  const t = useT();
+  const [result, setResult] = useState<InstallerResult | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [checked, setChecked] = useState<Set<string>>(new Set());
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [cleaning, setCleaning] = useState(false);
+  const [lastResult, setLastResult] = useState<FileCleanResultDTO | null>(null);
+  const [undone, setUndone] = useState(false);
+  const [error, setError] = useState("");
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const roots: string[] = (await InstallerService.DefaultRoots()) ?? [];
+      const dto = (await InstallerService.Scan(roots)) as unknown as InstallerResult;
+      setResult(dto);
+      setChecked(new Set());
+      setLastResult(null);
+      setUndone(false);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const addRoot = useCallback(async () => {
+    const path = await InstallerService.SelectFolder();
+    if (!path || !result) return;
+    const dto = (await InstallerService.Scan([...(result.roots ?? []), path])) as unknown as InstallerResult;
+    setResult(dto);
+    setChecked(new Set());
+  }, [result]);
+
+  const runClean = useCallback(async () => {
+    if (!result) return;
+    setCleaning(true);
+    try {
+      const out = (await InstallerService.Delete(result.taskId, [...checked])) as unknown as FileCleanResultDTO;
+      setLastResult(out);
+      setUndone(false);
+      setConfirmOpen(false);
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setCleaning(false);
+    }
+  }, [result, checked, load]);
+
+  const runUndo = useCallback(async () => {
+    if (!lastResult) return;
+    const ok = await InstallerService.Undo(lastResult.taskId);
+    setUndone(ok);
+    if (ok) await load();
+  }, [lastResult, load]);
+
+  const items = result?.items ?? [];
+  const total = items.reduce((n, it) => n + it.size, 0);
+  const checkedBytes = useMemo(
+    () => items.filter((it) => checked.has(it.path)).reduce((n, it) => n + it.size, 0),
+    [items, checked],
+  );
+
+  const entries: OperationResultEntry[] = (lastResult?.items ?? []).map((it) => ({
+    label: it.name || it.path,
+    status: it.status as OperationResultEntry["status"],
+    note: it.note,
+  }));
+
+  return (
+    <>
+      <ToolPageShell
+        title={t("安装包清理")}
+        subtitle={t("扫描下载目录等位置中的安装包，勾选后经系统回收站删除，可撤销。")}
+        actions={
+          <>
+            <Button variant="ghost" icon={FolderSearch} onClick={() => void addRoot()}>{t("添加目录")}</Button>
+            <Button variant="secondary" icon={RefreshCw} spinning={loading} onClick={() => void load()}>{t("重新扫描")}</Button>
+          </>
+        }
+        toolbar={
+          <>
+            <span className="text-xs text-text-secondary">{t("发现 {n} 个安装包", { n: items.length })}</span>
+            <span className="text-xs text-text-muted">·</span>
+            <SizeText bytes={total} />
+            <span className="ml-auto flex items-center gap-2">
+              <span className="text-xs text-text-secondary">{t("已选 {n} 项", { n: checked.size })}</span>
+              <SizeText bytes={checkedBytes} />
+              <Button variant="primary" size="sm" icon={Trash2} disabled={checked.size === 0} onClick={() => setConfirmOpen(true)}>
+                {t("清理选中")}
+              </Button>
+            </span>
+          </>
+        }
+        footer={
+          <>
+            <div className="text-xs text-text-muted">
+              {lastResult
+                ? undone
+                  ? t("已撤销，文件已从回收站还原")
+                  : t("已移入回收站 {n} 项 · {s}", { n: lastResult.deletedCount, s: formatBytes(lastResult.reclaimed) })
+                : t("安装包删除后如需重装需重新下载；全部经回收站，可撤销。")}
+            </div>
+            {lastResult?.undoable && !undone && (
+              <Button variant="secondary" icon={Undo2} onClick={() => void runUndo()}>{t("撤销上次清理")}</Button>
+            )}
+          </>
+        }
+      >
+        {error && <div className="px-5 py-3 text-sm text-destructive">{error}</div>}
+        {loading && items.length === 0 ? (
+          <div className="flex items-center gap-2 px-5 py-16 text-sm text-text-muted">
+            <Loader2 size={16} className="animate-spin" />{t("正在扫描安装包…")}
+          </div>
+        ) : items.length === 0 ? (
+          <div className="px-5 py-16 text-center text-sm text-text-muted">
+            <FileArchive size={24} className="mx-auto mb-3" />
+            {t("未发现可清理的安装包")}
+            <p className="mt-2 text-xs">{t("Windows 仅列出 14 天以上未变动的 MSI；macOS 列出 DMG / PKG / ISO / XIP 等。")}</p>
+          </div>
+        ) : (
+          items.map((it) => (
+            <label key={it.path} className={toolRowClass}>
+              <input
+                type="checkbox"
+                className="mt-1 size-4 shrink-0"
+                checked={checked.has(it.path)}
+                onChange={(e) => {
+                  setChecked((prev) => {
+                    const next = new Set(prev);
+                    if (e.target.checked) next.add(it.path);
+                    else next.delete(it.path);
+                    return next;
+                  });
+                }}
+              />
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-sm font-medium">{it.name}</div>
+                <div className="truncate text-xs text-text-muted" title={it.path}>{it.path}</div>
+              </div>
+              <span className={toolStatusClass(true)}>{it.source} · {it.kind.toUpperCase()}</span>
+              <SizeText bytes={it.size} />
+            </label>
+          ))
+        )}
+      </ToolPageShell>
+
+      <Drawer open={confirmOpen} onClose={() => setConfirmOpen(false)} title={t("确认清理安装包")}>
+        <div className="space-y-4 px-5 py-4">
+          <p className="text-sm text-text-secondary">
+            {t("选中的 {n} 个安装包将移入系统回收站，可随时还原。", { n: checked.size })}
+          </p>
+          <div className="rounded-lg bg-surface-2 px-3 py-2 text-sm">
+            <SizeText bytes={checkedBytes} />
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => setConfirmOpen(false)}>{t("取消")}</Button>
+            <Button variant="danger" icon={cleaning ? Loader2 : Trash2} spinning={cleaning} disabled={cleaning} onClick={() => void runClean()}>
+              {t("确认清理")}
+            </Button>
+          </div>
+        </div>
+      </Drawer>
+
+      <Drawer open={lastResult !== null} onClose={() => setLastResult(null)} title={t("清理结果")}>
+        <div className="px-5 py-4">
+          <OperationResultDetails entries={entries} />
+        </div>
+      </Drawer>
+    </>
+  );
+}

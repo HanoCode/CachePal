@@ -22,6 +22,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/HanoCode/CachePal/internal/core/identity"
 )
 
 // SchemaVersion 是结果与快照的持久化格式版本；不匹配时整体作废。
@@ -70,12 +72,13 @@ func (c Coverage) Total() int64 {
 
 // EntryInfo 是当前目录下一条可见条目（文件或目录）。
 type EntryInfo struct {
-	Name       string `json:"name"`
-	Path       string `json:"path"`
-	Bytes      int64  `json:"bytes"`
-	FileCount  int64  `json:"fileCount"`
-	IsDir      bool   `json:"isDir"`
-	ModifiedAt int64  `json:"modifiedAt"` // unix 毫秒
+	Name       string                `json:"name"`
+	Path       string                `json:"path"`
+	Bytes      int64                 `json:"bytes"`
+	FileCount  int64                 `json:"fileCount"`
+	IsDir      bool                  `json:"isDir"`
+	Identity   identity.FileIdentity `json:"-"`
+	ModifiedAt int64                 `json:"modifiedAt"` // unix 毫秒
 }
 
 // DirNode 是图表用的层级树节点（有界投影）。
@@ -89,9 +92,10 @@ type DirNode struct {
 
 // DirRecord 是快照用的一条目录聚合（仅目录，文件级不入快照）。
 type DirRecord struct {
-	Path      string `json:"path"`
-	Bytes     int64  `json:"bytes"`
-	FileCount int64  `json:"fileCount"`
+	Identity  identity.FileIdentity `json:"-"`
+	Path      string                `json:"path"`
+	Bytes     int64                 `json:"bytes"`
+	FileCount int64                 `json:"fileCount"`
 }
 
 // Result 是一次扫描的完整结果。Entries 是根目录直接子条目的完整列表
@@ -134,6 +138,7 @@ type Scanner struct {
 
 // dirState 是一个目录的聚合。字段全部在 mu 内读写（worker 折叠会并发写父聚合）。
 type dirState struct {
+	identity  identity.FileIdentity
 	bytes     int64
 	files     int64
 	modTime   int64 // unix 毫秒
@@ -303,7 +308,7 @@ func (r *scanRun) dirRecords() []DirRecord {
 			break
 		}
 		st := r.dirstate[p]
-		out = append(out, DirRecord{Path: p, Bytes: st.bytes, FileCount: st.files})
+		out = append(out, DirRecord{Path: p, Bytes: st.bytes, FileCount: st.files, Identity: st.identity})
 	}
 	return out
 }
@@ -353,6 +358,7 @@ func (r *scanRun) process(t *dirTask) {
 	if fi, err := os.Lstat(t.path); err == nil {
 		r.mu.Lock()
 		st.modTime = fi.ModTime().UnixMilli()
+		st.identity = identity.FromInfo(fi)
 		r.mu.Unlock()
 	}
 
@@ -441,7 +447,7 @@ func (r *scanRun) process(t *dirTask) {
 		if t.isRoot {
 			r.rootEnts = append(r.rootEnts, EntryInfo{
 				Name: ent.Name(), Path: path, Bytes: bytes, FileCount: 1,
-				ModifiedAt: info.ModTime().UnixMilli(),
+				ModifiedAt: info.ModTime().UnixMilli(), Identity: identity.FromInfo(info),
 			})
 		}
 		r.mu.Unlock()
@@ -497,7 +503,7 @@ func (r *scanRun) finishTask(t *dirTask) {
 			r.rootEnts = append(r.rootEnts, EntryInfo{
 				Name: filepath.Base(kid.path), Path: kid.path,
 				Bytes: kid.st.bytes, FileCount: kid.st.files,
-				ModifiedAt: kid.st.modTime, IsDir: true,
+				ModifiedAt: kid.st.modTime, IsDir: true, Identity: kid.st.identity,
 			})
 		}
 		r.mu.Unlock()

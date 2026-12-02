@@ -55,6 +55,18 @@ export function RegistryView() {
 
   const entries = scan?.entries ?? [];
   const selectedEntries = entries.filter((e) => selected.has(e.name));
+  const allSelected = entries.length > 0 && entries.every((e) => selected.has(e.name));
+
+  const toggleAll = () => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      for (const e of entries) {
+        if (allSelected) next.delete(e.name);
+        else next.add(e.name);
+      }
+      return next;
+    });
+  };
 
   const runDelete = useCallback(async () => {
     setDeleting(true);
@@ -109,7 +121,12 @@ export function RegistryView() {
       bodyClassName={!loading && entries.length === 0 ? "flex flex-col" : ""}
       footer={<>
         <span className="text-xs text-text-muted">{tt("已选")} {selected.size} / {entries.length} {tt("条残留")}</span>
-        <Button variant="primary" icon={Trash2} disabled={selected.size === 0 || deleting} onClick={() => setConfirmOpen(true)}>{tt("清理（{n}）", { n: selected.size })}</Button>
+        <div className="flex items-center gap-2">
+          <Button variant="ghost" size="sm" disabled={entries.length === 0} onClick={toggleAll}>
+            {allSelected ? tt("取消全选") : tt("全选")}
+          </Button>
+          <Button variant="primary" icon={Trash2} disabled={selected.size === 0 || deleting} onClick={() => setConfirmOpen(true)}>{tt("清理（{n}）", { n: selected.size })}</Button>
+        </div>
       </>}
     >
       {loading && <ScanState title={tt("正在扫描注册表残留")} description={tt("只检查文件关联，不读取注册表其他内容")} rows={6} />}

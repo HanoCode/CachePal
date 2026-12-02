@@ -1,7 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { VirtualList } from "@/components/VirtualList";
+import { useShallow } from "zustand/react/shallow";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   ArrowLeft,
   ArrowRight,
+  Check,
   ChevronsRight,
   Folder,
   FolderOpen,
@@ -69,12 +73,15 @@ function crumbsOf(root: string, current: string): { name: string; path: string }
 export function DiskAnalysisView() {
   const t = useT();
   const showToast = useToastStore((s) => s.show);
-  const store = useDiskAnalysisStore();
+  const store = useDiskAnalysisStore(useShallow((s) => ({ canGoBack: s.canGoBack, canGoForward: s.canGoForward, deleteEntries: s.deleteEntries, drillDown: s.drillDown, error: s.error, goBack: s.goBack, goForward: s.goForward, goHome: s.goHome, lastDeleteTaskId: s.lastDeleteTaskId, loadSnapshots: s.loadSnapshots, navigate: s.navigate, phase: s.phase, result: s.result, root: s.root, scope: s.scope, setScope: s.setScope, setTab: s.setTab, startScan: s.startScan, tab: s.tab, undoDelete: s.undoDelete })));
   const settingsDiskEnabled = useSettingsStore((s) => s.settings.sysmaintDisk === true);
 
   const [volumes, setVolumes] = useState<DiskVolume[]>([]);
   const [folders, setFolders] = useState<DiskFolders | null>(null);
   const [scopeOpen, setScopeOpen] = useState(false);
+  const scopeBtnRef = useRef<HTMLButtonElement>(null);
+  const scopeListRef = useRef<HTMLDivElement>(null);
+  const [scopePos, setScopePos] = useState<{ top: number; left: number; width: number } | null>(null);
   const [scanMode, setScanMode] = useState<FileScanMode>("standard");
   const [customDialogOpen, setCustomDialogOpen] = useState(false);
   const [depth, setDepth] = useState(4);
@@ -85,6 +92,54 @@ export function DiskAnalysisView() {
 
   const treemapRef = useRef<HTMLDivElement | null>(null);
   const [viewport, setViewport] = useState({ width: 0, height: 0 });
+
+  // 范围弹层与 Select 共用同一套定位/关闭逻辑：Portal 挂 body，避免被父容器裁切。
+  const repositionScope = useCallback(() => {
+    const btn = scopeBtnRef.current;
+    const list = scopeListRef.current;
+    if (!btn || !list) return;
+    const r = btn.getBoundingClientRect();
+    const gap = 4;
+    const margin = 8;
+    const h = list.offsetHeight;
+    const width = Math.max(r.width, list.offsetWidth);
+    const top = r.bottom + gap + h + margin <= window.innerHeight
+      ? r.bottom + gap
+      : Math.max(margin, r.top - gap - h);
+    const left = Math.max(margin, Math.min(r.right - width, window.innerWidth - width - margin));
+    setScopePos({ top, left, width });
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!scopeOpen) {
+      setScopePos(null);
+      return;
+    }
+    repositionScope();
+    window.addEventListener("resize", repositionScope);
+    window.addEventListener("scroll", repositionScope, true);
+    return () => {
+      window.removeEventListener("resize", repositionScope);
+      window.removeEventListener("scroll", repositionScope, true);
+    };
+  }, [scopeOpen, repositionScope]);
+
+  useEffect(() => {
+    if (!scopeOpen) return;
+    const onDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (!scopeBtnRef.current?.contains(target) && !scopeListRef.current?.contains(target)) setScopeOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setScopeOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [scopeOpen]);
 
   // 订阅后端扫描事件（一次）。
   useEffect(() => subscribeDiskEvents(), []);
@@ -233,14 +288,21 @@ export function DiskAnalysisView() {
       actions={
         <div className="flex items-center gap-2">
           {/* 范围选择：卷 / 标准文件夹 / 最近分析 / 自选文件夹。 */}
-          <div className="relative">
-            <Button variant="secondary" icon={HardDrive} onClick={() => setScopeOpen((v) => !v)}>
-              <span className="max-w-56 truncate">{scopeLabel}</span>
-            </Button>
-            {scopeOpen && (
+          <Button ref={scopeBtnRef} variant="secondary" icon={HardDrive} onClick={() => setScopeOpen((v) => !v)} aria-haspopup="menu" aria-expanded={scopeOpen}>
+            <span className="max-w-56 truncate">{scopeLabel}</span>
+          </Button>
+          {scopeOpen &&
+            createPortal(
               <div
-                className="surface absolute right-0 z-30 mt-1 max-h-96 w-72 overflow-auto rounded-xl p-1.5 shadow-lg"
+                ref={scopeListRef}
                 role="menu"
+                className="dialog-surface fixed z-[60] max-h-96 overflow-auto rounded-lg border border-border bg-surface p-1"
+                style={{
+                  boxShadow: "var(--shadow-pop)",
+                  top: scopePos?.top ?? -9999,
+                  left: scopePos?.left ?? -9999,
+                  width: scopePos?.width ?? 288,
+                }}
               >
                 <ScopeSection label={t("磁盘")}>
                   {volumes.map((v) => (
@@ -303,9 +365,9 @@ export function DiskAnalysisView() {
                     }}
                   />
                 </ScopeSection>
-              </div>
+              </div>,
+              document.body
             )}
-          </div>
           {store.phase === "done" ? (
             <Button variant="primary" icon={RefreshCw} onClick={() => startScan(result?.root ?? store.scope)}>
               {t("重新分析")}
@@ -408,7 +470,7 @@ export function DiskAnalysisView() {
 
           {/* 双栏：左条目列表 + 右 treemap。 */}
           <div className="grid min-h-0 flex-1 grid-cols-[minmax(340px,2fr)_minmax(280px,3fr)] gap-3">
-            <section className="surface flex min-h-0 flex-col overflow-hidden rounded-xl" aria-label={t("条目列表")}>
+            <section className="flex min-h-0 flex-col overflow-hidden rounded-xl border border-border bg-surface" aria-label={t("条目列表")}>
               <header className="flex items-center gap-2 border-b border-border px-3 py-2 text-xs text-text-muted">
                 <span className="flex-1">{t("名称")}</span>
                 <span className="w-20 text-right">{t("大小")}</span>
@@ -451,7 +513,7 @@ export function DiskAnalysisView() {
               </div>
             </section>
 
-            <section ref={treemapRef} className="surface relative min-h-0 overflow-hidden rounded-xl" aria-label={t("空间分布图")}>
+            <section ref={treemapRef} className="relative min-h-0 overflow-hidden rounded-xl border border-border bg-surface" aria-label={t("空间分布图")}>
               {tiles.length === 0 && <div className="flex h-full items-center justify-center text-sm text-text-muted">{t("暂无可显示的数据")}</div>}
               {tiles.map((tile) => (
                 <TreemapTileView key={tile.key} tile={tile} onDrill={(p) => void store.drillDown(p)} onRemainder={(sel) => void openRemainder(sel)} />
@@ -496,7 +558,7 @@ export function DiskAnalysisView() {
         <div className="flex flex-col gap-3">
           <h2 className="text-lg font-semibold">{t("其他条目")}</h2>
           <div className="max-h-96 overflow-auto">
-            {remainder?.page.map((e) => (
+            <VirtualList items={remainder?.page ?? []} itemKey={(e) => e.path} label={t("其他条目")} estimateSize={48} maxHeight={384} renderItem={(e) => (
               <EntryRow
                 key={e.path}
                 entry={e}
@@ -512,7 +574,7 @@ export function DiskAnalysisView() {
                   setConfirmTrash(e);
                 }}
               />
-            ))}
+            )} />
             {remainder && remainder.page.length === 0 && <p className="py-6 text-center text-sm text-text-muted">{t("没有更多条目")}</p>}
           </div>
           <div className="flex items-center justify-between">
@@ -600,7 +662,7 @@ function ScanOverlay({ onCancel }: { onCancel: () => void }) {
 function ChangesTab() {
   const t = useT();
   const showToast = useToastStore((s) => s.show);
-  const { snapshots, snapshotsRoot, diff, diffLoading, scope } = useDiskAnalysisStore();
+  const { snapshots, snapshotsRoot, diff, diffLoading, scope } = useDiskAnalysisStore(useShallow((s) => ({ snapshots: s.snapshots, snapshotsRoot: s.snapshotsRoot, diff: s.diff, diffLoading: s.diffLoading, scope: s.scope })));
   const compareSnapshots = useDiskAnalysisStore((s) => s.compareSnapshots);
   const [picked, setPicked] = useState<string[]>([]);
 
@@ -645,7 +707,7 @@ function ChangesTab() {
           </Button>
         </div>
         {diff.truncated && <p className="text-xs text-text-muted">{t("快照超出目录记录上限，对比结果不完整")}</p>}
-        <div className="surface overflow-hidden rounded-xl">
+        <div className="overflow-hidden rounded-xl border border-border bg-surface">
           <header className="flex items-center gap-2 border-b border-border px-3 py-2 text-xs text-text-muted">
             <span className="flex-1">{t("目录")}</span>
             <span className="w-24 text-right">{t("变化量")}</span>
@@ -688,7 +750,7 @@ function ChangesTab() {
       <p className="text-sm text-text-secondary">
         {t("勾选两份快照进行对比（基线 → 当前）")} · {scope}
       </p>
-      <div className="surface overflow-hidden rounded-xl">
+      <div className="overflow-hidden rounded-xl border border-border bg-surface">
         <header className="flex items-center gap-2 border-b border-border px-3 py-2 text-xs text-text-muted">
           <span className="w-8" />
           <span className="flex-1">{t("分析时间")}</span>
@@ -769,6 +831,7 @@ function ScopeItem({ label, hint, active, onClick }: { label: string; hint?: str
     >
       <span className="min-w-0 flex-1 truncate">{label}</span>
       {hint && <span className="max-w-28 truncate text-xs text-text-muted" title={hint}>{hint}</span>}
+      {active && <Check size={14} className="shrink-0 text-accent" />}
     </button>
   );
 }

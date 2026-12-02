@@ -183,6 +183,19 @@ var smartBaseline = map[string]bool{
 	"text.disable-period-substitution":       true,
 	"text.disable-smart-dashes":              true,
 	"text.disable-smart-quotes":              true,
+	// Windows 智能推荐基线：仅 HKCU 可逆的 Standard 项；高风险与需谨慎项
+	// 不自动选入，聚焦方案仍按 Category 选入（与 macOS 目录同一套语义）。
+	"win.explorer.show-file-extensions":        true,
+	"win.explorer.show-hidden-files":           true,
+	"win.explorer.show-full-path-in-title":     true,
+	"win.explorer.expand-to-current-folder":    true,
+	"win.taskbar.disable-animations":           true,
+	"win.taskbar.disable-app-launch-tracking":  true,
+	"win.visual.disable-transparency":          true,
+	"win.visual.disable-window-animations":     true,
+	"win.privacy.disable-advertising-id":       true,
+	"win.privacy.disable-tailored-experiences": true,
+	"win.power.require-password-on-wake":       true,
 }
 
 // focusedExtras 是聚焦方案在分类之外额外包含的跨类设置（对齐参考实现 FOCUSED_EXTRAS）。

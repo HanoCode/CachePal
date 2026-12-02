@@ -48,6 +48,12 @@
     --shadow-card-hover: 0 8px 24px rgba(0, 0, 0, 0.07), 0 16px 40px rgba(0, 0, 0, 0.05);
     --shadow-pop: 0 25px 50px -12px rgba(0, 0, 0, 0.25);
 
+    /* 输入框聚焦光晕：柔和暖色 halo，替代硬 outline。复用 aurora 色，随主题自适应。 */
+    --input-glow:
+        0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent),
+        0 0 12px 2px color-mix(in srgb, var(--bg-glow-a) 75%, transparent),
+        0 0 24px 6px color-mix(in srgb, var(--bg-glow-b) 55%, transparent);
+
     /* ── Motion — single source of truth for interaction feedback ──────────
        Rule: hover only changes color/shadow; active only applies a brief scale.
        No hover translation or icon rotation anywhere in the app. */

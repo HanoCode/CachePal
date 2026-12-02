@@ -23,6 +23,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/HanoCode/CachePal/internal/core/identity"
 	"github.com/HanoCode/CachePal/internal/core/sysmaint/uninstall"
 )
 
@@ -441,15 +442,45 @@ func auPlistValues(data []byte) map[string]string {
 	}
 }
 
-func auReadAppBundle(ctx context.Context, path string) (auAppBundle, bool) {
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "/usr/bin/plutil", "-convert", "xml1", "-o", "-", filepath.Join(path, "Contents", "Info.plist"))
-	out, err := cmd.Output()
-	if err != nil || ctx.Err() != nil {
-		return auAppBundle{}, false
+var auPlistCache = struct {
+	sync.Mutex
+	items map[string]struct {
+		id     identity.FileIdentity
+		values map[string]string
 	}
-	m := auPlistValues(out)
+}{items: map[string]struct {
+	id     identity.FileIdentity
+	values map[string]string
+}{}}
+
+func auReadAppBundle(ctx context.Context, path string) (auAppBundle, bool) {
+	plistPath := filepath.Join(path, "Contents", "Info.plist")
+	id := identity.Capture(plistPath)
+	auPlistCache.Lock()
+	cached, found := auPlistCache.items[plistPath]
+	auPlistCache.Unlock()
+	m := cached.values
+	if !found || id.IsZero() || cached.id != id {
+		ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		out, err := exec.CommandContext(ctx, "/usr/bin/plutil", "-convert", "xml1", "-o", "-", plistPath).Output()
+		if err != nil || ctx.Err() != nil {
+			return auAppBundle{}, false
+		}
+		m = auPlistValues(out)
+		if live := identity.Capture(plistPath); live == id && !id.IsZero() {
+			auPlistCache.Lock()
+			if len(auPlistCache.items) >= 512 {
+				clear(auPlistCache.items)
+			}
+			auPlistCache.items[plistPath] = struct {
+				id     identity.FileIdentity
+				values map[string]string
+			}{id, m}
+			auPlistCache.Unlock()
+		}
+	}
+	var err error
 	b := auAppBundle{id: path, path: path, bundleID: m["CFBundleIdentifier"], short: m["CFBundleShortVersionString"],
 		build: m["CFBundleVersion"], feed: strings.TrimSpace(m["SUFeedURL"]), name: m["CFBundleName"], exec: m["CFBundleExecutable"]}
 	if b.name == "" {
@@ -862,6 +893,22 @@ func auCheckAppUpdates(ctx context.Context, paths []string, send func(AppUpdateD
 		return err
 	}
 	src := auRealSources()
+	fetch := src.fetch
+	var feedsMu sync.Mutex
+	feeds := map[string]func() ([]byte, error){}
+	// 同一次检查共享完全相同 URL 的请求，不跨检查缓存版本信息。
+	src.fetch = func(requestCtx context.Context, raw string) ([]byte, error) {
+		feedsMu.Lock()
+		load := feeds[raw]
+		if load == nil {
+			load = sync.OnceValues(func() ([]byte, error) { return fetch(requestCtx, raw) })
+			if len(feeds) < 64 {
+				feeds[raw] = load
+			}
+		}
+		feedsMu.Unlock()
+		return load()
+	}
 	var casks map[string]auBrewCask
 	if needBrew && src.brew != nil {
 		casks = auCaskIndex(src.brew(ctx))

@@ -10,6 +10,7 @@ category = "devenv"
 vendor = "composer"
 data_type = "cache"
 impact = "Composer 下载的 PHP 包。删除后下次安装需要重新下载"
+post_clean_hint = "composer install 重新下载"
 paths = ["~/.composer/cache", "~/.cache/composer"]
 mode = "contents"
 
@@ -23,5 +24,6 @@ category = "devenv"
 vendor = "nuget"
 data_type = "cache"
 impact = "NuGet 下载的包。删除后下次还原需要重新下载（需联网）"
+post_clean_hint = "dotnet restore 重新下载包（需联网）"
 paths = ["~/.nuget/packages"]
 mode = "contents"
