@@ -34,8 +34,9 @@ type ChildDTO struct {
 // childRef 是扫描列出时登记的子项快照。清理只信任这里的记录，
 // 不信任前端回传的路径、大小或 identity。
 type childRef struct {
-	ruleID string
-	child  scan.Child
+	ruleID     string
+	child      scan.Child
+	generation uint64
 }
 
 // findCandidate 在扫描结果中按规则 ID 查找候选。
@@ -99,6 +100,8 @@ func (t *TaskService) ListChildren(ruleID, dirPath string) []ChildDTO {
 		t.mu.Unlock()
 		return out
 	}
+	generation := t.scanGeneration
+	listPolicy := t.lastPolicy
 	roots := cand.Paths
 	if dirPath != "" {
 		if !filepath.IsAbs(dirPath) {
@@ -139,7 +142,10 @@ func (t *TaskService) ListChildren(ruleID, dirPath string) []ChildDTO {
 	}
 	t.mu.Unlock()
 
-	policy := newPolicy()
+	policy := listPolicy
+	if policy == nil {
+		policy = newPolicy()
+	}
 	seen := map[string]bool{}
 	refs := map[string]childRef{}
 	for _, root := range roots {
@@ -162,7 +168,7 @@ func (t *TaskService) ListChildren(ruleID, dirPath string) []ChildDTO {
 			}
 			seen[k.Path] = true
 			key := ChildKey(ruleID, k.Path)
-			refs[key] = childRef{ruleID: ruleID, child: k}
+			refs[key] = childRef{ruleID: ruleID, child: k, generation: generation}
 			out = append(out, ChildDTO{
 				Key:       key,
 				RuleID:    ruleID,
@@ -176,6 +182,10 @@ func (t *TaskService) ListChildren(ruleID, dirPath string) []ChildDTO {
 	}
 
 	t.mu.Lock()
+	if t.scanGeneration != generation {
+		t.mu.Unlock()
+		return []ChildDTO{}
+	}
 	if t.childRefs == nil {
 		t.childRefs = map[string]childRef{}
 	}
@@ -189,12 +199,19 @@ func (t *TaskService) ListChildren(ruleID, dirPath string) []ChildDTO {
 // childCandidate 把一条已登记的子项包装成候选，走与整条规则相同的执行闸门。
 // 风险、归属（vetoer）与 hook 都继承自父规则，因此拆分到子项不会绕过任何检查。
 func childCandidate(parent scan.Candidate, k scan.Child) scan.Candidate {
+	executePaths := []string{k.Path}
+	if len(parent.Command) > 0 {
+		executePaths = []string{}
+	}
 	return scan.Candidate{
 		RuleID:            parent.RuleID,
 		Name:              parent.Name + " · " + k.Name,
 		Risk:              parent.Risk,
 		Kind:              parent.Kind,
 		Paths:             []string{k.Path},
+		PathMode:          rule.PathModeWhole,
+		ExecutePaths:      executePaths,
+		Command:           append([]string(nil), parent.Command...),
 		SizeBytes:         k.SizeBytes,
 		ItemCount:         k.ItemCount,
 		Regenerable:       parent.Regenerable,

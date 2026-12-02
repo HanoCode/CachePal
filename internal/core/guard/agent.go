@@ -122,6 +122,7 @@ func Builtins() []Agent {
 			Homes:       []string{"~/.cursor"},
 			Binaries:    []string{"cursor"},
 			DesktopApps: []string{"/Applications/Cursor.app", "$LOCALAPPDATA/Programs/cursor"},
+			RuleIDs:     []string{"cursor-cache-darwin"},
 		},
 		// Social / download tools. Veto reuses the same process detector so a
 		// running app never has its cache moved out from under it.

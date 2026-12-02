@@ -46,6 +46,10 @@ type TaskService struct {
 	// guard 检测 agent 是否在运行，清理前否决归属规则。
 	guard    *guard.Guard
 	lastPlan *scan.Plan
+	// lastPolicy 是最近一次成功扫描使用的最终安全策略，供子项列举复用。
+	lastPolicy *safety.Policy
+	// scanGeneration 标识最近一次成功扫描，隔离迟到的子项列举结果。
+	scanGeneration uint64
 	// lastSummary 缓存启动恢复的上次扫描结果：进程重启后没有 lastPlan，
 	// 明细页仍需按持久化的规则路径列出子项。
 	lastSummary SummaryDTO
@@ -73,6 +77,8 @@ type TaskService struct {
 	// CancelScan 只取消 ctx，core/scan 在每个 worker 里检查 ctx.Done()。
 	cancelMu   sync.Mutex
 	scanCancel context.CancelFunc
+	// scanRunMu 保证同一时刻只有一次扫描，避免旧结果覆盖新计划。
+	scanRunMu sync.Mutex
 }
 
 var _ interface {
@@ -107,14 +113,22 @@ func (t *TaskService) settings() *Settings {
 	return &st
 }
 
-// loadRegistry 加载内置规则，并把 customRulesDir 下的 *.toml 合并进来。
+// loadRegistry 加载内置规则，再合并已启用的远程规则包与 customRulesDir 下的 *.toml。
 // 目录不存在或为空时只用内置规则；解析失败的文件记为错误事件但不中断。
+// 远程包与自定义规则只有在 allowBuiltinRuleEdit 开启时才能覆盖同 ID 内置规则。
 func (t *TaskService) loadRegistry() (*rule.Registry, error) {
 	reg, err := rule.LoadBuiltin()
 	if err != nil {
 		return nil, err
 	}
 	st := t.settings()
+	allowOverride := st != nil && st.AllowBuiltinRuleEdit
+	if packs, warnings := enabledPackRegistry(); packs != nil {
+		for _, w := range warnings {
+			t.emit(EventError, w)
+		}
+		mergeRegistryWithOverride(reg, packs, allowOverride)
+	}
 	if st == nil || st.CustomRulesDir == "" {
 		return filterOptInRules(reg, st), nil
 	}
@@ -135,7 +149,7 @@ func (t *TaskService) loadRegistry() (*rule.Registry, error) {
 			t.emit(EventError, trText(langOf(st), "err.customRule", e.Name(), err))
 			continue
 		}
-		mergeRegistry(reg, partial)
+		mergeRegistryWithOverride(reg, partial, allowOverride)
 	}
 	return filterOptInRules(reg, st), nil
 }
@@ -158,17 +172,31 @@ func filterOptInRules(reg *rule.Registry, st *Settings) *rule.Registry {
 
 // mergeRegistry 把 src 的规则与保护路径并入 dst（按 ID 去重，内置规则优先）。
 func mergeRegistry(dst, src *rule.Registry) {
-	have := map[string]bool{}
-	for _, r := range dst.Rules {
-		have[r.ID] = true
+	mergeRegistryWithOverride(dst, src, false)
+}
+
+// mergeRegistryWithOverride 在 allowOverride 时允许同 ID 的自定义规则替换内置规则。
+// 关闭时保持原有语义：内置优先，自定义同 ID 被忽略。保护路径始终合并。
+func mergeRegistryWithOverride(dst, src *rule.Registry, allowOverride bool) {
+	pos := make(map[string]int, len(dst.Rules))
+	for i, r := range dst.Rules {
+		pos[r.ID] = i
 	}
 	for _, r := range src.Rules {
-		if !have[r.ID] {
-			dst.Rules = append(dst.Rules, r)
+		if i, ok := pos[r.ID]; ok {
+			if allowOverride {
+				dst.Rules[i] = r
+			}
+			continue
 		}
+		pos[r.ID] = len(dst.Rules)
+		dst.Rules = append(dst.Rules, r)
 	}
 	for _, p := range src.Protected {
 		dst.Protected = append(dst.Protected, p)
+	}
+	for _, p := range src.ProtectedPaths {
+		dst.ProtectedPaths = append(dst.ProtectedPaths, p)
 	}
 }
 
@@ -185,10 +213,18 @@ func newPolicy() *safety.Policy {
 //     enabled by allowUserDirsCleanup)
 //   - customProtectedNames/Exts: extra basename / extension deny globs
 func newPolicyFor(st *Settings) *safety.Policy {
-	reg, err := rule.LoadBuiltin()
+	reg, _ := rule.LoadBuiltin()
+	return newPolicyForRegistry(reg, st)
+}
+
+// newPolicyForRegistry 从本次扫描最终合并的 Registry 构造安全策略，确保自定义
+// 规则声明的 protected/protected_paths 与内置保护项进入同一条判定链。
+func newPolicyForRegistry(reg *rule.Registry, st *Settings) *safety.Policy {
 	var protected []string
-	if err == nil {
+	var protectedPaths []string
+	if reg != nil {
 		protected = append(protected, reg.Protected...)
+		protectedPaths = append(protectedPaths, reg.ProtectedPaths...)
 	}
 	home := homeDir()
 	var deny []string
@@ -224,7 +260,7 @@ func newPolicyFor(st *Settings) *safety.Policy {
 		}
 	}
 
-	return safety.NewPolicy(home, protected, nil, deny, false)
+	return safety.NewPolicy(home, protected, protectedPaths, deny, false)
 }
 
 // Task event names pushed to the frontend. Task-scoped payloads avoid
@@ -321,6 +357,10 @@ func (t *TaskService) CancelScan() bool {
 // scanner runs rules 8-at-a-time; done/total is an atomic counter), then
 // returns the dashboard summary.
 func (t *TaskService) Scan() (SummaryDTO, error) {
+	if !t.scanRunMu.TryLock() {
+		return SummaryDTO{Cancelled: true}, nil
+	}
+	defer t.scanRunMu.Unlock()
 	// Per-run context so CancelScan can abort this run only (not the app ctx).
 	base := t.ctx
 	if base == nil {
@@ -362,7 +402,7 @@ func (t *TaskService) Scan() (SummaryDTO, error) {
 	}
 	reg = t.applySystemFilter(reg)
 	reg = t.applyCategoryScope(reg)
-	policy := newPolicyFor(t.settings())
+	policy := newPolicyForRegistry(reg, t.settings())
 	scanner := scan.New(reg, policy, homeDir()).WithProgress(func(p scan.Progress) {
 		t.updateScanProgress(run, p.Done, p.Total)
 		t.emit(EventScanProgress, ScanProgressDTO{Current: p.Current, Done: p.Done, Total: p.Total, FilesChecked: p.FilesChecked, BytesScanned: p.BytesScanned})
@@ -395,8 +435,11 @@ func (t *TaskService) Scan() (SummaryDTO, error) {
 
 	t.mu.Lock()
 	t.lastPlan = plan
-	// 新扫描会替换候选集，旧的子项快照必须作废。
+	t.lastPolicy = policy
+	t.scanGeneration++
+	// 新扫描会替换候选集，旧的子项/自定义快照必须作废。
 	t.childRefs = map[string]childRef{}
+	t.customRefs = map[string]scan.Candidate{}
 	t.mu.Unlock()
 
 	summary := toSummary(plan, scannedAt)
@@ -486,16 +529,21 @@ func (t *TaskService) selectedCandidates(ids []string) []scan.Candidate {
 // confirmMeasureOnly 是 measure_only（模型权重/共享 blob）的二次确认标志：
 // 前端专属风险弹窗或 CLI --confirm-measure 才会置位。未置位时该类候选被
 // policy 与 clean 双重拒绝。
+// Clean 保留旧签名；新调用方应使用 CleanWith 并逐项传递确认。
 func (t *TaskService) Clean(ids []string, confirmMeasureOnly bool) CleanResultDTO {
+	return t.CleanWith(ids, CleanOptions{ConfirmMeasureOnly: confirmMeasureOnly})
+}
+
+func (t *TaskService) CleanWith(ids []string, opts CleanOptions) CleanResultDTO {
 	cands := t.selectedCandidates(ids)
 	for i := range cands {
 		if cands[i].Risk.NeedsSecondConfirm() {
-			cands[i].ConfirmedMeasureOnly = confirmMeasureOnly
+			cands[i].ConfirmedMeasureOnly = opts.ConfirmMeasureOnly
 		}
 	}
 	taskID := newTaskID()
 
-	result := CleanResultDTO{TaskID: taskID}
+	result := CleanResultDTO{TaskID: taskID, Method: string(clean.MethodTrash)}
 	// df 对账基线：清理前记录卷可用空间。
 	_, freeBefore, freeOK := diskStats()
 	if len(cands) == 0 {
@@ -513,6 +561,7 @@ func (t *TaskService) Clean(ids []string, confirmMeasureOnly bool) CleanResultDT
 	// 由 confirmPolicy 是否为 never 决定——默认（always/non-regenerable）不放行，
 	// 需前端走敏感项确认流程后传 confirm=true 再调（预留 CleanConfirm）。
 	st := t.settings()
+	reg, _ := t.loadRegistry()
 	// 清理前门禁：保证回收站可写（磁盘余量）且机器不过载。
 	if st != nil && st.PerfGate {
 		r := gate.Check(gate.StageClean, gate.Config{
@@ -530,9 +579,9 @@ func (t *TaskService) Clean(ids []string, confirmMeasureOnly bool) CleanResultDT
 			return result
 		}
 	}
-	// allowSensitive：confirmPolicy=never 表示用户已预授权敏感项，其余策略需
-	// 前端走敏感项确认流程后单独放行（默认不放行，sensitive 在此被跳过）。
-	allowSensitive := st != nil && st.ConfirmPolicy == "never"
+	// allowSensitive 只能来自本次请求的显式确认；全局 confirmPolicy=never
+	// 不能替代 sensitive 的二次确认。
+	allowSensitive := opts.ConfirmSensitive
 	budget := policy.Budget{}
 	if st != nil {
 		budget.MaxItems = st.PolicyMaxItems
@@ -541,7 +590,7 @@ func (t *TaskService) Clean(ids []string, confirmMeasureOnly bool) CleanResultDT
 	}
 	// 路径安全由 executor 的 safety 闸门负责；这里用当前设置重建策略做二次拒绝，
 	// 使生产目录红线/云盘保护在设置改动后立即生效（无需重启 executor）。
-	auth := policy.NewWithBudget(newPolicyFor(st), nil, budget)
+	auth := policy.NewWithBudget(newPolicyForRegistry(reg, st), nil, budget)
 	// 引用检查：默认开启，project 范围只查当前工作目录；Consumer 命中会拒绝清理。
 	if st != nil && st.RefCheckEnabled {
 		roots := []string{}
@@ -562,8 +611,19 @@ func (t *TaskService) Clean(ids []string, confirmMeasureOnly bool) CleanResultDT
 		})
 	}
 	cleanMethod := clean.MethodTrash
-	if st != nil && st.DefaultMethod == "permanent" {
+	wantPermanent := st != nil && st.DefaultMethod == "permanent"
+	if wantPermanent && !opts.ConfirmPermanent {
+		msg := "永久删除需要本次请求的二次确认；已改为不执行"
+		result.SkippedCount = len(cands)
+		for _, c := range cands {
+			result.Results = append(result.Results, CleanItemDTO{RuleID: c.RuleID, Status: "skipped", Note: msg})
+		}
+		t.emit(EventCleanDone, result)
+		return result
+	}
+	if wantPermanent {
 		cleanMethod = clean.MethodPermanent
+		result.Method = string(cleanMethod)
 	}
 	// total/cands[0] 在授权之后取值：授权可能清空候选列表。
 	total := len(cands)
@@ -588,7 +648,7 @@ func (t *TaskService) Clean(ids []string, confirmMeasureOnly bool) CleanResultDT
 		allResults = append(allResults, r)
 		// 崩溃恢复：无论成功/失败/跳过都标记该项已处理；Moved 非空时落盘，
 		// 这样中途崩溃后重启能撤销已移入回收站的项。
-		t.checkpointCleanJournal(taskID, c.RuleID, c.Name, r.Moved)
+		t.checkpointCleanJournal(taskID, i, c.RuleID, c.Name, r.Moved)
 		if r.Err != nil {
 			result.FailedCount++
 			result.Results = append(result.Results, CleanItemDTO{
@@ -628,17 +688,16 @@ func (t *TaskService) Clean(ids []string, confirmMeasureOnly bool) CleanResultDT
 		}
 	}
 
-	// 正常结束：清除崩溃恢复台账。中断（崩溃/进程被杀）时台账保留，
-	// 下次启动由 PendingCleans 暴露给前端。
-	t.finishCleanJournal(taskID)
-
-	// Persist the moved-entry ledger before publishing history. Without it,
-	// Undo would only work until this process exits. The ledger is separate
-	// from the history file so clearing history does not strand files in trash.
+	// 先持久化撤销快照，再清除崩溃台账，避免两步之间崩溃丢失恢复依据。
+	snapshotSaved := true
 	if movedCount > 0 {
 		if err := saveCleanSnapshot(taskID, allResults); err != nil {
+			snapshotSaved = false
 			t.emit(EventError, "保存清理快照失败："+err.Error())
 		}
+	}
+	if snapshotSaved {
+		t.finishCleanJournal(taskID)
 	}
 
 	// Remember this run's results so Undo can reverse exactly this clean.
@@ -654,7 +713,7 @@ func (t *TaskService) Clean(ids []string, confirmMeasureOnly bool) CleanResultDT
 		Method:         string(cleanMethod),
 		Results:        result.Results,
 		SpaceReconcile: result.SpaceReconcile,
-		Undoable:       movedCount > 0,
+		Undoable:       cleanMethod == clean.MethodTrash && movedCount > 0 && snapshotSaved,
 		Source:         "clean",
 	}}, t.history...)
 	saveCleanHistory(t.history)

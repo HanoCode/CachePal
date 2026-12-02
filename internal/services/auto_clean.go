@@ -89,6 +89,15 @@ func (t *TaskService) runAutoClean(st *Settings) {
 			return
 		}
 	}
+	if st.AutoCleanRequireIdle {
+		r := gate.Check(gate.StageClean, gate.Config{
+			Enabled: true, MaxLoad: st.GateMaxLoad,
+		})
+		if gate.Blocked(r) {
+			t.emit(EventError, "自动清理因系统繁忙而跳过："+strings.Join(r.Reasons, "；"))
+			return
+		}
+	}
 	reg, err := t.loadRegistry()
 	if err != nil {
 		t.emit(EventError, err.Error())
@@ -96,10 +105,11 @@ func (t *TaskService) runAutoClean(st *Settings) {
 	}
 	reg = t.applySystemFilter(reg)
 	reg = t.applyCategoryScope(reg)
-	scanner := scan.New(reg, newPolicyFor(st), homeDir())
+	scanner := scan.New(reg, newPolicyForRegistry(reg, st), homeDir())
 	if st.KeepRecentDays > 0 {
 		scanner = scanner.WithMinAge(st.KeepRecentDays)
 	}
+	scanner = scanner.WithScope(st.ScanRoots).WithSizeRange(st.MinItemMB, st.MaxItemMB)
 	plan, err := scanner.Scan(t.ctx)
 	if err != nil {
 		t.emit(EventError, err.Error())
@@ -110,13 +120,15 @@ func (t *TaskService) runAutoClean(st *Settings) {
 	for _, id := range st.IgnoredRuleIDs {
 		ignored[id] = true
 	}
-	auth := policy.NewWithBudget(newPolicyFor(st), nil, policy.Budget{
+	auth := policy.NewWithBudget(newPolicyForRegistry(reg, st), nil, policy.Budget{
 		MaxItems: st.PolicyMaxItems, MaxBytes: int64(st.PolicyMaxBytesMB) << 20,
 		MaxSensitive: st.PolicyMaxSensitive,
 	})
 	var cands []scan.Candidate
 	for _, c := range plan.Candidates {
-		if c.Risk != rule.RiskSafe || !c.Selectable() || ignored[c.RuleID] {
+		// 定时清理承诺只走可撤销回收站；命令型规则可能永久删除且无法撤销，
+		// 因此不进入自动清理，只保留给用户显式确认。
+		if len(c.Command) > 0 || c.Risk != rule.RiskSafe || !c.Selectable() || ignored[c.RuleID] {
 			continue
 		}
 		if c.Risk == rule.RiskSensitive {
@@ -131,14 +143,16 @@ func (t *TaskService) runAutoClean(st *Settings) {
 
 	var moved int
 	var freed int64
+	var allResults []clean.Result
 	// 崩溃恢复台账：定时清理同样登记，避免中途崩溃后已移动项无人知晓。
 	taskID := newTaskID()
 	t.startCleanJournal(taskID, allowed, clean.MethodTrash)
-	for _, c := range allowed {
+	for i, c := range allowed {
 		// MethodTrash is forced regardless of defaultMethod.
 		results := t.executor.Execute(t.ctx, []scan.Candidate{c}, false, clean.MethodTrash)
 		for _, r := range results {
-			t.checkpointCleanJournal(taskID, c.RuleID, c.Name, r.Moved)
+			allResults = append(allResults, r)
+			t.checkpointCleanJournal(taskID, i, c.RuleID, c.Name, r.Moved)
 			if r.Err != nil {
 				t.emit(EventError, "自动清理跳过 "+c.RuleID+"："+r.Err.Error())
 				continue
@@ -147,7 +161,28 @@ func (t *TaskService) runAutoClean(st *Settings) {
 			freed += r.FreedBytes
 		}
 	}
-	t.finishCleanJournal(taskID)
+	// 与手动清理同序：先持久化撤销快照，再清除崩溃台账。
+	snapshotSaved := true
+	if moved > 0 {
+		if err := saveCleanSnapshot(taskID, allResults); err != nil {
+			snapshotSaved = false
+			t.emit(EventError, "保存自动清理快照失败："+err.Error())
+		}
+	}
+	if snapshotSaved {
+		t.finishCleanJournal(taskID)
+	}
+	t.mu.Lock()
+	t.taskRuns[taskID] = allResults
+	t.history = append([]HistoryDTO{{
+		ID: taskID, StartedAt: time.Now().Format("2006-01-02 15:04:05"),
+		ReclaimedBytes: freed, DeletedCount: moved,
+		Method: string(clean.MethodTrash), Undoable: moved > 0 && snapshotSaved,
+		Source: "auto-clean",
+	}}, t.history...)
+	saveCleanHistory(t.history)
+	t.mu.Unlock()
+
 	if moved > 0 && st.NotifyOnComplete {
 		notify(trText(langOf(st), "notify.autoScanTitle"),
 			trText(langOf(st), "notify.autoCleanBody", notifySize(freed)))

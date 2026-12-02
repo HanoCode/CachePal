@@ -113,6 +113,15 @@ type SummaryDTO struct {
 	Coverage *ScanCoverageDTO `json:"coverage,omitempty"`
 }
 
+// CleanOptions carries the per-run confirmations the frontend must collect
+// before anything can be deleted. The backend treats missing confirmation as
+// an unsafe request, even if a global "don't ask" setting is enabled.
+type CleanOptions struct {
+	ConfirmMeasureOnly bool `json:"confirmMeasureOnly"`
+	ConfirmSensitive   bool `json:"confirmSensitive"`
+	ConfirmPermanent   bool `json:"confirmPermanent"`
+}
+
 // CleanResultDTO is the outcome of one clean run, plus an undo token.
 type CleanResultDTO struct {
 	TaskID       string         `json:"taskId"`
@@ -121,6 +130,11 @@ type CleanResultDTO struct {
 	SkippedCount int            `json:"skippedCount"`
 	FailedCount  int            `json:"failedCount"`
 	Results      []CleanItemDTO `json:"results"`
+	// Method is the method actually selected for this run.
+	Method string `json:"method"`
+	// Undoable is true only when the run used trash and its undo ledger was
+	// persisted. Permanent runs and failed ledger writes are not undoable.
+	Undoable bool `json:"undoable"`
 	// SpaceReconcile 对比清理前后 df 的可用空间：预估来自候选体积，实际来自卷。
 	SpaceReconcile *SpaceReconcileDTO `json:"spaceReconcile,omitempty"`
 }

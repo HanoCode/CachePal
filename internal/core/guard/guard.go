@@ -70,6 +70,28 @@ func New(cfg Config) *Guard {
 	return &Guard{cfg: cfg}
 }
 
+// agentCommandHints 是命令行中足以确认 agent 自身的保守片段。只匹配明确
+// 的安装/模块路径，不让任意含 "cursor" 的进程被误判。
+var agentCommandHints = map[string][]string{
+	"claude": {"claude-code", "/claude", "@anthropic-ai/claude"},
+	"codex":  {"codex", "@openai/codex"},
+	"cursor": {"cursor", "@cursor"},
+	"ollama": {"ollama"},
+}
+
+func commandMatchesAgent(processName, commandLine, agentID string) bool {
+	name := strings.ToLower(processName)
+	hints := agentCommandHints[strings.ToLower(agentID)]
+	// 解释器/Node 进程：只有命令行明确指向 agent 模块时才算。
+	for _, hint := range hints {
+		if strings.Contains(commandLine, hint) {
+			return true
+		}
+	}
+	// 兜底：进程名本身是 agent（不受 .exe 影响，Windows 解析时已去后缀）。
+	return name != "" && name == strings.ToLower(agentID)
+}
+
 // Check 执行一次完整检测：枚举进程、比对 agent 进程名、检测安装状态，并刷新 LastStatus。
 // 进程枚举失败时返回错误且不更新缓存。
 func (g *Guard) Check(ctx context.Context) (Status, error) {
@@ -80,6 +102,15 @@ func (g *Guard) Check(ctx context.Context) (Status, error) {
 	running := make(map[string]bool, len(names))
 	for _, n := range names {
 		running[strings.ToLower(n)] = true
+	}
+	// 任务包装启动的 agent（如 `node .../claude-code/cli.js`）进程名为 node，
+	// 只有在完整命令行中才能识别；普通进程仍优先按名称匹配。
+	commandLines := map[string]string{}
+	if cl, ok := g.cfg.Lister.(CommandLineLister); ok {
+		commandLines, err = cl.RunningCommandLines(ctx)
+		if err != nil {
+			return Status{}, fmt.Errorf("进程命令行检测失败: %w", err)
+		}
 	}
 
 	st := Status{CheckedAt: time.Now(), Agents: make([]AgentState, 0, len(g.cfg.Agents))}
@@ -93,6 +124,12 @@ func (g *Guard) Check(ctx context.Context) (Status, error) {
 		for _, p := range a.Processes {
 			if running[strings.ToLower(p)] {
 				s.MatchedProcesses = append(s.MatchedProcesses, p)
+				continue
+			}
+			for cmdName, cmd := range commandLines {
+				if commandMatchesAgent(strings.ToLower(p), strings.ToLower(cmd), a.ID) {
+					s.MatchedProcesses = append(s.MatchedProcesses, cmdName)
+				}
 			}
 		}
 		s.Running = len(s.MatchedProcesses) > 0

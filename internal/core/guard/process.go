@@ -13,12 +13,23 @@ type Lister interface {
 	Running(ctx context.Context) ([]string, error)
 }
 
+// CommandLineLister 是可选能力：返回进程名到完整命令行的映射，用于识别
+// 通过 Node/解释器启动的 agent。普通进程按名称匹配即可。
+type CommandLineLister interface {
+	RunningCommandLines(ctx context.Context) (map[string]string, error)
+}
+
 // SystemLister 通过操作系统命令枚举进程：unix 用 ps，windows 用 tasklist。
 type SystemLister struct{}
 
 // Running 实现 Lister。
 func (SystemLister) Running(ctx context.Context) ([]string, error) {
 	return listProcesses(ctx)
+}
+
+// RunningCommandLines 实现可选 CommandLineLister（Unix；Windows 无命令行时由平台占位）。
+func (SystemLister) RunningCommandLines(ctx context.Context) (map[string]string, error) {
+	return listProcessCommandLines(ctx)
 }
 
 // parsePSOutput 解析 `ps -axo comm=` 的输出。comm 可能是完整路径，只取 basename。

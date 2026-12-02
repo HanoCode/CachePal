@@ -33,6 +33,8 @@ type AIAgentsService struct {
 	lastScans map[string]aiagent.AgentScan
 	// byPath 勾选路径 → 条目（跨 agent 汇总的回查索引）。
 	byPath map[string]aiagent.Item
+	// identities 保存最近一次扫描时每个条目的路径身份快照。
+	identities map[string][]identity.FileIdentity
 	// taskRuns 记录每次清理的 clean.Result，供 Undo 精确还原一次运行。
 	taskRuns map[string][]clean.Result
 }
@@ -48,6 +50,7 @@ func (s *AIAgentsService) ServiceStartup(ctx context.Context, _ application.Serv
 	s.executor = clean.NewLocal(newSkillsPolicy(), bin)
 	s.lastScans = map[string]aiagent.AgentScan{}
 	s.byPath = map[string]aiagent.Item{}
+	s.identities = map[string][]identity.FileIdentity{}
 	s.taskRuns = map[string][]clean.Result{}
 	return nil
 }
@@ -59,12 +62,16 @@ func (s *AIAgentsService) List() AIAgentsListDTO {
 	s.mu.Lock()
 	s.lastScans = map[string]aiagent.AgentScan{}
 	s.byPath = map[string]aiagent.Item{}
+	s.identities = map[string][]identity.FileIdentity{}
 	for _, sc := range scans {
 		s.lastScans[sc.Key] = sc
 		for _, it := range sc.Items {
+			ids := make([]identity.FileIdentity, 0, len(it.Paths))
 			for _, p := range it.Paths {
 				s.byPath[p] = it
+				ids = append(ids, identity.Capture(p))
 			}
+			s.identities[it.AgentKey+"/"+it.TargetID] = ids
 		}
 	}
 	s.mu.Unlock()
@@ -200,6 +207,7 @@ func (s *AIAgentsService) Trash(paths []string) AgentTrashResultDTO {
 
 	s.mu.Lock()
 	byPath := s.byPath
+	identities := s.identities
 	s.mu.Unlock()
 	if len(byPath) == 0 {
 		result.Items = append(result.Items, AgentTrashItemDTO{Status: "failed", Note: "请先扫描 AI 工具"})
@@ -221,7 +229,13 @@ func (s *AIAgentsService) Trash(paths []string) AgentTrashResultDTO {
 			continue
 		}
 		seen[it.AgentKey+"/"+it.TargetID] = true
-		cands = append(cands, agentCandidate(it))
+		ids := identities[it.AgentKey+"/"+it.TargetID]
+		if len(ids) != len(it.Paths) {
+			result.SkippedCount++
+			result.Items = append(result.Items, AgentTrashItemDTO{Path: p, Name: it.Name, Status: "skipped", Note: "条目缺少扫描身份快照，请重新扫描"})
+			continue
+		}
+		cands = append(cands, agentCandidate(it, ids))
 	}
 	if len(cands) == 0 {
 		return result
@@ -267,10 +281,13 @@ func (s *AIAgentsService) Trash(paths []string) AgentTrashResultDTO {
 // agentCandidate 把一个条目包装成 clean 管线的候选。
 // Risk 保持条目自身级别；勾选与否由前端按同一语义决定（safe 预选、
 // protected/unknown 锁定），后端在管线内仍会执行 safety 复检。
-func agentCandidate(it aiagent.Item) scan.Candidate {
+func agentCandidate(it aiagent.Item, snapshots ...[]identity.FileIdentity) scan.Candidate {
 	ids := make([]identity.FileIdentity, 0, len(it.Paths))
 	for _, p := range it.Paths {
 		ids = append(ids, identity.Capture(p))
+	}
+	if len(snapshots) > 0 {
+		ids = snapshots[0]
 	}
 	risk := agentRiskOf(it.Risk)
 	return scan.Candidate{

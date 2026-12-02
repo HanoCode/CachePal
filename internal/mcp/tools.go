@@ -330,14 +330,15 @@ func (s *Server) toolScan(ctx context.Context, args json.RawMessage) (any, error
 // ---------- plan ----------
 
 type planItem struct {
-	RuleID      string `json:"ruleId"`
-	Name        string `json:"name"`
-	Risk        string `json:"risk"`
-	Verdict     string `json:"verdict"`
-	SizeBytes   int64  `json:"sizeBytes"`
-	ItemCount   int    `json:"itemCount"`
-	Regenerable bool   `json:"regenerable"`
-	Reason      string `json:"reason,omitempty"`
+	RuleID      string   `json:"ruleId"`
+	Name        string   `json:"name"`
+	Risk        string   `json:"risk"`
+	Verdict     string   `json:"verdict"`
+	SizeBytes   int64    `json:"sizeBytes"`
+	ItemCount   int      `json:"itemCount"`
+	Regenerable bool     `json:"regenerable"`
+	Paths       []string `json:"paths,omitempty"`
+	Reason      string   `json:"reason,omitempty"`
 }
 
 type planOut struct {
@@ -419,6 +420,7 @@ func (s *Server) toolPlan(ctx context.Context, args json.RawMessage) (any, error
 		item := planItem{
 			RuleID: c.RuleID, Name: c.Name, Risk: string(c.Risk), Verdict: verdict,
 			SizeBytes: c.SizeBytes, ItemCount: c.ItemCount, Regenerable: c.Regenerable, Reason: reason,
+			Paths: append([]string(nil), c.ExecutionPaths()...),
 		}
 		if !allowed[c.Risk] || !c.Selectable() {
 			out.Excluded = append(out.Excluded, item)
@@ -650,18 +652,23 @@ func (s *Server) toolClean(ctx context.Context, args json.RawMessage) (any, erro
 		picked[i].ConfirmedMeasureOnly = in.ConfirmMeasure
 	}
 	results := s.eng.Executor.Execute(ctx, picked, false, clean.MethodTrash)
+	anyFailed := false
 	for _, r := range results {
 		item := cleanItemOut{
 			RuleID: r.RuleID, Action: string(r.Action), FreedBytes: r.FreedBytes,
 			Paths: r.Paths, Skipped: r.Skipped,
 		}
 		if r.Err != nil {
+			anyFailed = true
 			item.Error = r.Err.Error()
 		}
 		for _, m := range r.Moved {
 			out.Reclaimed += m.Size
 		}
 		out.Items = append(out.Items, item)
+	}
+	if !anyFailed {
+		s.plans.consume(in.PlanToken)
 	}
 	out.UndoHint = "items were moved to the OS trash; the user can restore them from Trash or CachePal's history"
 	if out.Reclaimed == 0 {
@@ -696,6 +703,13 @@ func (s *Server) cleanGate(picked []scan.Candidate, token string, current map[st
 	if stale := rec.stale(current); len(stale) > 0 {
 		return fmt.Errorf("stateChanged: %s changed since the plan was made; call cachepal_plan again",
 			strings.Join(stale, ", "))
+	}
+	for _, c := range picked {
+		for _, p := range c.ExecutionPaths() {
+			if !rec.allows(c.RuleID, p) {
+				return fmt.Errorf("planToken does not authorize %s (%s); call cachepal_plan again", c.RuleID, p)
+			}
+		}
 	}
 	return nil
 }

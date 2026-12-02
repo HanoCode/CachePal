@@ -42,6 +42,20 @@ func (r planRecord) stale(current map[string]int64) []string {
 	return out
 }
 
+// allows reports whether the token authorizes this exact rule/path pair.
+func (r planRecord) allows(ruleID, path string) bool {
+	item, ok := r.items[ruleID]
+	if !ok {
+		return false
+	}
+	for _, p := range item.Paths {
+		if p == path {
+			return true
+		}
+	}
+	return false
+}
+
 // planStore 保存本会话签发过的 token。进程退出即清空：token 不是持久凭证，
 // 只是「这个 agent 确实先做过计划」的证明。
 type planStore struct {
@@ -85,6 +99,14 @@ func (p *planStore) lookup(token string) (planRecord, bool) {
 		return planRecord{}, false
 	}
 	return rec, true
+}
+
+// consume removes a token after a successful real execution. Dry-run leaves
+// the token valid so the agent can correct arguments without re-planning.
+func (p *planStore) consume(token string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	delete(p.m, token)
 }
 
 func newToken() string {

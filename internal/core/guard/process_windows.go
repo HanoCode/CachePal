@@ -15,3 +15,8 @@ func listProcesses(ctx context.Context) ([]string, error) {
 	}
 	return parseTasklistCSV(out)
 }
+
+// listProcessCommandLines tasklist 不提供命令行；返回空映射，走名称匹配。
+func listProcessCommandLines(ctx context.Context) (map[string]string, error) {
+	return nil, nil
+}
