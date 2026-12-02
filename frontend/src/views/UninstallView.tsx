@@ -67,10 +67,12 @@ export function UninstallView() {
   const [scanError, setScanError] = useState<string | null>(null);
   const [scanProgress, setScanProgress] = useState<{ taskId: string; done: number; total: number; current: string } | null>(null);
   const scanTask = useRef<string | null>(null);
+  const sizeTask = useRef<string | null>(null); // size 回填晚于 done，独立记录 taskId
   const hasApps = useRef(false);
   const [loading, setLoading] = useState(false);
   const [detail, setDetail] = useState<InstalledApp | null>(null);
   const [sizes, setSizes] = useState<Record<string, number>>({});
+  const sizeRequested = useRef<Set<string>>(new Set());
   // 卸载目标：app path + 勾选的残留路径
   const [target, setTarget] = useState<InstalledApp | null>(null);
   const [checked, setChecked] = useState<Set<string>>(new Set());
@@ -83,13 +85,33 @@ export function UninstallView() {
   const [filter, setFilter] = useState<"all" | "available" | "running" | "blocked">("all");
   const [selected, setSelected] = useState<Set<string>>(new Set());
 
+  /** 后台并发补齐大小：首次只渲染列表，大小随后逐项回填，不阻塞首屏。 */
+  const fillSizes = useCallback((list: InstalledApp[]) => {
+    const pending = list.filter((app) => app.path && app.sizeBytes === undefined && !sizeRequested.current.has(app.path));
+    if (pending.length === 0) return;
+    pending.forEach((app) => sizeRequested.current.add(app.path));
+    let cursor = 0;
+    const worker = async () => {
+      while (cursor < pending.length) {
+        const path = pending[cursor++].path;
+        try {
+          const bytes = await appSize(path);
+          if (bytes > 0) setSizes((prev) => ({ ...prev, [path]: bytes }));
+        } catch { /* 单项统计失败不影响列表与其余项 */ }
+      }
+    };
+    void Promise.all(Array.from({ length: Math.min(3, pending.length) }, () => worker()));
+  }, []);
+
   const load = useCallback(async () => {
     setLoading(true);
     setScanError(null);
     try {
       const cached = await fetchCachedInstalledApps();
       if (cached.apps.length > 0 && !hasApps.current) {
-        setApps(cached.apps.map(normalizeInstalledApp));
+        const cachedApps = cached.apps.map(normalizeInstalledApp);
+        setApps(cachedApps);
+        fillSizes(cachedApps); // 缓存路径无扫描事件：首屏先出，大小后台补齐
         hasApps.current = true;
         setPlatform(cached.platform ?? "");
         setSupported(cached.supported !== false);
@@ -106,7 +128,9 @@ export function UninstallView() {
         setSupported(list.supported !== false);
         setPlatform(list.platform ?? "");
         setScanError(list.error ?? null);
-        setApps((list.apps ?? []).map(normalizeInstalledApp));
+        const fallbackApps = (list.apps ?? []).map(normalizeInstalledApp);
+        setApps(fallbackApps);
+        fillSizes(fallbackApps); // 兜底路径同样异步补齐
         hasApps.current = true;
       }
     } catch (e) {
@@ -114,7 +138,7 @@ export function UninstallView() {
     } finally {
       if (!scanTask.current) setLoading(false);
     }
-  }, [showToast]);
+  }, [fillSizes, showToast]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -126,9 +150,16 @@ export function UninstallView() {
       const p = unwrap(event);
       if (!p?.taskId) return;
       scanTask.current = p.taskId;
+      sizeTask.current = p.taskId;
       setLoading(true);
       setScanProgress({ taskId: p.taskId, done: p.done ?? 0, total: p.total ?? 0, current: p.current ?? "" });
       setApps((previous) => previous);
+    });
+    const onSize = Events.On("sysmaint:uninstall:size", (event: any) => {
+      const p = unwrap(event);
+      if (!p?.taskId || p.taskId !== sizeTask.current || !p.path || typeof p.bytes !== "number") return;
+      sizeRequested.current.add(p.path);
+      setSizes((prev) => (prev[p.path] === undefined ? { ...prev, [p.path]: p.bytes } : prev));
     });
     const onItem = Events.On("sysmaint:uninstall:item", (event: any) => {
       const payload = unwrap(event);
@@ -165,11 +196,12 @@ export function UninstallView() {
     };
     const offStart = Events.On("sysmaint:uninstall:start", onStart);
     const offItem = Events.On("sysmaint:uninstall:item", onItem);
+    const offSize = Events.On("sysmaint:uninstall:size", onSize);
     const offDone = Events.On("sysmaint:uninstall:done", finish);
     const offComplete = Events.On("sysmaint:uninstall:complete", finish);
     const offError = Events.On("sysmaint:uninstall:error", onError);
     return () => {
-      try { offStart?.(); offItem?.(); offDone?.(); offComplete?.(); offError?.(); } catch { /* Wails cleanup is best effort. */ }
+      try { offStart?.(); offItem?.(); offSize?.(); offDone?.(); offComplete?.(); offError?.(); } catch { /* Wails cleanup is best effort. */ }
     };
   }, [enabled, showToast, tt]);
 
@@ -189,6 +221,9 @@ export function UninstallView() {
       const taskId = await startUninstallScan();
       if (taskId) {
         scanTask.current = taskId;
+        sizeTask.current = taskId;
+        setSizes({});
+        sizeRequested.current.clear();
         setLoading(true);
       }
     })();

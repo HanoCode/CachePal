@@ -1,16 +1,13 @@
-import { useEffect, useState, useCallback } from "react";
+import { createContext, useContext, useEffect, useState, useCallback, useMemo } from "react";
 import { useScrollFade } from "@/lib/useScrollFade";
 import {
   Settings2,
   Eraser,
   Bell,
-  ScrollText,
   SlidersHorizontal,
   RotateCcw,
-  Folder,
+  Search,
   Bot,
-  ChevronLeft,
-  ChevronRight,
   ChevronDown,
   Wrench,
   Lock,
@@ -24,6 +21,7 @@ import {
   Network,
   Copy,
   Check,
+  AlertTriangle,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { Settings, SourceCategory } from "@/services/types";
@@ -31,18 +29,17 @@ import { ALL_SCAN_CATEGORIES, DEFAULT_SCAN_CATEGORIES } from "@/services/types";
 import { CATEGORY_META, categoryLabel } from "@/lib/vendors";
 import { useT } from "@/lib/i18n";
 import { useSettingsStore } from "@/stores/settingsStore";
+import { showToast } from "@/stores/toastStore";
 import {
-  fetchRules,
-  fetchRuleStats,
   fetchSessionSyncConfig,
   fetchSessionSyncStatus,
   saveSessionSyncConfig,
   sessionSyncPush,
   sessionSyncPull,
-  type RuleInfo,
-  type RuleStatsReport,
+  exportCleanupSettings,
+  previewCleanupSettingsImport,
+  applyCleanupSettingsImport,
 } from "@/services/api";
-import { formatBytes, formatCount } from "@/lib/format";
 import { SizeText } from "@/components/SizeText";
 import type {
   SessionSyncDTO,
@@ -55,7 +52,8 @@ import {
 import type { MCPSetupDTO } from "../../bindings/github.com/HanoCode/CachePal/internal/services/models.js";
 import { useUpdateStore } from "@/stores/updateStore";
 import { Button } from "@/components/Button";
-import { NumberField, Segmented, Select, Switch, TextField } from "@/components/controls";
+import { Modal } from "@/components/Modal";
+import { NumberField, Segmented, Select, Switch, TagInput, TextField } from "@/components/controls";
 
 const SECTIONS: { key: string; label: string; icon: LucideIcon }[] = [
   { key: "general", label: "通用", icon: Settings2 },
@@ -65,9 +63,81 @@ const SECTIONS: { key: string; label: string; icon: LucideIcon }[] = [
   { key: "ai", label: "AI 工具", icon: Bot },
   { key: "mcp", label: "AI 接入", icon: Network },
   { key: "notifications", label: "通知", icon: Bell },
-  { key: "rules", label: "规则", icon: ScrollText },
   { key: "advanced", label: "高级", icon: SlidersHorizontal },
   { key: "sysmaint", label: "系统维护", icon: Wrench },
+];
+
+/** 全局设置项检索索引：title/desc 与下方 Row 保持一致，点击结果跳到对应分区。 */
+const SETTING_INDEX: { section: string; title: string; desc: string }[] = [
+  { section: "general", title: "主题", desc: "选择浅色或深色外观，跟随系统会自动切换" },
+  { section: "general", title: "语言", desc: "界面显示语言，更改后立即生效" },
+  { section: "general", title: "光标光晕", desc: "跟随鼠标的柔和光晕；关闭后减少视觉干扰，也更省电" },
+  { section: "general", title: "自动检查更新", desc: "每天检查一次新版本，发现后自动下载，重启即可更新" },
+  { section: "general", title: "点击关闭按钮时", desc: "关闭窗口是隐藏到托盘还是退出应用" },
+  { section: "general", title: "开机自动启动", desc: "登录后在后台常驻托盘，不自动弹出主窗口" },
+  { section: "general", title: "启动后自动扫描", desc: "打开应用时在后台跑一次只读扫描，结果不落盘也不会自动清理" },
+  { section: "general", title: "清理前检查生产文件", desc: "清理涉及工作目录时，先用 git/构建文件做一次只读确认，避免误删未提交改动" },
+  { section: "security", title: "云盘同步根保护", desc: "iCloud / OneDrive / Dropbox / 坚果云 的同步目录，默认受保护" },
+  { section: "security", title: "用户目录保护", desc: "Desktop / Documents / Downloads，除非开启「允许用户目录清理」" },
+  { section: "security", title: "允许用户目录清理", desc: "在开启用户目录保护的同时，允许清理已保护的用户目录" },
+  { section: "security", title: "自定义保护名称", desc: "额外的 basename 或扩展名 deny glob（回车或点添加）" },
+  { section: "security", title: "自定义保护扩展名", desc: "额外的文件扩展名 deny glob（回车或点添加，不含点）" },
+  { section: "cleaning", title: "默认删除方式", desc: "永久删除不可恢复，建议默认用废纸篓（§3.3）" },
+  { section: "cleaning", title: "保留最近使用项", desc: "最近 N 天内使用过的缓存不会被推荐清理" },
+  { section: "cleaning", title: "扫描历史记录数", desc: "每次扫描都记录到清理历史页底部，0 = 不记录" },
+  { section: "cleaning", title: "扫描趋势差分", desc: "默认关；开启后只读持久化每次扫描的大小，在概览展示 7/30 天增长榜，不自动删除" },
+  { section: "cleaning", title: "启用定时清理", desc: "按计划自动清理可再生缓存项，不会触碰会话数据" },
+  { section: "cleaning", title: "清理频率", desc: "" },
+  { section: "performance", title: "启用性能门禁", desc: "当剩余磁盘空间、CPU 负载或内存不足时拒绝扫描与清理" },
+  { section: "performance", title: "扫描最低剩余(GB)", desc: "扫描前剩余磁盘小于此值则拒扫，默认 5 GB" },
+  { section: "performance", title: "清理最低剩余(GB)", desc: "清理前剩余磁盘小于此值则拒清，默认 2 GB" },
+  { section: "performance", title: "CPU 负载阈值", desc: "系统负载高于此值则拒扫，默认 4.0" },
+  { section: "performance", title: "最低可用内存(GB)", desc: "可用内存低于此值则拒扫，默认 1.0 GB" },
+  { section: "performance", title: "检查批次大小", desc: "扫描时分批检查的文件数，默认 50" },
+  { section: "performance", title: "检查间隔(ms)", desc: "性能检查间隔，默认 1000ms" },
+  { section: "ai", title: "启用 AI 解释", desc: "使用 LLM 生成四要素解释（what/purpose/risk/keepImpact），仅供展示不作决策" },
+  { section: "ai", title: "提供商", desc: "选择 AI 服务提供商" },
+  { section: "ai", title: "Base URL", desc: "OpenAI 兼容服务地址，Ollama 保持默认即可" },
+  { section: "ai", title: "模型名称", desc: "例如：qwen2.5:7b, deepseek/deepseek-v4-flash" },
+  { section: "ai", title: "API Key", desc: "仅使用 OpenAI 兼容端点时需要；只保存在本机设置中" },
+  { section: "ai", title: "连接测试", desc: "" },
+  { section: "ai", title: "高级设置", desc: "推理模式、采样参数与自定义请求头" },
+  { section: "ai", title: "推理模式", desc: "关闭推理时向兼容服务商发送 thinking/enable_thinking=false" },
+  { section: "ai", title: "温度", desc: "0-2；点击数值恢复服务商默认" },
+  { section: "ai", title: "Max Tokens", desc: "单次响应上限；点击数值恢复服务商默认" },
+  { section: "ai", title: "超时时间", desc: "毫秒为单位，默认 8000" },
+  { section: "ai", title: "批次大小", desc: "每次扫描批量解释的条目上限，默认 20" },
+  { section: "ai", title: "自定义请求头", desc: "值支持 {uuid} 与 {timestamp} 占位符，每次请求展开一次" },
+  { section: "ai", title: "启用会话归档", desc: "超出保留期的会话先 gzip 归档到冷目录，原件删除仍走回收站；归档目录不会被任何规则扫描。默认关" },
+  { section: "ai", title: "最大保留天数", desc: "会话创建超过该天数才可能归档；Codex 默认 14 天，其他 30 天" },
+  { section: "ai", title: "不活跃天数", desc: "会话最后活动超过该天数才归档，与保留天数同时满足" },
+  { section: "ai", title: "每工具保留会话数", desc: "超出数量时归档最旧的会话" },
+  { section: "ai", title: "启用相似媒体检测", desc: "检测并分组相似的图片和视频文件，默认关" },
+  { section: "ai", title: "相似度阈值", desc: "0-1 之间，数值越高匹配越严格；默认 0.92" },
+  { section: "ai", title: "扫描上限", desc: "最多扫描文件数，默认 5000" },
+  { section: "ai", title: "启用应用残留扫描", desc: "检测卸载后遗留的支持文件、缓存和偏好设置，默认关" },
+  { section: "ai", title: "启用技能管理", desc: "在侧栏「技能」页列出各 AI 工具技能目录中的技能，支持移除（进回收站）" },
+  { section: "ai", title: "自动检查更新", desc: "打开技能页时自动在后台检查技能更新，默认开" },
+  { section: "ai", title: "久未使用窗口", desc: "技能清单按调用证据判断「久未使用」的最短天数；窗口过短容易误判" },
+  { section: "notifications", title: "清理完成后通知", desc: "后台清理结束或任务失败时弹出系统通知" },
+  { section: "notifications", title: "低磁盘提醒阈值", desc: "可用空间低于该值时提醒扫描" },
+  { section: "sysmaint", title: "托盘显示磁盘余量", desc: "托盘菜单每秒展示磁盘可用空间与占用条，仅文案变化时刷新，空闲零开销" },
+  { section: "sysmaint", title: "进程管理", desc: "列出正在运行的进程，可结束当前用户的进程；结束 AI agent 进程前会额外确认" },
+  { section: "sysmaint", title: "开机启动项", desc: "列出用户级开机启动项，可禁用/启用（macOS）；Windows 为只读查看" },
+  { section: "sysmaint", title: "应用卸载", desc: "应用本体 + 12 类残留一并列清单，勾选后进回收站；系统应用不可卸载" },
+  { section: "sysmaint", title: "注册表清理（Windows）", desc: "只扫文件关联残留，铁证条件全部满足才列出；删除前自动导出 .reg 备份" },
+  { section: "sysmaint", title: "右键菜单清理（Windows）", desc: "扫描注册表中指向已卸载软件的失效右键菜单项；三态判定，删除前自动导出 .reg 备份" },
+  { section: "sysmaint", title: "系统瘦身（Windows）", desc: "测量休眠文件与 WinSxS 占用，只提供官方命令（powercfg / DISM），不代为执行" },
+  { section: "sysmaint", title: "大文件清理", desc: "扫描所选目录中 ≥50MB 的文件，勾选后移入回收站；阈值可随时重过滤，不重扫" },
+  { section: "sysmaint", title: "重复文件清理", desc: "按内容两段哈希找完全相同的副本，每组至少保留一份；APFS 克隆与硬链接按真实可释放量提示" },
+  { section: "sysmaint", title: "磁盘空间分析", desc: "du 语义只读扫描任意文件夹：treemap 空间分布 + 快照对比空间变化；条目可入回收站，可撤销" },
+  { section: "advanced", title: "启用残留扫描", desc: "默认关；只列出卸载后遗留的目录，按风险分档，全部默认不勾，Group Containers 等仅审核" },
+  { section: "advanced", title: "清理确认策略", desc: "控制点击清理前是否弹出清单确认（§3.3）" },
+  { section: "advanced", title: "扫描的缓存分类", desc: "未勾选的分类不参与扫描，至少保留一个" },
+  { section: "advanced", title: "扫描系统级缓存", desc: "需先勾选「系统」分类，再开启此开关扫描需管理员权限的目录" },
+  { section: "advanced", title: "添加规则 ID", desc: "输入规则 ID 后不再扫描该项" },
+  { section: "advanced", title: "规则清单地址", desc: "远程规则商店 registry.json 地址，留空使用缓存或内置空清单" },
+  { section: "advanced", title: "允许修改内置规则", desc: "默认关；开启后内置规则可在规则商店编辑，修改以同 ID 覆盖文件保存；远程包也仅在开启时可覆盖内置" },
 ];
 
 const MCP_TOOLS = ["scan", "plan", "explain", "clean", "rules", "projects", "attribution", "history"];
@@ -89,6 +159,9 @@ const SCAN_CATEGORY_OPTIONS = [...ALL_SCAN_CATEGORIES].sort(
   (a, b) => CATEGORY_META[a].order - CATEGORY_META[b].order,
 );
 
+/** 搜索结果跳转时短暂高亮目标行；用 context 避免给每个 Row 透传 props。 */
+const HighlightContext = createContext<string | null>(null);
+
 /** A labeled row: title + description on the left, control on the right. */
 function Row({
   title,
@@ -99,8 +172,9 @@ function Row({
   description?: string;
   children: React.ReactNode;
 }) {
+  const highlightTitle = useContext(HighlightContext);
   return (
-    <div className="flex min-h-[var(--row-h-lg)] items-center justify-between gap-6 px-5 py-3.5">
+    <div data-setting-row data-setting-label={title} className={`flex min-h-[var(--row-h-lg)] items-center justify-between gap-6 px-5 py-3.5 ${highlightTitle === title ? "bg-accent-soft" : ""}`}>
       <div className="min-w-0 flex-1">
         <div className="text-md">{title}</div>
         {description && <div className="mt-0.5 text-xs text-text-muted">{description}</div>}
@@ -344,12 +418,8 @@ export function SettingsView() {  const scrollRef = useScrollFade<HTMLDivElement
     }).catch(() => setMcpError("复制失败，请手动选中文本复制"));
   };
   const [newIgnore, setNewIgnore] = useState("");
-  // 规则明细：进入规则页时加载一次，只读。
-  const [rules, setRules] = useState<RuleInfo[] | null>(null);
-  const [ruleStats, setRuleStats] = useState<RuleStatsReport | null>(null);
-  const [rulesError, setRulesError] = useState<string | null>(null);
-  const [rulesPageSize, setRulesPageSize] = useState(20);
-  const [rulesPage, setRulesPage] = useState(1);
+  const [ruleEditConfirm, setRuleEditConfirm] = useState(false);
+  const [transferPreview, setTransferPreview] = useState<Awaited<ReturnType<typeof previewCleanupSettingsImport>> | null>(null);
   // AI 设置：API Key 显隐、高级设置折叠、连接测试状态。
   const [showAIKey, setShowAIKey] = useState(false);
   const [aiAdvanced, setAIAdvanced] = useState(false);
@@ -357,22 +427,6 @@ export function SettingsView() {  const scrollRef = useScrollFade<HTMLDivElement
     state: "idle",
     msg: "",
   });
-  useEffect(() => {
-    if (section !== "rules" || rules !== null) return;
-    let cancelled = false;
-    void Promise.all([fetchRules(), fetchRuleStats()])
-      .then(([list, stats]) => {
-        if (cancelled) return;
-        setRules(list);
-        setRuleStats(stats);
-      })
-      .catch((e) => {
-        if (!cancelled) setRulesError(String(e));
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [section, rules]);
   // 版本号来自后端（构建时通过 -ldflags 注入），未取到前显示占位。
   const version = useUpdateStore((s) => s.status?.current) || "…";
 
@@ -380,21 +434,45 @@ export function SettingsView() {  const scrollRef = useScrollFade<HTMLDivElement
     if (!loaded) void load();
   }, [loaded, load]);
 
+  // 右侧顶部搜索：跨分区匹配设置项标题/描述，结果点击后跳转并高亮目标行。
+  const [searchQuery, setSearchQuery] = useState("");
+  const [highlightTitle, setHighlightTitle] = useState<string | null>(null);
+  const searchResults = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return [];
+    return SETTING_INDEX.filter((item) =>
+      `${item.title} ${item.desc} ${SECTIONS.find((s) => s.key === item.section)?.label ?? ""}`
+        .toLowerCase()
+        .includes(q)
+    ).slice(0, 12);
+  }, [searchQuery]);
+
+  useEffect(() => {
+    if (!highlightTitle) return;
+    const timer = window.setTimeout(() => {
+      const row = Array.from(document.querySelectorAll<HTMLElement>("[data-setting-row]")).find(
+        (el) => el.dataset.settingLabel === highlightTitle
+      );
+      row?.scrollIntoView({ block: "center", behavior: "smooth" });
+    }, 50);
+    const clear = window.setTimeout(() => setHighlightTitle(null), 1800);
+    return () => {
+      window.clearTimeout(timer);
+      window.clearTimeout(clear);
+    };
+  }, [highlightTitle, section]);
+
   if (!loaded) {
     return <div className="flex flex-1 items-center justify-center text-text-muted">加载设置…</div>;
   }
 
   const set = <K extends keyof Settings>(key: K) => (v: Settings[K]) => update(key, v);
 
-  const ruleCount = rules?.length ?? 0;
-  const rulesTotalPages = Math.max(1, Math.ceil(ruleCount / rulesPageSize));
-  const rulesCurrentPage = Math.min(rulesPage, rulesTotalPages);
-  const pagedRules = rules?.slice((rulesCurrentPage - 1) * rulesPageSize, rulesCurrentPage * rulesPageSize) ?? [];
-  const statsById = new Map((ruleStats?.rules ?? []).map((s) => [s.ruleId, s]));
-  const topRuleStats = [...(ruleStats?.rules ?? [])]
-    .filter((s) => s.hits > 0)
-    .sort((a, b) => b.lastBytes - a.lastBytes || b.hits - a.hits)
-    .slice(0, 5);
+  const jumpToSetting = (item: { section: string; title: string }) => {
+    setSection(item.section);
+    setSearchQuery("");
+    setHighlightTitle(item.title);
+  };
 
   const selectedCategories = settings.scanCategories?.length ? settings.scanCategories : ALL_SCAN_CATEGORIES;
   const toggleCategory = (key: SourceCategory, checked: boolean) => {
@@ -434,6 +512,62 @@ export function SettingsView() {  const scrollRef = useScrollFade<HTMLDivElement
       {/* Panel（在模态弹窗内随容器宽度自适应） */}
       <div ref={scrollRef} className="scroll-fade flex-1 overflow-auto p-6">
         <div className="mx-auto max-w-[680px]">
+          {/* 全局设置项搜索：匹配标题/描述/分区名，结果点击跳转并高亮。 */}
+          <div className="relative z-20 mb-5">
+            <div className="relative">
+              <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-text-muted" aria-hidden="true" />
+              <input
+                type="search"
+                aria-label="搜索设置项"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") setSearchQuery("");
+                }}
+                placeholder="搜索设置项…"
+                className="focus-ring interactive h-[var(--control-h)] w-full rounded-lg border border-border bg-surface pl-9 pr-9 text-sm text-text shadow-sm placeholder:text-text-muted focus:border-border-strong [&::-webkit-search-cancel-button]:hidden"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  aria-label="清空搜索"
+                  onClick={() => setSearchQuery("")}
+                  className="focus-ring interactive absolute right-2 top-1/2 inline-flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full text-text-muted hover:bg-surface-2 hover:text-text"
+                >
+                  <X size={13} />
+                </button>
+              )}
+            </div>
+            {searchQuery.trim() && (
+              <div
+                className="dialog-surface absolute left-0 right-0 top-full mt-1 max-h-72 overflow-auto rounded-lg border border-border bg-surface p-1"
+                style={{ boxShadow: "var(--shadow-pop)" }}
+              >
+                {searchResults.length === 0 ? (
+                  <div className="px-3 py-4 text-center text-xs text-text-muted">没有匹配的设置项</div>
+                ) : (
+                  searchResults.map((item) => (
+                    <button
+                      key={`${item.section}-${item.title}`}
+                      type="button"
+                      onClick={() => jumpToSetting(item)}
+                      className="focus-ring interactive flex w-full flex-col items-start gap-0.5 rounded-md px-3 py-2 text-left hover:bg-surface-2"
+                    >
+                      <span className="flex w-full items-center justify-between gap-2 text-sm text-text">
+                        <span className="truncate font-medium">{item.title}</span>
+                        <span className="shrink-0 text-2xs text-text-muted">
+                          {SECTIONS.find((s) => s.key === item.section)?.label}
+                        </span>
+                      </span>
+                      {item.desc && <span className="line-clamp-1 text-2xs text-text-muted">{item.desc}</span>}
+                    </button>
+                  ))
+                )}
+              </div>
+            )}
+          </div>
+
+          <HighlightContext.Provider value={highlightTitle}>
           {/* ── 通用 ────────────────────────────────────────────────────────── */}
           {section === "general" && (
             <>
@@ -554,27 +688,21 @@ export function SettingsView() {  const scrollRef = useScrollFade<HTMLDivElement
                   />
                 </Row>
 
-                <Row title="自定义保护名称" description="额外的 basename 或扩展名 deny glob（每行一个）">
-                  <textarea
-                    value={settings.customProtectedNames.join("\n")}
-                    onChange={(e) => {
-                      const names = e.target.value.split("\n").filter((s: string) => s.trim() !== "");
-                      update("customProtectedNames", names);
-                    }}
-                    className="w-full h-24 rounded-lg border border-border bg-surface px-3 text-sm text-text focus:outline-none focus:border-border-strong resize-y"
-                    placeholder="每行一个，如：*.cache, *.tmp"
+                <Row title="自定义保护名称" description="额外的 basename 或扩展名 deny glob（回车或点添加）">
+                  <TagInput
+                    value={settings.customProtectedNames}
+                    onChange={(v) => update("customProtectedNames", v)}
+                    label="自定义保护名称"
+                    placeholder="如：*.cache"
                   />
                 </Row>
 
-                <Row title="自定义保护扩展名" description="额外的文件扩展名 deny glob（每行一个，不含点）">
-                  <textarea
-                    value={settings.customProtectedExts.join("\n")}
-                    onChange={(e) => {
-                      const exts = e.target.value.split("\n").filter((s: string) => s.trim() !== "");
-                      update("customProtectedExts", exts);
-                    }}
-                    className="w-full h-24 rounded-lg border border-border bg-surface px-3 text-sm text-text focus:outline-none focus:border-border-strong resize-y"
-                    placeholder="每行一个，如：cache, tmp"
+                <Row title="自定义保护扩展名" description="额外的文件扩展名 deny glob（回车或点添加，不含点）">
+                  <TagInput
+                    value={settings.customProtectedExts}
+                    onChange={(v) => update("customProtectedExts", v)}
+                    label="自定义保护扩展名"
+                    placeholder="如：cache"
                   />
                 </Row>
               </Card>
@@ -1281,123 +1409,6 @@ export function SettingsView() {  const scrollRef = useScrollFade<HTMLDivElement
             </>
           )}
 
-          {/* ── 规则 ────────────────────────────────────────────────────────── */}
-          {section === "rules" && (
-            <>
-              <h1 className="mb-5 text-lg font-semibold">规则</h1>
-              <Card title="扫描规则">
-                <Row title="自定义规则目录" description="放置自定义扫描规则的目录（每个 JSON 一条规则）">
-                  <div className="flex items-center gap-2">
-                    <code className="rounded bg-surface-2 px-2 py-1 font-mono text-2xs text-text-secondary">
-                      {settings.customRulesDir}
-                    </code>
-                    <Button variant="secondary" icon={Folder} size="sm">
-                      打开
-                    </Button>
-                  </div>
-                </Row>
-              </Card>
-              <Card title="规则命中率">
-                <div className="px-5 py-3 text-xs text-text-secondary">
-                  基于 {formatCount(ruleStats?.totalScans ?? 0)} 次 GUI 扫描的本地累计统计。命中 = 规则实际量到内容，
-                  不受临时尺寸筛选影响；CLI / MCP 的临时扫描不计入分母。
-                </div>
-                {topRuleStats.length > 0 ? (
-                  <div className="space-y-1.5 px-5 pb-4">
-                    {topRuleStats.map((s) => (
-                      <div key={s.ruleId} className="flex items-center gap-3 text-xs">
-                        <span className="min-w-0 flex-1 truncate text-text-secondary" title={s.ruleId}>
-                          {s.name || s.ruleId}
-                        </span>
-                        <span className="shrink-0 tabular-nums text-text-muted">
-                          {s.hits}/{s.scans} · {Math.round(s.hitRate * 100)}%
-                        </span>
-                        <span className="w-20 shrink-0 text-right tabular-nums text-text-secondary">
-                          {formatBytes(s.lastBytes)}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <div className="px-5 pb-4 text-xs text-text-muted">还没有可统计的扫描命中，先运行一次扫描。</div>
-                )}
-              </Card>
-              <Card title={rules ? `规则明细（${rules.length} 条）` : "规则明细"}>
-                {rulesError && (
-                  <div className="px-5 py-3.5 text-xs text-text-muted">加载失败：{rulesError}</div>
-                )}
-                {!rulesError && rules === null && (
-                  <div className="px-5 py-3.5 text-xs text-text-muted">加载中…</div>
-                )}
-                {pagedRules.map((r) => (
-                  <div key={r.id} className="border-t border-border px-5 py-3 first:border-t-0">
-                    <div className="flex items-center justify-between gap-3">
-                      <span className="text-md">{r.name}</span>
-                      <code className="font-mono text-2xs text-text-muted">{r.id}</code>
-                    </div>
-                    {r.impactWarning && <div className="mt-0.5 text-xs text-redownload font-medium">⚠ {r.impactWarning}</div>}
-                    {r.impact && <div className="mt-0.5 text-xs text-text-secondary">{r.impact}</div>}
-                    <div className="mt-1 text-2xs text-text-muted">分类：{r.category}</div>
-                    {statsById.has(r.id) && (
-                      <div className="mt-1 text-2xs text-text-muted">
-                        命中 {statsById.get(r.id)!.hits}/{statsById.get(r.id)!.scans}
-                        （{Math.round(statsById.get(r.id)!.hitRate * 100)}%）· 最近 {formatBytes(statsById.get(r.id)!.lastBytes)}
-                      </div>
-                    )}
-                    {r.paths.length > 0 && (
-                      <ul className="mt-1 space-y-0.5">
-                        {r.paths.map((p) => (
-                          <li key={p}>
-                            <code className="font-mono text-2xs text-text-secondary">{p}</code>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </div>
-                ))}
-              </Card>
-              {rules && ruleCount > 0 && (
-                <div className="-mt-4 mb-6 flex flex-wrap items-center justify-between gap-3 text-xs text-text-muted">
-                  <label className="flex items-center gap-2">
-                    每页
-                    <Select
-                      value={String(rulesPageSize)}
-                      onChange={(v) => { setRulesPageSize(Number(v)); setRulesPage(1); }}
-                      options={[10, 20, 50, 100].map((n) => ({ value: String(n), label: String(n) }))}
-                      label="每页显示数量"
-                    />
-                    条
-                  </label>
-                  <div className="flex items-center gap-2">
-                    <span>
-                      {(rulesCurrentPage - 1) * rulesPageSize + 1}-
-                      {Math.min(rulesCurrentPage * rulesPageSize, ruleCount)} / {ruleCount}
-                    </span>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      icon={ChevronLeft}
-                      disabled={rulesCurrentPage <= 1}
-                      onClick={() => setRulesPage(rulesCurrentPage - 1)}
-                      aria-label="上一页"
-                    />
-                    <span>
-                      {rulesCurrentPage} / {rulesTotalPages}
-                    </span>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      icon={ChevronRight}
-                      disabled={rulesCurrentPage >= rulesTotalPages}
-                      onClick={() => setRulesPage(rulesCurrentPage + 1)}
-                      aria-label="下一页"
-                    />
-                  </div>
-                </div>
-              )}
-            </>
-          )}
-
           {/* ── 高级 ────────────────────────────────────────────────────────── */}
           {section === "sysmaint" && (
             <>
@@ -1443,6 +1454,13 @@ export function SettingsView() {  const scrollRef = useScrollFade<HTMLDivElement
                     checked={settings.sysmaintRegistry}
                     onChange={set("sysmaintRegistry")}
                     label="启用注册表清理"
+                  />
+                </Row>
+                <Row title="右键菜单清理（Windows）" description="扫描注册表中指向已卸载软件的失效右键菜单项；三态判定，删除前自动导出 .reg 备份">
+                  <Switch
+                    checked={settings.sysmaintContextMenu}
+                    onChange={set("sysmaintContextMenu")}
+                    label="启用右键菜单清理"
                   />
                 </Row>
                 <Row title="系统瘦身（Windows）" description="测量休眠文件与 WinSxS 占用，只提供官方命令（powercfg / DISM），不代为执行">
@@ -1508,6 +1526,67 @@ export function SettingsView() {  const scrollRef = useScrollFade<HTMLDivElement
                       { value: "never", label: "不再询问" },
                     ]}
                   />
+                </Row>
+              </Card>
+              <Card title="远程规则商店">
+                <Row
+                  title="规则清单地址"
+                  description="填入 registry.json 的 http(s) 地址；留空时使用本地缓存或内置空清单"
+                >
+                  <TextField
+                    value={settings.ruleStoreURL}
+                    onChange={(v) => update("ruleStoreURL", v)}
+                    label="规则清单地址"
+                    placeholder="https://example.com/rules/registry.json"
+                    className="w-72"
+                  />
+                </Row>
+              </Card>
+              <Card title="规则编辑">
+                <Row
+                  title="允许修改内置规则"
+                  description="默认关；开启后可在规则商店编辑内置规则，修改以同 ID 覆盖文件保存，关闭即恢复内置原样"
+                >
+                  <Switch
+                    checked={settings.allowBuiltinRuleEdit}
+                    onChange={(v) => {
+                      if (v) setRuleEditConfirm(true);
+                      else update("allowBuiltinRuleEdit", false);
+                    }}
+                    label="允许修改内置规则"
+                  />
+                </Row>
+              </Card>
+              <Card title="配置迁移">
+                <Row title="导出清理配置" description="导出扫描范围、分类、默认删除方式与忽略规则；不包含 API Key 和本机外观偏好">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    icon={CloudUpload}
+                    onClick={() => {
+                      void exportCleanupSettings().then((msg) => showToast(msg ? msg : "已导出清理配置", msg ? "error" : "success"));
+                    }}
+                  >
+                    导出
+                  </Button>
+                </Row>
+                <Row title="导入清理配置" description="先读取文件并预览摘要，确认后才会应用到本机设置">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    icon={CloudDownload}
+                    onClick={() => {
+                      void previewCleanupSettingsImport().then((preview) => {
+                        if (!preview.ok) {
+                          if (preview.message !== "cancelled") showToast(preview.message ?? "导入失败", "error");
+                          return;
+                        }
+                        setTransferPreview(preview);
+                      });
+                    }}
+                  >
+                    导入
+                  </Button>
                 </Row>
               </Card>
               <Card title="扫描范围">
@@ -1594,8 +1673,83 @@ export function SettingsView() {  const scrollRef = useScrollFade<HTMLDivElement
               </p>
             </>
           )}
+          </HighlightContext.Provider>
         </div>
       </div>
+
+      <Modal
+        open={!!transferPreview}
+        onClose={() => setTransferPreview(null)}
+        label={t("确认导入清理配置？")}
+        width={460}
+        initialFocusSelector="[data-action='cancel']"
+      >
+        <h2 className="text-base font-semibold">{t("确认导入清理配置？")}</h2>
+        <p className="mt-2 text-xs leading-relaxed text-text-secondary">
+          {t("将覆盖扫描范围、分类、默认删除方式与忽略规则；其余设置保持不变。")}
+        </p>
+        <div className="mt-3 rounded-lg bg-surface-2 px-3 py-2 text-2xs text-text-secondary">
+          <div>{t("删除方式")}：{transferPreview?.method === "permanent" ? t("永久删除") : t("移到回收站")}</div>
+          <div>{t("扫描根目录")}：{transferPreview?.scanRoots?.length ?? 0}</div>
+          <div>{t("忽略规则")}：{transferPreview?.ignoredRuleIds?.length ?? 0}</div>
+          <div>{t("系统维护开关")}：{transferPreview?.sysmaintEnabled ? t("开") : t("关")}</div>
+        </div>
+        <div className="mt-5 flex justify-end gap-2">
+          <Button data-action="cancel" onClick={() => setTransferPreview(null)}>
+            {t("取消")}
+          </Button>
+          <Button
+            variant="primary"
+            onClick={() => {
+              if (!transferPreview) return;
+              void applyCleanupSettingsImport(transferPreview).then((msg) => {
+                setTransferPreview(null);
+                if (msg) showToast(msg, "error");
+                else {
+                  showToast(t("已导入清理配置"), "success");
+                  void load();
+                }
+              });
+            }}
+          >
+            {t("确认导入")}
+          </Button>
+        </div>
+      </Modal>
+
+      <Modal
+        open={ruleEditConfirm}
+        onClose={() => setRuleEditConfirm(false)}
+        label={t("确认开启内置规则修改")}
+        width={460}
+        initialFocusSelector="[data-action='cancel']"
+      >
+        <div className="mb-4 flex items-start gap-3">
+          <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-destructive-soft text-destructive">
+            <AlertTriangle size={18} aria-hidden="true" />
+          </span>
+          <div>
+            <h2 className="text-base font-semibold">{t("确认开启内置规则修改？")}</h2>
+            <p className="mt-2 text-xs leading-relaxed text-text-secondary">
+              {t("内置规则会影响扫描范围与清理建议。开启后，编辑结果会写入自定义规则目录并覆盖同 ID 内置规则；关闭开关即可恢复内置原样。")}
+            </p>
+          </div>
+        </div>
+        <div className="flex justify-end gap-2">
+          <Button data-action="cancel" onClick={() => setRuleEditConfirm(false)}>
+            {t("取消")}
+          </Button>
+          <Button
+            variant="primary"
+            onClick={() => {
+              update("allowBuiltinRuleEdit", true);
+              setRuleEditConfirm(false);
+            }}
+          >
+            {t("确认开启")}
+          </Button>
+        </div>
+      </Modal>
     </div>
   );
 }

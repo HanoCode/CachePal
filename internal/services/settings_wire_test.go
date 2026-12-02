@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/HanoCode/CachePal/internal/core/clean"
+	"github.com/HanoCode/CachePal/internal/core/identity"
 	"github.com/HanoCode/CachePal/internal/core/rule"
 	"github.com/HanoCode/CachePal/internal/core/safety"
 	"github.com/HanoCode/CachePal/internal/core/scan"
@@ -90,7 +91,7 @@ func TestDefaultMethodSettingDrivesExecutor(t *testing.T) {
 	ts := &TaskService{Settings: ss}
 
 	exec := clean.NewLocalWithVetoer(safety.NewPolicy(home, nil, nil, nil, false), fakeTrashForWire{available: false}, nil)
-	cand := scan.Candidate{RuleID: "x", Paths: []string{f}, Risk: rule.RiskSafe}
+	cand := scan.Candidate{RuleID: "x", Paths: []string{f}, Risk: rule.RiskSafe, Identity: []identity.FileIdentity{identity.Capture(f)}}
 	method := clean.MethodTrash
 	if s := ts.settings(); s != nil && s.DefaultMethod == "permanent" {
 		method = clean.MethodPermanent
@@ -107,7 +108,7 @@ func TestDefaultMethodSettingDrivesExecutor(t *testing.T) {
 	execNoTrash := clean.NewLocalWithVetoer(safety.NewPolicy(home, nil, nil, nil, false), fakeTrashForWire{available: false}, nil)
 	f2 := filepath.Join(home, "y.bin")
 	_ = os.WriteFile(f2, make([]byte, 64), 0o644)
-	cand2 := scan.Candidate{RuleID: "y", Paths: []string{f2}, Risk: rule.RiskSafe}
+	cand2 := scan.Candidate{RuleID: "y", Paths: []string{f2}, Risk: rule.RiskSafe, Identity: []identity.FileIdentity{identity.Capture(f2)}}
 	results = execNoTrash.Execute(context.Background(), []scan.Candidate{cand2}, false, clean.MethodTrash)
 	if results[0].Err == nil {
 		t.Fatal("trash 方式在回收站不可用时应拒绝")

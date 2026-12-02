@@ -31,33 +31,34 @@ type CustomCleanupRuleDTO struct {
 	ModifiedDays           int      `json:"modifiedDays"`
 	Recursive              bool     `json:"recursive"`
 	RemoveEmptyDirectories bool     `json:"removeEmptyDirectories"`
+	SameFilesystem         bool     `json:"sameFilesystem"`
 }
 
 // CustomCleanupPreferencesDTO is the persisted rule set.
 type CustomCleanupPreferencesDTO struct {
-	SchemaVersion        int                     `json:"schemaVersion"`
-	IncludeStandardRules bool                    `json:"includeStandardRules"`
+	SchemaVersion        int                    `json:"schemaVersion"`
+	IncludeStandardRules bool                   `json:"includeStandardRules"`
 	Rules                []CustomCleanupRuleDTO `json:"rules"`
 }
 
 // CustomScanPrepareDTO is the authoritative result of a custom rule scan.
 // Other services consume it by scanID; the frontend cannot substitute rules.
 type CustomScanPrepareDTO struct {
-	ScanID           string   `json:"scanId"`
-	FileCount        int      `json:"fileCount"`
-	BytesCount       int64    `json:"bytesCount"`
-	EmptyDirCount    int      `json:"emptyDirCount"`
-	MissingRoots     int      `json:"missingRoots"`
-	Truncated        bool     `json:"truncated"`
-	Roots            []string `json:"roots"`
-	RuleNames        []string `json:"ruleNames"`
+	ScanID        string   `json:"scanId"`
+	FileCount     int      `json:"fileCount"`
+	BytesCount    int64    `json:"bytesCount"`
+	EmptyDirCount int      `json:"emptyDirCount"`
+	MissingRoots  int      `json:"missingRoots"`
+	Truncated     bool     `json:"truncated"`
+	Roots         []string `json:"roots"`
+	RuleNames     []string `json:"ruleNames"`
 }
 
 type customCleanupSession struct {
-	scanID           string
-	preferences      customcleanup.Preferences
-	result           customcleanup.ScanResult
-	includeStandard  bool
+	scanID          string
+	preferences     customcleanup.Preferences
+	result          customcleanup.ScanResult
+	includeStandard bool
 }
 
 // CustomCleanupService owns rule persistence and the authoritative scan
@@ -66,9 +67,9 @@ type CustomCleanupService struct {
 	ctx  context.Context
 	path string
 
-	mu      sync.Mutex
+	mu       sync.Mutex
 	sessions map[string]*customCleanupSession
-	order   []string
+	order    []string
 }
 
 var _ interface {
@@ -240,6 +241,7 @@ func toPreferencesDTO(prefs customcleanup.Preferences) CustomCleanupPreferencesD
 			MinimumMB: -1, MaximumMB: -1,
 			ModifiedMode: r.ModifiedTime.Mode, ModifiedDays: r.ModifiedTime.Days,
 			Recursive: r.Recursive, RemoveEmptyDirectories: r.RemoveEmptyDirectories,
+			SameFilesystem: r.SameFilesystem,
 		}
 		if r.MinimumBytes != nil {
 			dto.MinimumMB = float64(*r.MinimumBytes) / (1024 * 1024)
@@ -262,7 +264,8 @@ func fromPreferencesDTO(dto CustomCleanupPreferencesDTO) customcleanup.Preferenc
 			SchemaVersion: customcleanup.SchemaVersion, ID: r.ID, Name: r.Name,
 			Roots: append([]string{}, r.Roots...), NamePatterns: append([]string{}, r.NamePatterns...),
 			ModifiedTime: customcleanup.ModifiedTime{Mode: r.ModifiedMode, Days: r.ModifiedDays},
-			Recursive: r.Recursive, RemoveEmptyDirectories: r.RemoveEmptyDirectories,
+			Recursive:    r.Recursive, RemoveEmptyDirectories: r.RemoveEmptyDirectories,
+			SameFilesystem: r.SameFilesystem,
 		}
 		if r.MinimumMB >= 0 {
 			b := int64(r.MinimumMB * 1024 * 1024)

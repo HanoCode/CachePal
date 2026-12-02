@@ -18,6 +18,8 @@ import {
   Timer,
   Check,
   Undo2,
+  ArchiveRestore,
+  FolderOpen,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { CleanRecord, ScanRecord } from "@/services/types";
@@ -33,6 +35,10 @@ import {
   undoLargeFiles,
   undoDuplicates,
   undoDiskDelete,
+  fetchRestoreCenter,
+  openRestoreBackup,
+  undoRestoreCenter,
+  type RestoreCenterEntry,
 } from "@/services/api";
 import { showToast } from "@/stores/toastStore";
 import { SizeText } from "@/components/SizeText";
@@ -250,10 +256,12 @@ export function HistoryView() {
   const [scanHistory, setScanHistory] = useState<ScanRecord[]>([]);
   const [clearOpen, setClearOpen] = useState(false);
   const [clearing, setClearing] = useState(false);
+  const [restoreEntries, setRestoreEntries] = useState<RestoreCenterEntry[]>([]);
 
   const reload = () => {
     void fetchHistory().then(setHistory);
     void fetchScanHistory().then(setScanHistory);
+    void fetchRestoreCenter().then((rep) => setRestoreEntries(rep.entries));
   };
 
   // 历史由后端持久化：进入页面拉取一次；清理完成（lastResult 变化）或扫描完成后刷新。
@@ -363,6 +371,65 @@ export function HistoryView() {
         <p className="mt-3 text-xs text-text-muted">
           {t("点击记录展开逐项结果和失败原因。这是你第二次信任 CachePal 的依据。")}
         </p>
+
+        {/* 统一恢复中心：可撤销台账 + 已登记备份。 */}
+        <div className="mb-3 mt-8 flex items-center justify-between">
+          <h2 className="text-md font-semibold">{t("恢复中心")}</h2>
+          <span className="text-2xs text-text-muted">
+            {restoreEntries.length > 0 ? t("{n} 条恢复材料", { n: restoreEntries.length }) : t("暂无恢复材料")}
+          </span>
+        </div>
+        {restoreEntries.length > 0 ? (
+          <div className="card overflow-hidden">
+            {restoreEntries.slice(0, 12).map((entry, index) => (
+              <div key={`${entry.taskId ?? entry.location}-${index}`} className="flex items-center gap-3 border-b border-border px-4 py-3 last:border-b-0">
+                <ArchiveRestore size={14} className="shrink-0 text-text-muted" />
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-sm text-text-secondary">
+                    {entry.kind === "clean" ? entry.original : entry.location}
+                  </div>
+                  <div className="text-2xs text-text-muted">
+                    {entry.kind === "clean" ? t("回收站撤销") : t("备份文件")} · {entry.source ?? t("系统登记")}
+                  </div>
+                </div>
+                {entry.kind === "clean" && entry.undoable && entry.taskId && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    icon={Undo2}
+                    onClick={() => {
+                      const taskId = entry.taskId;
+                      if (!taskId) return;
+                      void (async () => {
+                        const msg = await undoRestoreCenter(taskId);
+                        if (msg) showToast(t("撤销失败") + "：" + msg, "error");
+                        else showToast(t("已还原本次清理"), "success");
+                        reload();
+                      })();
+                    }}
+                  >
+                    {t("撤销")}
+                  </Button>
+                )}
+                {entry.kind === "backup" && entry.location && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    icon={FolderOpen}
+                    disabled={!entry.exists}
+                    onClick={() => void openRestoreBackup(entry.location!)}
+                  >
+                    {t("打开目录")}
+                  </Button>
+                )}
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="card flex h-24 items-center justify-center text-text-muted">
+            {t("完成清理或备份后，这里会集中显示可恢复操作。")}
+          </div>
+        )}
 
         {/* 扫描历史：每次成功扫描的记录，条数由设置控制 */}
         <div className="mb-3 mt-8 flex items-center justify-between">

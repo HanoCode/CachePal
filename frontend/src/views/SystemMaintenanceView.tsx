@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Check, ChevronRight, RefreshCw, Shield, Sparkles, Wrench, FileSearch, Copy } from "lucide-react";
+import { Check, ChevronRight, RefreshCw, Shield, Sparkles, Wrench, FileSearch, Copy, MousePointerClick } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { Button } from "@/components/Button";
 import { Modal } from "@/components/Modal";
@@ -16,10 +16,11 @@ import { StartupView } from "@/views/StartupView";
 import { UninstallView } from "@/views/UninstallView";
 import { SlimView } from "@/views/SlimView";
 import { RegistryView } from "@/views/RegistryView";
+import { ContextMenuView } from "@/views/ContextMenuView";
 import { LargeFilesView } from "@/views/LargeFilesView";
 import { DuplicatesView } from "@/views/DuplicatesView";
 
-type MaintenanceTab = "maintenance" | "process" | "startup" | "uninstall" | "slim" | "registry" | "largefiles" | "dupes";
+type MaintenanceTab = "maintenance" | "process" | "startup" | "uninstall" | "slim" | "registry" | "contextmenu" | "largefiles" | "dupes";
 type View = { name: string };
 
 const categories = [
@@ -37,6 +38,7 @@ const moduleTabs: { id: Exclude<MaintenanceTab, "maintenance">; label: string; i
   { id: "process", label: "进程管理", icon: Wrench, enabled: "sysmaintProcess" },
   { id: "slim", label: "系统瘦身", icon: Sparkles, enabled: "sysmaintSlim" },
   { id: "registry", label: "注册表清理", icon: Shield, enabled: "sysmaintRegistry" },
+  { id: "contextmenu", label: "右键菜单清理", icon: MousePointerClick, enabled: "sysmaintContextMenu" },
   { id: "largefiles", label: "大文件清理", icon: FileSearch, enabled: "largeFilesEnabled" },
   { id: "dupes", label: "重复文件清理", icon: Copy, enabled: "duplicateFilesEnabled" },
 ];
@@ -49,7 +51,7 @@ export function SystemMaintenanceView({ onNavigate, onOpenSettings }: { onNaviga
 
   if (tab !== "maintenance") {
     const item = moduleTabs.find((entry) => entry.id === tab);
-    const Page = item?.id === "process" ? ProcessView : item?.id === "startup" ? StartupView : item?.id === "uninstall" ? UninstallView : item?.id === "slim" ? SlimView : item?.id === "largefiles" ? LargeFilesView : item?.id === "dupes" ? DuplicatesView : RegistryView;
+    const Page = item?.id === "process" ? ProcessView : item?.id === "startup" ? StartupView : item?.id === "uninstall" ? UninstallView : item?.id === "slim" ? SlimView : item?.id === "largefiles" ? LargeFilesView : item?.id === "dupes" ? DuplicatesView : item?.id === "contextmenu" ? ContextMenuView : RegistryView;
     return (
       <div className="flex min-h-0 flex-1 flex-col">
         <div className="flex shrink-0 items-center gap-3 border-b border-border bg-surface px-6 py-3">
