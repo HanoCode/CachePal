@@ -54,7 +54,7 @@ func (t *TaskService) startCleanJournal(taskID string, cands []scan.Candidate, m
 
 // checkpointCleanJournal 在单个候选项执行后累加其已移动条目。失败只发事件，
 // 不回滚已完成的操作（trash-first 下最坏情况仍是回收站里多一批文件）。
-func (t *TaskService) checkpointCleanJournal(taskID, ruleID, name string, moved []trash.Entry) {
+func (t *TaskService) checkpointCleanJournal(taskID string, index int, ruleID, name string, moved []trash.Entry) {
 	path := cleanJournalPath(taskID)
 	if path == "" {
 		return
@@ -63,7 +63,7 @@ func (t *TaskService) checkpointCleanJournal(taskID, ruleID, name string, moved 
 	if err != nil || j == nil {
 		return
 	}
-	j.RecordResult(ruleID, name, moved)
+	j.RecordResultAt(index, ruleID, name, moved)
 	if err := clean.SaveJournal(path, j); err != nil {
 		t.emit(EventError, "更新清理恢复记录失败："+err.Error())
 	}
@@ -171,6 +171,10 @@ func (t *TaskService) RecoverPending() RecoverResultDTO {
 			rep.Restored += len(r.Restored)
 			rep.Missing += len(r.Missing)
 			rep.Failed += len(r.Failed)
+			if len(r.Failed) > 0 {
+				// 失败项保留台账，用户修复权限/路径冲突后可再次恢复。
+				continue
+			}
 		}
 		if err := clean.DiscardJournal(cleanJournalPath(j.TaskID)); err != nil {
 			t.emit(EventError, "清除恢复记录失败："+err.Error())

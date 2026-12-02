@@ -213,19 +213,38 @@ func (s *Store) Restore(entryID string) error {
 			return fmt.Errorf("隔离区内容校验失败，拒绝恢复: %w", err)
 		}
 	}
+	var restored []ArtifactRecord
 	for _, a := range m.Artifacts {
 		if err := os.MkdirAll(filepath.Dir(a.OriginalPath), 0o700); err != nil {
+			rollbackRestore(s, entryDir, m, restored)
 			return err
 		}
 		if err := moveVerified(filepath.Join(entryDir, a.StoredPath), a.OriginalPath, a); err != nil {
+			rollbackRestore(s, entryDir, m, restored)
 			return err
 		}
+		restored = append(restored, a)
 	}
 	m.State = StateRestored
 	if err := writeManifest(entryDir, m); err != nil {
+		rollbackRestore(s, entryDir, m, restored)
 		return err
 	}
 	s.journal("restore", m)
+	return nil
+}
+
+func rollbackRestore(s *Store, entryDir string, m *Manifest, restored []ArtifactRecord) error {
+	var errs []error
+	for i := len(restored) - 1; i >= 0; i-- {
+		a := restored[i]
+		if rerr := moveVerified(a.OriginalPath, filepath.Join(entryDir, a.StoredPath), a); rerr != nil {
+			errs = append(errs, rerr)
+		}
+	}
+	if len(errs) > 0 {
+		return errors.Join(errs...)
+	}
 	return nil
 }
 

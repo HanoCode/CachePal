@@ -14,7 +14,11 @@
 // enabled path gated by policy.
 package trash
 
-import "context"
+import (
+	"context"
+	"errors"
+	"strings"
+)
 
 // Trash moves paths to the operating system's trash.
 type Trash interface {
@@ -32,10 +36,32 @@ type Trash interface {
 	Available() bool
 }
 
+// Restorer is an optional platform capability for backends that can restore a
+// specific trash entry. Backends without it use the executor's safe rename
+// fallback (where the trash location is directly known).
+type Restorer interface {
+	Restore(ctx context.Context, entry Entry) error
+}
+
 // Entry records a moved item so it can be restored later by the undo system.
 type Entry struct {
 	OriginalPath string `json:"original"`
 	TrashedName  string `json:"trashed_name"`
 	Size         int64  `json:"size"`
 	MovedAt      string `json:"moved_at"`
+}
+
+// MoveError 聚合一次 Move 中的逐路径失败原因。
+type MoveError struct {
+	Reasons []string
+}
+
+func (e *MoveError) Error() string { return strings.Join(e.Reasons, "; ") }
+
+// Unwrap 使 errors.Is/As 能透出底层原因；非空时返回首个原因。
+func (e *MoveError) Unwrap() error {
+	if len(e.Reasons) == 0 {
+		return nil
+	}
+	return errors.New(e.Reasons[0])
 }
