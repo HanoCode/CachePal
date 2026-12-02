@@ -47,6 +47,36 @@ export function Drawer({
     focusRoot.current?.querySelector<HTMLElement>(initialFocusSelector)?.focus();
   }, [open, initialFocusSelector]);
 
+  // 焦点陷阱：Tab 在面板内循环，关闭时归还焦点到触发元素。
+  useEffect(() => {
+    if (!open) return;
+    const root = focusRoot.current?.closest("[role='dialog']") as HTMLElement | null;
+    if (!root) return;
+    const trigger = document.activeElement as HTMLElement | null;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Tab") return;
+      const focusables = root.querySelectorAll<HTMLElement>(
+        'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      );
+      if (focusables.length === 0) return;
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      const active = document.activeElement as HTMLElement | null;
+      if (e.shiftKey && (active === first || !root.contains(active))) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && (active === last || !root.contains(active))) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+    root.addEventListener("keydown", onKeyDown);
+    return () => {
+      root.removeEventListener("keydown", onKeyDown);
+      trigger?.focus?.();
+    };
+  }, [open]);
+
   return (
     <AnimatePresence>
       {open && (

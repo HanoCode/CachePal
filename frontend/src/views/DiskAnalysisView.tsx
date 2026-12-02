@@ -162,7 +162,13 @@ export function DiskAnalysisView() {
     if (!remainder) return;
     const next = remainder.offset + remainder.page.length;
     const page = await fetchDiskRemainder(result?.scanId ?? "", next, 200);
-    setRemainder({ ...remainder, page: page.entries, total: page.total, offset: next });
+    // 追加而非替换：已加载的条目保留，只append下一页（去重防止后端重发）。
+    setRemainder({
+      ...remainder,
+      page: [...remainder.page, ...page.entries],
+      total: page.total,
+      offset: next,
+    });
   }, [remainder, result]);
 
   const runTrash = useCallback(

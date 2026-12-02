@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Events } from "@wailsio/runtime";
 import * as Tooltip from "@radix-ui/react-tooltip";
 import { useMouseHalo } from "@/lib/mouseHaloEffect";
@@ -40,6 +40,7 @@ import {
   Bot,
   ArchiveRestore,
   ShieldCheck,
+  Store,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useScanStore } from "@/stores/scanStore";
@@ -54,12 +55,15 @@ import { UpdateDialog } from "@/components/UpdateDialog";
 import { OFFICIAL_SITE_URL, openExternal } from "@/lib/links";
 import type { CacheItem } from "@/services/types";
 import { Dashboard } from "@/views/Dashboard";
-import { SystemOverview } from "@/views/SystemOverview";
-import { SourceDetail } from "@/views/SourceDetail";
+// 首屏只加载仪表盘；其余视图按需懒加载，缩小首包。
+// SourceDetail 由 Dashboard 静态引用，保持静态导入避免重复分块。
+const SystemOverview = lazy(() => import("@/views/SystemOverview").then((m) => ({ default: m.SystemOverview })));
+const HistoryView = lazy(() => import("@/views/HistoryView").then((m) => ({ default: m.HistoryView })));
+const RuleStoreView = lazy(() => import("@/views/RuleStoreView").then((m) => ({ default: m.RuleStoreView })));
+const SettingsView = lazy(() => import("@/views/SettingsView").then((m) => ({ default: m.SettingsView })));
 import { useChildStore } from "@/stores/childStore";
 import { CHILD_KEY_SEP, isChildKey, ruleIdOfKey } from "@/lib/selectionKeys";
-import { HistoryView } from "@/views/HistoryView";
-import { SettingsView } from "@/views/SettingsView";
+import { SourceDetail } from "@/views/SourceDetail";
 import { Drawer } from "@/components/Drawer";
 import { SettingsModal } from "@/components/SettingsModal";
 import { AboutModal } from "@/components/AboutModal";
@@ -99,6 +103,7 @@ import { CommandPalette, type CommandItem } from "@/components/CommandPalette";
 type View =
   | { name: "overview" }
   | { name: "dashboard" }
+  | { name: "rulestore" }
   | { name: "skills" }
   | { name: "aihub" }
   | { name: "quarantine" }
@@ -147,10 +152,13 @@ const NAV_GROUPS: NavGroup[] = [
     labelKey: "nav.group.overview",
     items: [{ key: "overview", labelKey: "nav.overview", icon: Home, view: { name: "overview" } }],
   },
-  // 清理：唯一默认首页，空间优先。
+  // 清理与规则商店：清理是默认首页；规则商店常驻第二位，便于发现社区规则。
   {
     labelKey: null,
-    items: [{ key: "dashboard", labelKey: "nav.scan", icon: LayoutDashboard, view: { name: "dashboard" } }],
+    items: [
+      { key: "dashboard", labelKey: "nav.scan", icon: LayoutDashboard, view: { name: "dashboard" } },
+      { key: "rulestore", labelKey: "nav.rulestore", icon: Store, view: { name: "rulestore" } },
+    ],
   },
   // 分析：只读，不删除。
   {
@@ -468,7 +476,7 @@ function DiskSummary() {
   if (!disk) {
     return (
       <div
-        className="flex h-[var(--control-h)] w-[240px] shrink-0 items-center rounded-lg px-3 text-2xs text-text-muted"
+        className="flex h-[var(--control-h)] w-[280px] shrink-0 items-center rounded-lg px-3 text-2xs text-text-muted"
         style={{
           background: "linear-gradient(100deg, var(--accent-soft), transparent)",
           border: "1px solid var(--accent-soft)",
@@ -481,7 +489,7 @@ function DiskSummary() {
   const d = diskBreakdown(disk, sources);
   return (
     <div
-      className="flex h-9 w-[240px] shrink-0 flex-col justify-center gap-0.5 rounded-lg px-3"
+      className="flex h-9 w-[280px] shrink-0 flex-col justify-center gap-1.5 rounded-lg px-3"
       style={{
         background: "linear-gradient(100deg, var(--accent-soft) 0%, transparent 100%)",
         border: "1px solid var(--accent-soft)",
@@ -489,16 +497,16 @@ function DiskSummary() {
       }}
       title={`${disk.label} · ${t("已使用")} ${formatBytes(d.usedBytes)}/${formatBytes(d.totalBytes)}`}
     >
-      <div className="flex items-baseline justify-between gap-2 leading-none">
-        <span className="flex min-w-0 items-center gap-1 truncate text-2xs text-text-secondary">
-          <HardDrive size={12} className="shrink-0 text-accent" aria-hidden="true" />
-          <span className="truncate">{disk.label}</span>
+      <div className="flex items-center justify-between gap-3 leading-none">
+        <span className="flex min-w-0 items-center gap-1.5">
+          <HardDrive size={13} className="shrink-0 text-accent" aria-hidden="true" />
+          <span className="truncate text-xs font-medium text-text">{disk.label}</span>
         </span>
-        <span className="tabular shrink-0 text-2xs font-medium tabular-nums">
+        <span className="tabular shrink-0 text-2xs text-text-secondary tabular-nums">
           {t("已使用")} {formatBytes(d.usedBytes)}/{formatBytes(d.totalBytes)}
         </span>
       </div>
-      <DiskSegmentsBar d={d} className="h-1" showFreeLabel={false} accentOnly />
+      <DiskSegmentsBar d={d} className="h-1.5" showFreeLabel={false} accentOnly />
     </div>
   );
 }
@@ -991,15 +999,22 @@ export function App() {
         >
           <RecoveryNotice />
           {view.name === "overview" && (
-            <SystemOverview
-              onOpenScan={() => setView({ name: "dashboard" })}
-              onOpenAnalysis={() => setView({ name: "dashboard" })}
-              onOpenAgents={() => setView({ name: "skills" })}
-              onOpenHistory={() => setView({ name: "history" })}
-            />
+            <Suspense fallback={null}>
+              <SystemOverview
+                onOpenScan={() => setView({ name: "dashboard" })}
+                onOpenAnalysis={() => setView({ name: "dashboard" })}
+                onOpenAgents={() => setView({ name: "skills" })}
+                onOpenHistory={() => setView({ name: "history" })}
+              />
+            </Suspense>
           )}
           {view.name === "dashboard" && (
             <Dashboard onOpenSource={(id) => setView({ name: "source", id })} />
+          )}
+          {view.name === "rulestore" && (
+            <Suspense fallback={null}>
+              <RuleStoreView />
+            </Suspense>
           )}
           {view.name === "skills" && <SkillsView />}
           {view.name === "aihub" && <AiHubView />}
@@ -1017,12 +1032,18 @@ export function App() {
           {view.name === "disk" && <DiskAnalysisView />}
           {view.name === "projects" && <ProjectsView />}
           {view.name === "source" && source && (
-            <SourceDetail
-              source={source}
-              onBack={() => setView({ name: "dashboard" })}
-            />
+            <Suspense fallback={null}>
+              <SourceDetail
+                source={source}
+                onBack={() => setView({ name: "dashboard" })}
+              />
+            </Suspense>
           )}
-          {view.name === "history" && <HistoryView />}
+          {view.name === "history" && (
+            <Suspense fallback={null}>
+              <HistoryView />
+            </Suspense>
+          )}
 
           {/* 选中项浮动栏：扫描概览与明细页共用，有勾选才显示。 */}
           {(view.name === "dashboard" || view.name === "source") && (
@@ -1064,7 +1085,7 @@ export function App() {
           </button>
         )}
 
-        {/* 清理结果条（苹果式“撤销”）。文件已移入废纸篓，撤销是真实恢复。 */}
+        {/* 清理结果条（苹果式“撤销”）。文件已移入废纸篓，撤销是真实恢复；永久删除时改为提示且不可撤销。 */}
         {undoToast && task.lastResult && (
           <div className="material border-t border-border px-5 py-2.5">
             <div className="flex items-center justify-between gap-4">
@@ -1078,7 +1099,10 @@ export function App() {
                 <span className="tabular font-medium text-text">
                   {formatBytes(task.lastResult.reclaimed)}
                 </span>{" "}
-                · {t("文件已移到废纸篓")}
+                ·{" "}
+                {task.lastResult.method === "permanent" || !task.lastResult.undoable
+                  ? t("已永久删除，不可恢复")
+                  : t("文件已移到废纸篓")}
                 {task.items.some((i) => i.state === "failed" || i.state === "skipped") && (
                   <span className="text-2xs text-text-muted">
                     （{t("含")}{" "}
@@ -1090,25 +1114,38 @@ export function App() {
                 )}
               </button>
               <div className="flex items-center gap-2">
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  disabled={task.undoing}
-                  onClick={async () => {
-                    const ok = await task.undoLast();
-                    setUndoToast(!ok);
-                  }}
-                >
-                  {task.undoing ? t("恢复中…") : t("撤销")}
-                </Button>
-                <button
-                  type="button"
-                  onClick={() => setUndoToast(false)}
-                  aria-label={t("关闭")}
-                  className="focus-ring interactive rounded-sm p-1 text-text-muted hover:text-text"
-                >
-                  <X size={14} />
-                </button>
+                {task.lastResult.method === "permanent" || !task.lastResult.undoable ? (
+                  <button
+                    type="button"
+                    onClick={() => setUndoToast(false)}
+                    aria-label={t("关闭")}
+                    className="focus-ring interactive rounded-sm p-1 text-text-muted hover:text-text"
+                  >
+                    <X size={14} />
+                  </button>
+                ) : (
+                  <>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      disabled={task.undoing}
+                      onClick={async () => {
+                        const ok = await task.undoLast();
+                        setUndoToast(!ok);
+                      }}
+                    >
+                      {task.undoing ? t("恢复中…") : t("撤销")}
+                    </Button>
+                    <button
+                      type="button"
+                      onClick={() => setUndoToast(false)}
+                      aria-label={t("关闭")}
+                      className="focus-ring interactive rounded-sm p-1 text-text-muted hover:text-text"
+                    >
+                      <X size={14} />
+                    </button>
+                  </>
+                )}
               </div>
             </div>
 
@@ -1184,7 +1221,9 @@ export function App() {
 
       {/* 设置模态弹窗：居中 + 背景虚化（§5.2）。 */}
       <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)}>
-        <SettingsView />
+        <Suspense fallback={null}>
+          <SettingsView />
+        </Suspense>
       </SettingsModal>
 
       <AboutModal open={aboutOpen} onClose={() => setAboutOpen(false)} />

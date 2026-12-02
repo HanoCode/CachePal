@@ -46,6 +46,37 @@ export function Modal({
     focusRoot.current?.querySelector<HTMLElement>(initialFocusSelector)?.focus();
   }, [open, initialFocusSelector]);
 
+  // 焦点陷阱：Tab 在对话框内循环，关闭时把焦点归还触发元素（屏幕阅读器
+  // 与键盘用户不被丢到背景页面）。仅在打开时挂载，卸载即还原。
+  useEffect(() => {
+    if (!open) return;
+    const root = focusRoot.current;
+    if (!root) return;
+    const trigger = document.activeElement as HTMLElement | null;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Tab") return;
+      const focusables = root.querySelectorAll<HTMLElement>(
+        'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      );
+      if (focusables.length === 0) return;
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      const active = document.activeElement as HTMLElement | null;
+      if (e.shiftKey && (active === first || !root.contains(active))) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && (active === last || !root.contains(active))) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+    root.addEventListener("keydown", onKeyDown);
+    return () => {
+      root.removeEventListener("keydown", onKeyDown);
+      trigger?.focus?.();
+    };
+  }, [open]);
+
   // Portal 到 body：父级 .scroll-fade 的 mask-image 会限制 fixed 定位，
   // 不脱离该层时遮罩与弹窗会被裁在内容区。
   return createPortal(
