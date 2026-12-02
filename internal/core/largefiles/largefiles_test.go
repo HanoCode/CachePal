@@ -142,3 +142,46 @@ func TestNormalizeRoots(t *testing.T) {
 		t.Fatalf("~ 展开失败，得到 %v", got)
 	}
 }
+
+// 嵌套根剔除：父目录在列表中时子目录不再重复扫描。
+func TestNormalizeRootsExcludesNested(t *testing.T) {
+	dir := t.TempDir()
+	child := filepath.Join(dir, "child")
+	if err := os.MkdirAll(child, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	got := normalizeRoots([]string{dir, child})
+	if len(got) != 1 {
+		t.Fatalf("子根应被剔除，得到 %v", got)
+	}
+	if got[0] != dir {
+		t.Fatalf("应保留父根 %q，得到 %q", dir, got[0])
+	}
+}
+
+// 同一文件经多条根路径可达时只计一次（inode 去重）。
+func TestScanDeduplicatesSameInode(t *testing.T) {
+	dirA := t.TempDir()
+	dirB := t.TempDir()
+	big := make([]byte, CandidateFloorBytes)
+	for i := range big {
+		big[i] = byte(i)
+	}
+	pa := filepath.Join(dirA, "a.bin")
+	pb := filepath.Join(dirB, "b.bin")
+	if err := os.WriteFile(pa, big, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(pa, pb); err != nil {
+		t.Fatal(err)
+	}
+
+	s := New()
+	res, err := s.Scan(context.Background(), []string{dirA, dirB}, CandidateFloorBytes, Exclusions{}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.TotalCount != 1 {
+		t.Fatalf("symlink 目标与源只应计一次，TotalCount=%d", res.TotalCount)
+	}
+}

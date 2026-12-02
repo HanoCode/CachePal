@@ -223,12 +223,23 @@ func (t *TaskService) ScanCustom(scanID string, prefs CustomCleanupPreferencesDT
 		summary.ReclaimableBytes = 0
 	}
 	refs := map[string]scan.Candidate{}
-	// 跨规则全局去重：同一文件被多条规则命中时只保留第一条（按规则顺序），
-	// 避免同一路径重复计入可回收量与清单。
+	mergeCustomSources(&summary, session.preferences.Rules, session.result.Files, refs)
+
+	t.mu.Lock()
+	t.customRefs = refs
+	t.mu.Unlock()
+	t.emit(EventScanDone, summary)
+	return summary, nil
+}
+
+// mergeCustomSources 把自定义规则命中的文件合并进 summary，并按规则顺序
+// 生成 ItemDTO 与清理引用。跨规则全局去重：同一路径被多条规则命中时只保留
+// 第一条，避免重复计入可回收量与清单。
+func mergeCustomSources(summary *SummaryDTO, rules []customcleanup.Rule, files []customcleanup.Entry, refs map[string]scan.Candidate) {
 	globalSeen := map[string]bool{}
-	for _, rule := range session.preferences.Rules {
+	for _, rule := range rules {
 		items := make([]ItemDTO, 0)
-		for _, f := range session.result.Files {
+		for _, f := range files {
 			if f.RuleID != rule.ID {
 				continue
 			}
@@ -253,7 +264,6 @@ func (t *TaskService) ScanCustom(scanID string, prefs CustomCleanupPreferencesDT
 			ID: "custom." + rule.ID, Name: rule.Name, Icon: "FolderPlus",
 			Category: "custom", Items: items, WorstReg: "destructive",
 		})
-		summary.ReclaimableBytes += int64(len(items)) // replaced below
 	}
 	summary.ReclaimableBytes = 0
 	for _, source := range summary.Sources {
@@ -261,11 +271,6 @@ func (t *TaskService) ScanCustom(scanID string, prefs CustomCleanupPreferencesDT
 			summary.ReclaimableBytes += item.SizeBytes
 		}
 	}
-	t.mu.Lock()
-	t.customRefs = refs
-	t.mu.Unlock()
-	t.emit(EventScanDone, summary)
-	return summary, nil
 }
 
 func (s *customCleanupSession) roots() []string {
