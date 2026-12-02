@@ -6,7 +6,7 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Check, ChevronDown } from "lucide-react";
+import { Check, ChevronDown, Plus, X } from "lucide-react";
 
 export function Switch({
   checked,
@@ -226,6 +226,80 @@ export function TextField({
       onChange={(e) => onChange(e.target.value)}
       className={`focus-ring interactive h-[var(--control-h)] w-48 rounded-lg border border-border bg-surface px-3 text-sm text-text shadow-sm transition-[border-color,box-shadow] duration-150 placeholder:text-text-muted focus:border-border-strong focus:shadow-[0_0_0_3px_var(--accent-soft)] ${className}`}
     />
+  );
+}
+
+/** Tag group input: type + Enter/comma or click 添加; each tag is removable. */
+export function TagInput({
+  value,
+  onChange,
+  label,
+  placeholder,
+}: {
+  value: string[];
+  onChange: (v: string[]) => void;
+  label: string;
+  placeholder?: string;
+}) {
+  const [draft, setDraft] = useState("");
+
+  const addTags = () => {
+    const incoming = draft
+      .split(/[,，\n]/u)
+      .map((s) => s.trim())
+      .filter((s) => s !== "" && !value.includes(s));
+    if (incoming.length === 0) return;
+    onChange([...value, ...incoming]);
+    setDraft("");
+  };
+
+  return (
+    <div className="w-64 rounded-lg border border-border bg-surface p-2 shadow-sm transition-[border-color,box-shadow] duration-150 focus-within:border-border-strong focus-within:shadow-[0_0_0_3px_var(--accent-soft)]">
+      <div className="flex flex-wrap items-center gap-1.5">
+        {value.map((tag) => (
+          <span
+            key={tag}
+            className="inline-flex h-[var(--control-h-sm)] items-center gap-1 rounded-full bg-accent-soft pl-2 pr-1 text-2xs font-medium text-accent"
+          >
+            <span className="max-w-[9rem] truncate">{tag}</span>
+            <button
+              type="button"
+              aria-label={`移除 ${tag}`}
+              onClick={() => onChange(value.filter((v) => v !== tag))}
+              className="focus-ring interactive inline-flex h-4 w-4 items-center justify-center rounded-full hover:bg-destructive-soft hover:text-destructive"
+            >
+              <X size={10} />
+            </button>
+          </span>
+        ))}
+        <input
+          type="text"
+          aria-label={label}
+          value={draft}
+          placeholder={value.length === 0 ? placeholder : undefined}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === "," || e.key === "，") {
+              e.preventDefault();
+              addTags();
+            }
+          }}
+          onBlur={addTags}
+          className="outline-none h-[var(--control-h-sm)] min-w-[5rem] flex-1 bg-transparent text-xs text-text placeholder:text-text-muted"
+        />
+      </div>
+      <div className="mt-2 flex justify-end">
+        <button
+          type="button"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={addTags}
+          className="focus-ring interactive inline-flex h-[var(--control-h-sm)] items-center gap-1 rounded-md border border-border px-2 text-2xs text-text-secondary hover:border-accent hover:text-accent"
+        >
+          <Plus size={12} />
+          添加
+        </button>
+      </div>
+    </div>
   );
 }
 

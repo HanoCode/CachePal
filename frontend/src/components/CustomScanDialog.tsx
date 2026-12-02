@@ -372,6 +372,10 @@ export function CustomScanDialog({
                   <input type="checkbox" checked={active.removeEmptyDirectories} onChange={(e) => patch({ removeEmptyDirectories: e.target.checked })} className="accent-[var(--accent)]" />
                   {t("移除空目录")}
                 </label>
+                <label className="flex items-center gap-2 text-xs text-text">
+                  <input type="checkbox" checked={active.sameFilesystem ?? false} onChange={(e) => patch({ sameFilesystem: e.target.checked })} className="accent-[var(--accent)]" />
+                  {t("不跨挂载点")}
+                </label>
               </div>
             </div>
           ) : (

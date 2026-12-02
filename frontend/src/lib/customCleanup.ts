@@ -27,6 +27,7 @@ export function createCustomRule(): CustomCleanupRuleDTO {
     modifiedDays: 30,
     recursive: true,
     removeEmptyDirectories: false,
+    sameFilesystem: false,
   };
 }
 

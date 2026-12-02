@@ -61,7 +61,7 @@ export function GuideModal({ open, onClose }: { open: boolean; onClose: () => vo
         </GuideSection>
         <GuideSection icon={Settings2} title={t("偏好设置")}>
           {t(
-            "可设置保留最近使用项、默认删除方式（回收站或永久删除）、自定义规则目录（~/.cachepal/rules）与自动检查更新。"
+            "可设置保留最近使用项、默认删除方式（回收站或永久删除）与自动检查更新；自定义规则在侧栏「规则商店」查看。"
           )}
         </GuideSection>
       </div>
