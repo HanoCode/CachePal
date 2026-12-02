@@ -502,6 +502,10 @@ export interface Settings {
   // Rules
   /** Where custom scan rules live. */
   customRulesDir: string;
+  /** Allow same-ID custom rules or remote packs to override builtin rules. */
+  allowBuiltinRuleEdit: boolean;
+  /** Remote rule store catalog URL. Empty uses cached or builtin catalog. */
+  ruleStoreURL: string;
   /** Whether to show the mouse halo scroll effect. */
   mouseHaloEnabled: boolean;
 
@@ -573,6 +577,7 @@ export interface Settings {
   sysmaintStartup: boolean;
   sysmaintUninstall: boolean;
   sysmaintRegistry: boolean;
+  sysmaintContextMenu: boolean;
   sysmaintSlim: boolean;
   sysmaintDisk: boolean; // 磁盘空间分析（只读分析 + 回收站删除）
 

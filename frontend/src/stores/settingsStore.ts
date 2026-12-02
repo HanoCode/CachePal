@@ -1,11 +1,14 @@
 import { create } from "zustand";
 import type { Settings } from "@/services/types";
 import { defaultSettings, loadSettings, saveSettings } from "@/services/api";
+import { showToast } from "@/stores/toastStore";
+import { t } from "@/lib/i18n";
 
 /**
  * Settings store. Loads once on mount, applies optimistic updates and persists
- * each change. The backend is the eventual source of truth; for now we mirror
- * to localStorage via the service layer.
+ * each change. The backend is the eventual source of truth; saves are
+ * serialized (one in flight at a time) so concurrent updates can't interleave
+ * writes — a failed save rolls back the local mirror and surfaces the error.
  */
 interface SettingsStore {
   settings: Settings;
@@ -14,6 +17,10 @@ interface SettingsStore {
   update: <K extends keyof Settings>(key: K, value: Settings[K]) => void;
   reset: () => void;
 }
+
+// 串行保存队列：任何时刻最多一个保存请求在途，后来的更新排队等待，
+// 避免并发读写 settings.json 造成丢更新。
+let saveChain: Promise<void> = Promise.resolve();
 
 export const useSettingsStore = create<SettingsStore>((set, get) => ({
   settings: defaultSettings,
@@ -26,13 +33,28 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
   },
 
   update: (key, value) => {
-    const next = { ...get().settings, [key]: value };
+    const prev = get().settings;
+    const next = { ...prev, [key]: value };
     set({ settings: next });
-    void saveSettings(next);
+    saveChain = saveChain
+      .catch(() => undefined)
+      .then(() => saveSettings(next))
+      .catch((err) => {
+        // 保存失败：回滚本地镜像并提示，用户可重试（下次 update 会再排队保存）。
+        set({ settings: prev });
+        showToast(err instanceof Error ? err.message : t("设置保存失败"), "error");
+      });
   },
 
   reset: () => {
+    const prev = get().settings;
     set({ settings: defaultSettings });
-    void saveSettings(defaultSettings);
+    saveChain = saveChain
+      .catch(() => undefined)
+      .then(() => saveSettings(defaultSettings))
+      .catch((err) => {
+        set({ settings: prev });
+        showToast(err instanceof Error ? err.message : t("设置保存失败"), "error");
+      });
   },
 }));

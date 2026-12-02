@@ -107,6 +107,11 @@ export const useScanStore = create<ScanStore>((set, get) => ({
   },
 
   startScan: async () => {
+    // In-flight guard: a second scan while one is running would race the
+    // backend's TryLock (which rejects with a cancelled summary) and could
+    // overwrite a fresh summary with an older one. Ignore re-entries.
+    if (get().state === "scanning") return;
+
     // Subscribe once to the backend's real streaming events.
     if (!subscribed) {
       subscribed = true;

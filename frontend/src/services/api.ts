@@ -14,10 +14,12 @@ import {
 import {
   TaskService,
   SettingsService,
+  RuleStoreService,
   SystemOptimizationService,
   SystemStatusService,
   QuarantineService,
   PrivacyService,
+  RestoreCenterService,
 } from "../../bindings/github.com/HanoCode/CachePal/internal/services";
 import type { SummaryDTO } from "../../bindings/github.com/HanoCode/CachePal/internal/services/models.js";
 import type {
@@ -250,6 +252,10 @@ export interface RuleInfo {
   risk: string;
   guide: string[];
   noPathDelete: boolean;
+  /** builtin = 内置规则；custom = 自定义目录规则；pack = 已启用的远程规则包。 */
+  source: "builtin" | "custom" | "pack";
+  /** 内置规则存在本地覆盖文件；开关关闭时可能尚未生效。 */
+  modified: boolean;
 }
 
 export type OptimizationItem = {
@@ -302,7 +308,101 @@ export async function fetchRules(): Promise<RuleInfo[]> {
     risk: r.risk ?? "unknown",
     guide: r.guide ?? [],
     noPathDelete: r.noPathDelete === true,
+    source: r.source === "custom" || r.source === "pack" ? r.source : "builtin",
+    modified: r.modified === true,
   }));
+}
+
+/** 保存内置规则覆盖；返回空串表示成功，否则为错误提示。 */
+export async function saveBuiltinRuleEdit(edit: {
+  id: string;
+  name: string;
+  impact: string;
+  category: string;
+  risk: string;
+  paths: string[];
+}): Promise<string> {
+  return (await TaskService.SaveBuiltinRuleEdit(edit)) as unknown as string;
+}
+
+/** 重置内置规则覆盖，恢复内置原样。 */
+export async function resetBuiltinRuleEdit(id: string): Promise<string> {
+  return (await TaskService.ResetBuiltinRuleEdit(id)) as unknown as string;
+}
+
+/** 远程规则包在列表中的一条记录。 */
+export interface RemotePackInfo {
+  id: string;
+  name: string;
+  version: string;
+  description: string;
+  author?: string;
+  homepage?: string;
+  ruleCount: number;
+  installed: boolean;
+  installedVersion?: string;
+  enabled: boolean;
+  updateAvailable: boolean;
+}
+
+export interface InstalledPackInfo {
+  id: string;
+  name: string;
+  version: string;
+  description?: string;
+  author?: string;
+  source?: string;
+  installedAt: string;
+  enabled: boolean;
+  ruleCount: number;
+}
+
+function mapRemotePack(p: {
+  id: string; name: string; version: string; description: string;
+  author?: string; homepage?: string; ruleCount: number;
+  installed: boolean; installedVersion?: string; enabled: boolean; updateAvailable: boolean;
+}): RemotePackInfo {
+  return {
+    id: p.id, name: p.name, version: p.version, description: p.description,
+    author: p.author || undefined, homepage: p.homepage || undefined,
+    ruleCount: p.ruleCount ?? 0, installed: p.installed === true,
+    installedVersion: p.installedVersion || undefined, enabled: p.enabled === true,
+    updateAvailable: p.updateAvailable === true,
+  };
+}
+
+/** 远程清单（失败时由后端回退缓存或内置清单）。 */
+export async function fetchRemotePacks(refresh = false): Promise<RemotePackInfo[]> {
+  const fn = refresh ? RuleStoreService.RefreshRemotePacks : RuleStoreService.ListRemotePacks;
+  return ((await fn()) ?? []).map(mapRemotePack);
+}
+
+export async function fetchInstalledPacks(): Promise<InstalledPackInfo[]> {
+  return ((await RuleStoreService.ListInstalledRulePacks()) ?? []).map((p) => ({
+    id: p.id, name: p.name, version: p.version, description: p.description || undefined,
+    author: p.author || undefined, source: p.source || undefined,
+    installedAt: p.installedAt, enabled: p.enabled === true, ruleCount: p.ruleCount ?? 0,
+  }));
+}
+
+export async function chooseRulePackFile(): Promise<string> {
+  return (await RuleStoreService.ChooseRulePackFile()) as unknown as string;
+}
+
+export async function importLocalRulePack(path: string): Promise<string> {
+  return (await RuleStoreService.InstallLocalRulePack(path)) as unknown as string;
+}
+
+export async function downloadRulePack(id: string): Promise<string> {
+  return (await RuleStoreService.DownloadAndInstallRulePack(id)) as unknown as string;
+}
+
+export async function uninstallRulePack(id: string): Promise<string> {
+  return (await RuleStoreService.UninstallRulePack(id)) as unknown as string;
+}
+
+export async function setRulePackEnabled(id: string, enabled: boolean): Promise<string> {
+  return (await RuleStoreService.SetRulePackEnabled(id, enabled)) as unknown as string;
 }
 
 /** 本地累计的规则命中率（来自 GUI 扫描，不影响清理决策）。 */
@@ -406,9 +506,25 @@ export async function fetchScanHistory(): Promise<ScanRecord[]> {
 export async function cleanItems(
   itemIds: string[],
   confirmMeasureOnly = false,
-): Promise<{ taskId: string; reclaimed: number } | null> {
+): Promise<{
+  taskId: string;
+  reclaimed: number;
+  method: string;
+  undoable: boolean;
+  deletedCount: number;
+  skippedCount: number;
+  failedCount: number;
+} | null> {
   const res = await TaskService.Clean(itemIds, confirmMeasureOnly);
-  return { taskId: res.taskId, reclaimed: res.reclaimed };
+  return {
+    taskId: res.taskId,
+    reclaimed: res.reclaimed,
+    method: res.method,
+    undoable: res.undoable,
+    deletedCount: res.deletedCount,
+    skippedCount: res.skippedCount,
+    failedCount: res.failedCount,
+  };
 }
 
 /** 明细页的一层子项（文件或文件夹），由后端按需只读列出。 */
@@ -446,6 +562,55 @@ export async function undoClean(taskId: string): Promise<boolean> {
   return TaskService.Undo(taskId);
 }
 
+/* ── Restore center ────────────────────────────────────────────────────── */
+
+export interface RestoreCenterEntry {
+  kind: "clean" | "backup";
+  taskId?: string;
+  startedAt?: string;
+  original?: string;
+  trashedName?: string;
+  location?: string;
+  checkedAt?: string;
+  source?: string;
+  exists: boolean;
+  undoable: boolean;
+}
+
+export interface RestoreCenterReport {
+  entries: RestoreCenterEntry[];
+  undoableCount: number;
+  backupDirEmpty: boolean;
+}
+
+export async function fetchRestoreCenter(): Promise<RestoreCenterReport> {
+  const rep = await RestoreCenterService.List();
+  return {
+    entries: (rep.entries ?? []).map((e) => ({
+      kind: e.kind === "backup" ? "backup" : "clean",
+      taskId: e.taskId ?? undefined,
+      startedAt: e.startedAt ?? undefined,
+      original: e.original ?? undefined,
+      trashedName: e.trashedName ?? undefined,
+      location: e.location ?? undefined,
+      checkedAt: e.checkedAt ?? undefined,
+      source: e.source ?? undefined,
+      exists: e.exists,
+      undoable: e.undoable,
+    })),
+    undoableCount: rep.undoableCount ?? 0,
+    backupDirEmpty: rep.backupDirEmpty ?? true,
+  };
+}
+
+export async function undoRestoreCenter(taskId: string): Promise<string> {
+  return RestoreCenterService.Undo(taskId);
+}
+
+export async function openRestoreBackup(location: string): Promise<string> {
+  return RestoreCenterService.OpenBackupLocation(location);
+}
+
 /* ── Settings ─────────────────────────────────────────────────────────────────── */
 
 // Kept for the store's initial value; the backend owns persistence.
@@ -464,6 +629,8 @@ export const defaultSettings: Settings = {
   lowDiskThresholdGb: 20,
 
   customRulesDir: "~/.cachepal/rules",
+  allowBuiltinRuleEdit: false,
+  ruleStoreURL: "",
 
   confirmPolicy: "non-regenerable",
   mouseHaloEnabled: true,
@@ -524,6 +691,7 @@ export const defaultSettings: Settings = {
   sysmaintStartup: false,
   sysmaintUninstall: false,
   sysmaintRegistry: false,
+  sysmaintContextMenu: false,
   sysmaintSlim: false,
   sysmaintDisk: false,
 
@@ -591,6 +759,33 @@ export async function saveSettings(settings: Settings): Promise<void> {
 /** 用系统文件管理器打开目录；返回空串表示成功，否则为错误信息。 */
 export async function openPath(path: string): Promise<string> {
   return (await SettingsService.OpenPath(path)) as unknown as string;
+}
+
+/* ── Cleanup settings import / export ───────────────────────────────────── */
+
+export interface CleanupSettingsPreview {
+  ok: boolean;
+  message?: string;
+  scanRoots: string[] | null;
+  scanCategories: string[] | null;
+  ignoredRuleIds: string[] | null;
+  method: string;
+  sysmaintEnabled: boolean;
+}
+
+/** Export transferable cleanup settings through a native save dialog. */
+export async function exportCleanupSettings(): Promise<string> {
+  return (await SettingsService.ExportCleanupSettings()) as unknown as string;
+}
+
+/** Read an exported cleanup-settings file and return a confirmable preview. */
+export async function previewCleanupSettingsImport(): Promise<CleanupSettingsPreview> {
+  return (await SettingsService.ImportCleanupSettingsPreview()) as unknown as CleanupSettingsPreview;
+}
+
+/** Apply an already confirmed cleanup-settings preview. */
+export async function applyCleanupSettingsImport(preview: CleanupSettingsPreview): Promise<string> {
+  return (await SettingsService.ApplyCleanupSettingsImport(preview)) as unknown as string;
 }
 
 /* ── 技能管理（SkillsService）───────────────────────────────────────────────── */
@@ -1102,6 +1297,7 @@ export async function cancelSlimAnalyze(): Promise<boolean> {
 
 import {
   RegistryService,
+  ContextMenuService,
 } from "../../bindings/github.com/HanoCode/CachePal/internal/services";
 
 /** 前端侧注册表残留条目（对齐 Go RegistryEntryDTO）。 */
@@ -1143,6 +1339,62 @@ export async function cancelRegistryScan(): Promise<boolean> {
 /** 删除勾选条目：备份先行（失败整批拒绝），.reg 备份登记台账。 */
 export async function deleteRegistryEntries(names: string[]): Promise<RegistryDelete> {
   return RegistryService.Delete(names) as unknown as Promise<RegistryDelete>;
+}
+
+/* ── 右键菜单清理（ContextMenuService，系统维护模块，仅 Windows）────────────── */
+
+export interface ContextMenuEntry {
+  id: string;
+  displayName: string;
+  keyName: string;
+  registryPath: string;
+  regRoot: string;
+  regSubpath: string;
+  scope: string;
+  iconPath?: string;
+  command?: string;
+  exePath?: string;
+  exeStatus: "ok" | "missing" | "unknown";
+  needsAdmin: boolean;
+  isSystemProtected: boolean;
+  riskLevel: string;
+}
+
+export interface ContextMenuScan {
+  denied: boolean;
+  cancelled?: boolean;
+  entries: ContextMenuEntry[];
+  invalidCount: number;
+  scanDurationMs: number;
+}
+
+export interface ContextMenuDelete {
+  deletedCount: number;
+  failedCount: number;
+  details: { id: string; success: boolean; error?: string }[];
+  backupReg?: string;
+  message?: string;
+}
+
+/** 只读扫描右键菜单条目；denied=true 表示 sysmaintContextMenu 未启用。 */
+export async function scanContextMenus(): Promise<ContextMenuScan> {
+  const dto = (await ContextMenuService.Scan()) as unknown as ContextMenuScan;
+  return { ...dto, entries: dto.entries ?? [] };
+}
+
+/** 中断进行中的右键菜单扫描。 */
+export async function cancelContextMenuScan(): Promise<boolean> {
+  return ContextMenuService.CancelScan() as unknown as Promise<boolean>;
+}
+
+/** 删除勾选条目：备份先行 + 现查复判。 */
+export async function deleteContextMenuEntries(entries: { id: string; regRoot: string; regSubpath: string }[]): Promise<ContextMenuDelete> {
+  return ContextMenuService.Delete(entries) as unknown as Promise<ContextMenuDelete>;
+}
+
+/** 打开 .reg 备份目录；返回空串成功，否则错误信息。 */
+export async function openContextMenuBackupDir(): Promise<string> {
+  return ContextMenuService.OpenBackupDir() as unknown as Promise<string>;
 }
 
 /* ── 大文件清理与重复文件清理（LargeFilesService / DuplicatesService，系统维护模块）── */

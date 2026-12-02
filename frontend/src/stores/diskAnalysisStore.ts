@@ -189,11 +189,22 @@ export const useDiskAnalysisStore = create<DiskAnalysisStore>((set, get) => ({
     const out = await deleteDiskEntries(st.result.scanId, paths);
     if (out.undoable && out.deletedCount > 0) {
       set({ lastDeleteTaskId: out.taskId });
-      // 本地对账：从结果中移除已删除条目（重新分析后大小恢复权威值）。
+      // 本地对账：从结果中移除已删除条目，并同步扣减 totals——
+      // treemap/列表头部显示的是清理前口径，不扣减会高估剩余空间。
       const removed = new Set(out.items.filter((i) => i.status === "deleted").map((i) => i.path));
       if (removed.size > 0 && st.result) {
         const entries = st.result.entries.filter((e) => !removed.has(e.path));
-        set({ result: { ...st.result, entries } });
+        const removedBytes = st.result.entries
+          .filter((e) => removed.has(e.path))
+          .reduce((sum, e) => sum + e.bytes, 0);
+        set({
+          result: {
+            ...st.result,
+            entries,
+            totalBytes: Math.max(0, st.result.totalBytes - removedBytes),
+            totalEntryCount: Math.max(0, st.result.totalEntryCount - removed.size),
+          },
+        });
       }
       return out.taskId;
     }
@@ -271,6 +282,11 @@ export function subscribeDiskEvents(): () => void {
     // 结果本体经 Result(scanID) 拉取（事件只带小载荷）。
     void (async () => {
       const res = await fetchDiskResult(d.scanId ?? "");
+      // 异步拉取期间用户可能又发起新分析：以当前代次为准，旧代次的结果
+      // 不得覆盖新状态（否则旧结果会顶掉新一轮的进度/结果）。
+      const st = useDiskAnalysisStore.getState();
+      if (st.phase === "idle" && !activeTaskId) return;
+      if (activeTaskId && d.taskId !== activeTaskId) return;
       if (res.error || res.denied) {
         useDiskAnalysisStore.setState({ phase: "error", error: res.error ?? "无法获取扫描结果", progress: null });
         return;

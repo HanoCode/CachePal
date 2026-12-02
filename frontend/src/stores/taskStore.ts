@@ -19,14 +19,23 @@ export interface CleanProgressItem {
 }
 
 interface TaskStore {
-  phase: "idle" | "cleaning" | "done";
+  phase: "idle" | "cleaning" | "done" | "error";
   /** Ordered items with their live per-item state for the progress panel. */
   items: CleanProgressItem[];
   currentLabel: string;
   processed: number;
   total: number;
   /** Result of the last clean: bytes freed + the undo token. */
-  lastResult: { reclaimed: number; taskId: string | null } | null;
+  lastResult: {
+    reclaimed: number;
+    taskId: string | null;
+    /** Actual delete method used: "trash" or "permanent". */
+    method: string;
+    /** Whether the run is undoable (trash-based with persisted ledger). */
+    undoable: boolean;
+  } | null;
+  /** Last clean error message; cleared on retry or reset. */
+  error: string | null;
   undoing: boolean;
 
   /** Begin a clean run: build the pending item list, then call the backend. */
@@ -38,6 +47,8 @@ interface TaskStore {
   setItemState: (ruleId: string, state: CleanItemState) => void;
   undoLast: () => Promise<boolean>;
   reset: () => void;
+  /** Clear the error state so the user can retry the last clean. */
+  clearError: () => void;
 }
 
 let subscribed = false;
@@ -49,6 +60,7 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
   processed: 0,
   total: 0,
   lastResult: null,
+  error: null,
   undoing: false,
 
   runClean: async (ids, confirmMeasureOnly = false) => {
@@ -100,16 +112,41 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
       processed: 0,
       currentLabel: ids[0]?.name ?? "",
       lastResult: null,
+      error: null,
     });
 
-    const res = await cleanItems(ids.map((x) => x.id), confirmMeasureOnly);
-    const reclaimed = res?.reclaimed ?? 0;
-    set({
-      phase: "done",
-      processed: ids.length,
-      lastResult: { reclaimed, taskId: res?.taskId ?? null },
-    });
-    return reclaimed;
+    try {
+      const res = await cleanItems(ids.map((x) => x.id), confirmMeasureOnly);
+      const reclaimed = res?.reclaimed ?? 0;
+      set({
+        phase: "done",
+        processed: ids.length,
+        lastResult: {
+          reclaimed,
+          taskId: res?.taskId ?? null,
+          method: res?.method ?? "trash",
+          undoable: res?.undoable ?? false,
+        },
+      });
+      return reclaimed;
+    } catch (err) {
+      // Backend call failed: surface the error, keep items so the user sees
+      // which item failed, and expose a retry path.
+      const msg = err instanceof Error ? err.message : String(err);
+      set({ phase: "error", error: msg });
+      return 0;
+    } finally {
+      // Ensure items that never got a terminal event are marked failed so
+      // the progress panel doesn't hang on "cleaning".
+      const st = get();
+      if (st.phase === "error") {
+        set({
+          items: st.items.map((it) =>
+            it.state === "cleaning" || it.state === "pending" ? { ...it, state: "failed" } : it,
+          ),
+        });
+      }
+    }
   },
 
   setItemState: (ruleId, state) =>
@@ -135,5 +172,8 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
       total: 0,
       lastResult: null,
       undoing: false,
+      error: null,
     }),
+
+  clearError: () => set({ error: null, phase: "idle" }),
 }));
