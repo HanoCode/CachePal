@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/HanoCode/CachePal/internal/core/clean"
+	"github.com/HanoCode/CachePal/internal/core/identity"
 	"github.com/HanoCode/CachePal/internal/core/rule"
 	"github.com/HanoCode/CachePal/internal/core/safety"
 	"github.com/HanoCode/CachePal/internal/core/scan"
@@ -66,7 +67,7 @@ func TestCleanPolicySkipsSensitiveWithoutConfirm(t *testing.T) {
 	ts, _ := wiredTask(t, home, nil) // confirmPolicy 默认 always → sensitive 不放行
 	ts.lastPlan = &scan.Plan{Candidates: []scan.Candidate{
 		{RuleID: "sensitive-rule", Name: "Session", Risk: rule.RiskSensitive, Kind: rule.KindSession,
-			Paths: []string{target}, SizeBytes: 100},
+			Paths: []string{target}, SizeBytes: 100, Identity: []identity.FileIdentity{identity.Capture(target)}},
 	}}
 
 	res := ts.Clean([]string{"sensitive-rule"}, false)
@@ -84,8 +85,9 @@ func TestCleanPolicySkipsSensitiveWithoutConfirm(t *testing.T) {
 	}
 }
 
-// TestCleanPolicyNeverAllowsSensitive 验证 confirmPolicy=never 时 sensitive 放行执行。
-func TestCleanPolicyNeverAllowsSensitive(t *testing.T) {
+// TestCleanPolicyRequiresExplicitSensitiveConfirm 验证 global confirmPolicy=never
+// 不能替代 sensitive 的本次显式确认。
+func TestCleanPolicyRequiresExplicitSensitiveConfirm(t *testing.T) {
 	home := t.TempDir()
 	target := filepath.Join(home, "session-dir")
 	if err := os.MkdirAll(target, 0o755); err != nil {
@@ -97,26 +99,37 @@ func TestCleanPolicyNeverAllowsSensitive(t *testing.T) {
 
 	ts, _ := wiredTask(t, home, func(st *Settings) {
 		st.ConfirmPolicy = "never"
-		st.RefCheckEnabled = false // 本测试验证风险门控，不引入引用检查
+		st.RefCheckEnabled = false
 	})
 	ts.lastPlan = &scan.Plan{Candidates: []scan.Candidate{
 		{RuleID: "sensitive-rule", Name: "Session", Risk: rule.RiskSensitive, Kind: rule.KindSession,
-			Paths: []string{target}, SizeBytes: 100},
+			Paths: []string{target}, SizeBytes: 100, Identity: []identity.FileIdentity{identity.Capture(target)}},
 	}}
 
 	res := ts.Clean([]string{"sensitive-rule"}, false)
-	deleted := false
-	for _, item := range res.Results {
-		if item.RuleID == "sensitive-rule" && item.Status == "deleted" {
-			deleted = true
-		}
+	if !containsStatus(res, "skipped") {
+		t.Fatalf("global never must not bypass sensitive confirmation: %+v", res.Results)
 	}
-	if !deleted {
-		t.Fatalf("confirmPolicy=never 应放行 sensitive: %+v", res.Results)
+	if _, err := os.Stat(target); err != nil {
+		t.Fatal("sensitive directory was deleted without explicit confirmation")
+	}
+
+	res = ts.CleanWith([]string{"sensitive-rule"}, CleanOptions{ConfirmSensitive: true})
+	if !containsStatus(res, "deleted") {
+		t.Fatalf("explicit sensitive confirmation should allow cleanup: %+v", res.Results)
 	}
 	if _, err := os.Stat(target); !os.IsNotExist(err) {
-		t.Error("sensitive 目录未被删除")
+		t.Error("confirmed sensitive directory was not removed")
 	}
+}
+
+func containsStatus(res CleanResultDTO, status string) bool {
+	for _, item := range res.Results {
+		if item.Status == status {
+			return true
+		}
+	}
+	return false
 }
 
 // TestCleanPolicyBlocksMeasureOnly 验证 measure_only 未经二次确认不可清理。
@@ -136,7 +149,7 @@ func TestCleanPolicyBlocksMeasureOnly(t *testing.T) {
 	})
 	ts.lastPlan = &scan.Plan{Candidates: []scan.Candidate{
 		{RuleID: "ollama-models", Name: "Models", Risk: rule.RiskMeasureOnly, Kind: rule.KindModel,
-			Paths: []string{models}, SizeBytes: 1},
+			Paths: []string{models}, SizeBytes: 1, Identity: []identity.FileIdentity{identity.Capture(models)}},
 	}}
 
 	res := ts.Clean([]string{"ollama-models"}, false)

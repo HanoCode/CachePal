@@ -102,6 +102,8 @@ const (
 
 // Policy is the compiled safety configuration for a platform.
 type Policy struct {
+	// Root is the normalized home root used for proactive symlink-jail checks.
+	Root string
 	// Protected is the set of absolute paths that must never be scanned,
 	// measured, or deleted. A candidate is rejected if it is a protected
 	// path or lies under one.
@@ -331,6 +333,7 @@ func DefaultRedlines(home string) []RedlinePath {
 // merged in as protected path prefixes.
 func NewPolicy(home string, protected, protectedPaths, denyGlobs []string, allowSymlinks bool) *Policy {
 	p := &Policy{
+		Root:              normalizePath(home),
 		Protected:         make([]string, 0, len(protected)),
 		ProtectedPaths:    make([]string, 0, len(protectedPaths)),
 		DenyGlobs:         make([]string, 0, len(denyGlobs)),
@@ -439,6 +442,25 @@ func (p *Policy) CheckAll(targets []string) error {
 	for _, t := range targets {
 		if err := p.Check(t); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// CheckExecution adds the proactive symlink-jail check used immediately before
+// a destructive operation. Paths outside the configured home root keep the
+// passive Check semantics; paths below home reject symlinked ancestors.
+func (p *Policy) CheckExecution(target string) error {
+	if err := p.Check(target); err != nil {
+		return err
+	}
+	if p.Root != "" && isUnderNormalized(normalizePath(target), p.Root) {
+		broken, err := p.SymlinkJailBroken(p.Root, target)
+		if err != nil {
+			return err
+		}
+		if broken {
+			return fmt.Errorf("refusing to touch %q: symlinked ancestor escapes root %q", target, p.Root)
 		}
 	}
 	return nil

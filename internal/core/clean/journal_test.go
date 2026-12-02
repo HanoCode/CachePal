@@ -69,6 +69,21 @@ func TestJournalMarkCompleted(t *testing.T) {
 	}
 }
 
+func TestJournalRecordResultAtKeepsSameRuleChildrenSeparate(t *testing.T) {
+	j := NewJournal("t", time.Now(), []scan.Candidate{
+		{RuleID: "same", Name: "parent", Paths: []string{"/tmp/a"}},
+		{RuleID: "same", Name: "parent", Paths: []string{"/tmp/b"}},
+	}, MethodTrash)
+	j.RecordResultAt(0, "same", "a", []trash.Entry{{OriginalPath: "/tmp/a", TrashedName: "/tmp/a.trashed"}})
+	j.RecordResultAt(1, "same", "b", []trash.Entry{{OriginalPath: "/tmp/b", TrashedName: "/tmp/b.trashed"}})
+	if len(j.Entries) != 2 || len(j.Entries[0].Moved) != 1 || len(j.Entries[1].Moved) != 1 {
+		t.Fatalf("same-rule children were merged: %+v", j.Entries)
+	}
+	if j.Entries[0].Moved[0].OriginalPath != "/tmp/a" || j.Entries[1].Moved[0].OriginalPath != "/tmp/b" {
+		t.Fatalf("child results crossed: %+v", j.Entries)
+	}
+}
+
 // TestJournalDiscard 验证台账清除幂等。
 func TestJournalDiscard(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "j.json")

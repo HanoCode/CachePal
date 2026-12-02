@@ -76,20 +76,20 @@ func NewJournal(taskID string, startedAt time.Time, cands []scan.Candidate, meth
 	return j
 }
 
-// RecordResult 把一次候选执行的结果累加到对应条目。找不到 ruleID 时新建条目，
-// 保证即使执行顺序与候选列表不一致也不丢失已移动事实。
-func (j *Journal) RecordResult(ruleID, name string, moved []trash.Entry) {
+// RecordResultAt 按候选在本次清理中的稳定索引记录结果，避免同一 RuleID 的
+// 多个子项被合并到同一条台账项。
+func (j *Journal) RecordResultAt(index int, ruleID, name string, moved []trash.Entry) {
 	if j == nil {
 		return
 	}
-	for i := range j.Entries {
-		if j.Entries[i].RuleID != ruleID {
-			continue
-		}
-		j.Entries[i].Done = true
-		j.Entries[i].Moved = append(j.Entries[i].Moved, moved...)
+	if index >= 0 && index < len(j.Entries) {
+		j.Entries[index].Done = true
+		j.Entries[index].Moved = append(j.Entries[index].Moved, moved...)
 		if name != "" {
-			j.Entries[i].Name = name
+			j.Entries[index].Name = name
+		}
+		if ruleID != "" {
+			j.Entries[index].RuleID = ruleID
 		}
 		return
 	}
@@ -99,6 +99,21 @@ func (j *Journal) RecordResult(ruleID, name string, moved []trash.Entry) {
 		Done:   true,
 		Moved:  append([]trash.Entry(nil), moved...),
 	})
+}
+
+// RecordResult 把一次候选执行的结果累加到对应条目。找不到 ruleID 时新建条目，
+// 保证即使执行顺序与候选列表不一致也不丢失已移动事实。
+func (j *Journal) RecordResult(ruleID, name string, moved []trash.Entry) {
+	if j == nil {
+		return
+	}
+	for i := range j.Entries {
+		if j.Entries[i].RuleID == ruleID {
+			j.RecordResultAt(i, ruleID, name, moved)
+			return
+		}
+	}
+	j.RecordResultAt(-1, ruleID, name, moved)
 }
 
 // RecordError 把未进入删除阶段的候选项标记为已处理（无移动条目）。

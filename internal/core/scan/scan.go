@@ -20,8 +20,19 @@ type Candidate struct {
 	// Category 与 Vendor 来自规则，用于汇总页按归属分组、按品牌取 logo。
 	Category string `json:"category"`
 	Vendor   string `json:"vendor"`
-	// Paths are the concrete paths measured for this candidate.
+	// Paths are the concrete paths measured for this candidate. They remain the
+	// display/drill-down roots; ExecutePaths is the authoritative deletion set.
 	Paths []string `json:"paths"`
+	// PathMode preserves the rule's deletion semantics. In particular,
+	// PathModeContents must keep Paths as roots and delete ExecutePaths only.
+	PathMode rule.PathMode `json:"pathMode,omitempty"`
+	// ExecutePaths contains the exact paths the executor may touch. For whole
+	// and glob rules it mirrors Paths; for contents rules it contains the safe
+	// children expanded at scan time.
+	ExecutePaths []string `json:"executePaths,omitempty"`
+	// Command is the validated argv from a command-based rule. When non-empty,
+	// the executor runs it instead of performing path deletion.
+	Command []string `json:"command,omitempty"`
 	// SizeBytes is the total measured size across Paths.
 	SizeBytes int64 `json:"sizeBytes"`
 	// ItemCount is the number of files/dirs measured.
@@ -70,6 +81,16 @@ type Candidate struct {
 	// 仅执行期使用（json:"-" 不下发前端），由 services / CLI 在用户确认后置位；
 	// policy 与 clean 都会校验它，未经确认的 measure_only 一律拒绝。
 	ConfirmedMeasureOnly bool `json:"-"`
+}
+
+// ExecutionPaths returns the authoritative paths the executor may touch.
+// ExecutePaths is authoritative when present, including an explicitly empty
+// slice; older candidates fall back to Paths.
+func (c Candidate) ExecutionPaths() []string {
+	if c.ExecutePaths != nil {
+		return c.ExecutePaths
+	}
+	return c.Paths
 }
 
 // Selectable reports whether the user may toggle this candidate at all. It is

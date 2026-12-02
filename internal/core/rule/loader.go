@@ -88,9 +88,9 @@ func LoadBuiltin() (*Registry, error) {
 }
 
 // merge folds a partial registry into the accumulator. Rules are appended;
-// protected and generic are deduplicated; version and large_scan are taken
-// from whichever file defines them (later files do not overwrite an earlier
-// non-zero value, so _shared.toml wins).
+// protected, protected paths and generic are deduplicated; version and
+// large_scan are taken from whichever file defines them (later files do not
+// overwrite an earlier non-zero value, so _shared.toml wins).
 func merge(dst, src *Registry) {
 	dst.Rules = append(dst.Rules, src.Rules...)
 
@@ -102,6 +102,17 @@ func merge(dst, src *Registry) {
 		if !protectedSeen[p] {
 			protectedSeen[p] = true
 			dst.Protected = append(dst.Protected, p)
+		}
+	}
+
+	protectedPathsSeen := map[string]bool{}
+	for _, p := range dst.ProtectedPaths {
+		protectedPathsSeen[p] = true
+	}
+	for _, p := range src.ProtectedPaths {
+		if !protectedPathsSeen[p] {
+			protectedPathsSeen[p] = true
+			dst.ProtectedPaths = append(dst.ProtectedPaths, p)
 		}
 	}
 

@@ -10,8 +10,10 @@ package clean
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/HanoCode/CachePal/internal/core/identity"
@@ -80,12 +82,13 @@ type localExecutor struct {
 	policy *safety.Policy
 	bin    trash.Trash
 	vetoer Vetoer
+	runner CommandRunner
 }
 
 // NewLocal returns an Executor that operates in this process, moving items to
 // the platform trash backend bin.
 func NewLocal(policy *safety.Policy, bin trash.Trash) Executor {
-	return &localExecutor{policy: policy, bin: bin}
+	return &localExecutor{policy: policy, bin: bin, runner: execCommandRunner{}}
 }
 
 // Vetoer 判断某条清理规则当前是否允许执行，例如其归属的 agent 正在运行。
@@ -98,7 +101,23 @@ type Vetoer interface {
 // NewLocalWithVetoer 与 NewLocal 相同，但在执行前额外咨询 vetoer。
 // vetoer 为 nil 时等价于 NewLocal。
 func NewLocalWithVetoer(policy *safety.Policy, bin trash.Trash, vetoer Vetoer) Executor {
-	return &localExecutor{policy: policy, bin: bin, vetoer: vetoer}
+	return &localExecutor{policy: policy, bin: bin, vetoer: vetoer, runner: execCommandRunner{}}
+}
+
+// candidatePaths returns the authoritative execution paths. ExecutePaths is
+// authoritative when present, including an explicitly empty slice; older
+// candidates and test fixtures that predate the field fall back to Paths.
+func candidatePaths(c scan.Candidate) []string {
+	return c.ExecutionPaths()
+}
+
+func measurePaths(paths []string) int64 {
+	var total int64
+	for _, p := range paths {
+		size, _ := scan.MeasurePath(p)
+		total += size
+	}
+	return total
 }
 
 // Execute implements Executor. It performs a two-phase delete with a TOCTOU
@@ -151,6 +170,13 @@ func (e *localExecutor) Execute(ctx context.Context, candidates []scan.Candidate
 			results = append(results, res)
 			continue
 		}
+		if execPaths := candidatePaths(c); len(execPaths) > 0 {
+			if err := e.policy.CheckAll(execPaths); err != nil {
+				res.Err = err
+				results = append(results, res)
+				continue
+			}
+		}
 
 		// 2. Agent veto: 归属 agent 正在运行时拒绝清理。dry-run 也走此闸门，
 		// 使预览与真实执行结论一致。
@@ -165,6 +191,38 @@ func (e *localExecutor) Execute(ctx context.Context, candidates []scan.Candidate
 		// 3. Hook PreCheck: may veto cleanup; cannot modify paths or override
 		// safety.
 		if err := preCheckCandidate(ctx, c, e.policy); err != nil {
+			res.Err = err
+			results = append(results, res)
+			continue
+		}
+
+		// 命令规则只执行服务端 Registry 中已经校验过的 argv，绝不回退为路径删除。
+		if len(c.Command) > 0 {
+			res.Action = ActionCommand
+			if dry {
+				res.DryRun = true
+				results = append(results, res)
+				continue
+			}
+			runner := e.runner
+			if runner == nil {
+				runner = execCommandRunner{}
+			}
+			before := measurePaths(c.Paths)
+			out, err := runner.Run(ctx, c.Command)
+			if err != nil {
+				res.Err = fmt.Errorf("cleanup command failed: %w: %s", err, strings.TrimSpace(string(out)))
+			} else {
+				after := measurePaths(c.Paths)
+				if before > after {
+					res.FreedBytes = before - after
+				}
+			}
+			results = append(results, res)
+			continue
+		}
+
+		if err := e.preflightPaths(ctx, c); err != nil {
 			res.Err = err
 			results = append(results, res)
 			continue
@@ -216,11 +274,62 @@ func (e *localExecutor) Execute(ctx context.Context, candidates []scan.Candidate
 	return results
 }
 
+// preflightPaths revalidates the complete execution set immediately before the
+// destructive phase. Directory candidates are walked recursively so a protected
+// file created after the scan cannot ride along with its parent directory.
+func (e *localExecutor) preflightPaths(ctx context.Context, c scan.Candidate) error {
+	for _, p := range candidatePaths(c) {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err := e.policy.CheckExecution(p); err != nil {
+			return err
+		}
+		fi, err := os.Lstat(p)
+		if err != nil {
+			return err
+		}
+		if !fi.IsDir() {
+			if verdict, reason := e.policy.Judge(p, fi.ModTime()); verdict == safety.VerdictDenied {
+				return fmt.Errorf("%s", reason)
+			}
+			continue
+		}
+		err = filepath.WalkDir(p, func(child string, d fs.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if err := e.policy.CheckExecution(child); err != nil {
+				return err
+			}
+			if d.IsDir() {
+				return nil
+			}
+			info, err := d.Info()
+			if err != nil {
+				return err
+			}
+			if verdict, reason := e.policy.Judge(child, info.ModTime()); verdict == safety.VerdictDenied {
+				return fmt.Errorf("%s", reason)
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // permanentVerified re-checks every path's identity and permanently removes the
 // unchanged ones. Used only when the caller explicitly passes MethodPermanent.
 // Identity drift aborts just that path, same as the trash path.
 func (e *localExecutor) permanentVerified(ctx context.Context, c scan.Candidate) (moved []trash.Entry, skipped []Skip) {
-	for i, p := range c.Paths {
+	paths := candidatePaths(c)
+	for i, p := range paths {
 		if ctx.Err() != nil {
 			return moved, append(skipped, Skip{Path: p, Reason: ctx.Err().Error()})
 		}
@@ -241,7 +350,7 @@ func (e *localExecutor) permanentVerified(ctx context.Context, c scan.Candidate)
 			skipped = append(skipped, Skip{Path: p, Reason: err.Error()})
 			continue
 		}
-		moved = append(moved, trash.Entry{OriginalPath: p, TrashedName: "", Size: sz, MovedAt: time.Now().UTC().Format(time.RFC3339)})
+		moved = append(moved, trash.Entry{OriginalPath: p, TrashedName: "<permanent>", Size: sz, MovedAt: time.Now().UTC().Format(time.RFC3339)})
 	}
 	return moved, skipped
 }
@@ -250,7 +359,7 @@ func (e *localExecutor) permanentVerified(ctx context.Context, c scan.Candidate)
 // the trash. It returns the moved entries and the skipped paths with reasons.
 func (e *localExecutor) trashVerified(ctx context.Context, c scan.Candidate) (moved []trash.Entry, skipped []Skip) {
 	var toMove []string
-	for i, p := range c.Paths {
+	for i, p := range candidatePaths(c) {
 		var snap identity.FileIdentity
 		if i < len(c.Identity) {
 			snap = c.Identity[i]
@@ -292,8 +401,25 @@ type UndoReport struct {
 // A trash copy the OS has since emptied is reported as Missing, not Failed.
 func (e *localExecutor) Undo(results []Result) *UndoReport {
 	rep := &UndoReport{}
+	restorer, canRestore := e.bin.(trash.Restorer)
 	for _, r := range results {
 		for _, m := range r.Moved {
+			if m.TrashedName == "<permanent>" {
+				rep.Missing = append(rep.Missing, m.OriginalPath)
+				continue
+			}
+			if canRestore {
+				if err := restorer.Restore(context.Background(), m); err != nil {
+					if os.IsNotExist(err) {
+						rep.Missing = append(rep.Missing, m.OriginalPath)
+					} else {
+						rep.Failed = append(rep.Failed, Skip{Path: m.OriginalPath, Reason: err.Error()})
+					}
+					continue
+				}
+				rep.Restored = append(rep.Restored, m.OriginalPath)
+				continue
+			}
 			if m.TrashedName == "" {
 				rep.Missing = append(rep.Missing, m.OriginalPath)
 				continue
@@ -304,7 +430,14 @@ func (e *localExecutor) Undo(results []Result) *UndoReport {
 				continue
 			}
 			dir := filepath.Dir(m.OriginalPath)
-			_ = os.MkdirAll(dir, 0o755)
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				rep.Failed = append(rep.Failed, Skip{Path: m.OriginalPath, Reason: err.Error()})
+				continue
+			}
+			if _, err := os.Lstat(m.OriginalPath); err == nil {
+				rep.Failed = append(rep.Failed, Skip{Path: m.OriginalPath, Reason: "original path already exists; refusing to overwrite"})
+				continue
+			}
 			if err := os.Rename(m.TrashedName, m.OriginalPath); err != nil {
 				rep.Failed = append(rep.Failed, Skip{Path: m.OriginalPath, Reason: err.Error()})
 				continue

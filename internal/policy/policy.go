@@ -162,7 +162,10 @@ func (a *Authorizer) check(c scan.Candidate, allowSensitive bool) string {
 	if err := a.safety.CheckAll(c.Paths); err != nil {
 		return err.Error()
 	}
-	for _, p := range c.Paths {
+	for _, p := range c.ExecutionPaths() {
+		if err := a.safety.Check(p); err != nil {
+			return err.Error()
+		}
 		if v, reason := a.safety.Judge(p, modTime(p)); v == safety.VerdictDenied {
 			return reason
 		}
