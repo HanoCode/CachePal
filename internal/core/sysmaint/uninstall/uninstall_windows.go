@@ -153,4 +153,4 @@ func StatSize(path string) int64                           { return 0 }
 func SiblingInstallExists(bundleID, excluding string) bool { return false }
 func MarkIgnoredOrphan(bundleID string) bool               { return false }
 
-func IsIgnoredOrphan(bundleID string) bool                          { return false }
+func IsIgnoredOrphan(bundleID string) bool { return false }

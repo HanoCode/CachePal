@@ -98,8 +98,9 @@ func DefinitelySafeToDelete(extractedPath string) bool {
 	if strings.TrimSpace(extractedPath) == "" {
 		return false
 	}
-	// 条件2：文件必须不存在。Windows 路径大小写不敏感：统一小写比对缓存键。
-	if _, err := os.Stat(extractedPath); err == nil {
+	// 条件2：文件必须不存在。任何 stat 错误（权限、网络盘断开、I/O）都
+	// 视为不确定，安全优先于列出候选。
+	if _, err := os.Stat(extractedPath); err == nil || !os.IsNotExist(err) {
 		return false
 	}
 	// 条件3：不在系统目录。

@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -598,13 +599,25 @@ func (s *UninstallService) Uninstall(appPath string, leftoverPaths []string) Uni
 	}
 	var allResults []clean.Result
 	var freed int64
+	failed := false
 	for _, c := range cands {
+		if failed {
+			allResults = append(allResults, clean.Result{RuleID: c.RuleID, Err: errors.New("已因前一项失败中止整批")})
+			continue
+		}
 		results := s.executor.Execute(s.ctx, []scan.Candidate{c}, false, clean.MethodTrash)
 		r := results[0]
 		allResults = append(allResults, r)
-		if r.Err != nil {
+		if r.Err != nil || (len(r.Skipped) > 0 && r.Skipped[0].Path == "") {
+			// 任一回收站级失败整批中止（fail-closed）：已移动项保留可撤销，
+			// 后续项不再执行。
+			failed = true
 			result.FailedCount++
-			result.Items = append(result.Items, UninstallItemDTO{Path: c.Paths[0], Name: c.Name, Status: "failed", Note: r.Err.Error()})
+			note := "回收站操作失败，已中止后续项"
+			if r.Err != nil {
+				note = r.Err.Error()
+			}
+			result.Items = append(result.Items, UninstallItemDTO{Path: c.Paths[0], Name: c.Name, Status: "failed", Note: note})
 			continue
 		}
 		for _, sk := range r.Skipped {

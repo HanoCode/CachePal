@@ -59,7 +59,7 @@ func KillUser(req KillRequest, currentUser string) KillResult {
 	if self, err := windowsSelfPID(); err == nil && req.PID == self {
 		return KillResult{Outcome: KillOwnCurrent, Message: "不能结束 CachePal 自身"}
 	}
-	out, err := exec.Command("taskkill", "/PID", strconv.Itoa(int(req.PID)), "/F").CombinedOutput()
+	out, err := exec.Command("taskkill", "/PID", strconv.Itoa(int(req.PID))).CombinedOutput()
 	if err != nil {
 		msg := strings.TrimSpace(string(out))
 		if msg == "" {

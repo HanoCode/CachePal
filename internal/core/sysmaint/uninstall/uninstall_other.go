@@ -16,8 +16,8 @@ func RunningBundleIDsKnown() bool                                          { ret
 func SiblingInstallExists(bundleID, excluding string) bool                 { return false }
 func MarkIgnoredOrphan(bundleID string) bool                               { return false }
 
-func IsIgnoredOrphan(bundleID string) bool                          { return false }
-func PlatformName() string                                                 { return runtime.GOOS }
-func InstalledApps() ([]App, error)                                        { return nil, ErrUnsupported }
-func InstalledAppsWithReport() ([]App, ScanReport, error)                  { return nil, ScanReport{}, ErrUnsupported }
-func StatSize(path string) int64                                           { return 0 }
+func IsIgnoredOrphan(bundleID string) bool                { return false }
+func PlatformName() string                                { return runtime.GOOS }
+func InstalledApps() ([]App, error)                       { return nil, ErrUnsupported }
+func InstalledAppsWithReport() ([]App, ScanReport, error) { return nil, ScanReport{}, ErrUnsupported }
+func StatSize(path string) int64                          { return 0 }
