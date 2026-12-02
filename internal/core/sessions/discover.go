@@ -12,6 +12,7 @@ package sessions
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -42,16 +43,25 @@ type Info struct {
 // CodeBuddy）按会话文件发现；共享数据库型（ZCode / OpenCode）与压缩型（DSH）
 // 的会话不是独占文件，不能进入按文件移动的隔离区，故不在此发现。
 func Discover(home string) []Info {
+	return DiscoverCtx(context.Background(), home)
+}
+
+// DiscoverCtx 是 Discover 的 context 版本：ctx 取消后立即停止发现后续
+// 会话（已解析的结果保留），供服务层在取消时中断长扫描。
+func DiscoverCtx(ctx context.Context, home string) []Info {
 	var out []Info
-	out = append(out, discoverClaude(home)...)
-	out = append(out, discoverCodex(home)...)
+	out = append(out, discoverClaudeCtx(ctx, home)...)
+	out = append(out, discoverCodexCtx(ctx, home)...)
 	for _, a := range []struct{ agent, env, dir string }{
 		{"workbuddy", "WORKBUDDY_CONFIG_DIR", ".workbuddy"},
 		{"qoder", "QODER_CONFIG_DIR", ".qoder"},
 		{"workbuddy-ai", "", ".workbuddy-ai"},
 		{"codebuddy", "CODEBUDDY_CONFIG_DIR", ".codebuddy"},
 	} {
-		out = append(out, discoverCLI(configHome(home, a.env, a.dir), a.agent)...)
+		if ctx.Err() != nil {
+			break
+		}
+		out = append(out, discoverCLICtx(ctx, configHome(home, a.env, a.dir), a.agent)...)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].LastUsed.After(out[j].LastUsed) })
 	return out
@@ -74,11 +84,16 @@ func configHome(home, env, dir string) string {
 
 var uuidRe = regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
 
-func discoverClaude(home string) []Info {
+func discoverClaude(home string) []Info { return discoverClaudeCtx(context.Background(), home) }
+
+func discoverClaudeCtx(ctx context.Context, home string) []Info {
 	root := filepath.Join(home, ".claude")
 	transcripts, _ := filepath.Glob(filepath.Join(root, "projects", "*", "*.jsonl"))
 	var out []Info
 	for _, t := range transcripts {
+		if ctx.Err() != nil {
+			return out
+		}
 		id := strings.TrimSuffix(filepath.Base(t), ".jsonl")
 		if !uuidRe.MatchString(id) {
 			continue
@@ -108,7 +123,9 @@ func discoverClaude(home string) []Info {
 	return out
 }
 
-func discoverCodex(home string) []Info {
+func discoverCodex(home string) []Info { return discoverCodexCtx(context.Background(), home) }
+
+func discoverCodexCtx(ctx context.Context, home string) []Info {
 	root := filepath.Join(home, ".codex")
 	var out []Info
 	refs := existing(filepath.Join(root, "session_index.jsonl"))
@@ -118,6 +135,9 @@ func discoverCodex(home string) []Info {
 	_ = filepath.WalkDir(filepath.Join(root, "sessions"), func(p string, d os.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".jsonl") {
 			return nil
+		}
+		if ctx.Err() != nil {
+			return filepath.SkipAll
 		}
 		id := uuidRe.FindString(filepath.Base(p))
 		if id == "" {
@@ -139,13 +159,18 @@ func discoverCodex(home string) []Info {
 // 子代理记录位于同名 <id>/ 目录下，归入父会话作为 sidecar，不再单独计数；
 // file-history/<id> 与 <id>.meta.json 同样按 id 归属。只读头部取标题与项目，
 // 消息数不做全文扫描（这几个 agent 的会话目录可达数十 GB）。
-func discoverCLI(base, agent string) []Info {
+func discoverCLI(base, agent string) []Info { return discoverCLICtx(context.Background(), base, agent) }
+
+func discoverCLICtx(ctx context.Context, base, agent string) []Info {
 	root := filepath.Join(base, "projects")
 	byID := map[string]quarantine.Session{}
 	var order []string
 	_ = filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".jsonl") {
 			return nil
+		}
+		if ctx.Err() != nil {
+			return filepath.SkipAll
 		}
 		rel, err := filepath.Rel(root, p)
 		if err != nil {

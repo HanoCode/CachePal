@@ -60,6 +60,8 @@ type Member struct {
 	Size       int64  `json:"size"`
 	Modified   string `json:"modified"`
 	Policy     string `json:"policy"` // cleanable | protected
+	// Identity 是扫描时捕获的文件身份，服务层删除时复检；不下发前端。
+	Identity identity.FileIdentity `json:"-"`
 }
 
 // Group 是内容完全相同（全量 sha256 一致）的一组文件。
@@ -93,6 +95,8 @@ type Report struct {
 type Exclusions struct {
 	Paths []string `json:"paths"`
 	Names []string `json:"names"`
+	// SameFilesystem 让每个根只扫描同一挂载点；遍历到跨设备子目录时整棵跳过。
+	SameFilesystem bool `json:"sameFilesystem"`
 }
 
 // ProtectedCheck 判断路径是否受保护；返回非 nil 表示该成员标记 protected。
@@ -119,10 +123,14 @@ type candidate struct {
 // Scanner 是一次可取消的重复扫描会话（单次使用，Cancel 粘滞）。
 type Scanner struct {
 	canceled atomic.Bool
+	cache    *fileHashCache
 }
 
 // New 创建扫描器。
-func New() *Scanner { return &Scanner{} }
+func New() *Scanner { return NewWithCache(DefaultHashCache()) }
+
+// NewWithCache 创建带指定缓存的扫描器；cache 为 nil 时禁用缓存。
+func NewWithCache(cache *fileHashCache) *Scanner { return &Scanner{cache: cache} }
 
 // Cancel 取消扫描。
 func (s *Scanner) Cancel() { s.canceled.Store(true) }
@@ -172,6 +180,12 @@ func (s *Scanner) Scan(ctx context.Context, roots []string, minBytes int64, excl
 		if s.stop(ctx) {
 			break
 		}
+		rootInfo, err := os.Lstat(root)
+		if err != nil || !rootInfo.IsDir() {
+			skipped.Add(1)
+			continue
+		}
+		rootDev := sameDev(rootInfo)
 		_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 			if s.stop(ctx) {
 				return fs.SkipAll
@@ -181,6 +195,11 @@ func (s *Scanner) Scan(ctx context.Context, roots []string, minBytes int64, excl
 				return nil
 			}
 			if d.IsDir() {
+				if excl.SameFilesystem && p != root {
+					if dirInfo, err := d.Info(); err == nil && sameDev(dirInfo) != rootDev {
+						return fs.SkipDir
+					}
+				}
 				if nameExcluded(filepath.Base(p), excl) || pathExcluded(p, excl) {
 					return fs.SkipDir
 				}
@@ -295,10 +314,20 @@ func (s *Scanner) Scan(ctx context.Context, roots []string, minBytes int64, excl
 				hashes := make([]string, len(g.cands))
 				ok := true
 				for j, c := range g.cands {
-					h, err := fullHash(c.path)
-					if err != nil {
-						ok = false
-						break
+					h, cached := "", false
+					if s.cache != nil {
+						h, cached = s.cache.Lookup(c.path, c.size, c.modTime)
+					}
+					if !cached {
+						var err error
+						h, err = fullHash(c.path)
+						if err != nil {
+							ok = false
+							break
+						}
+						if s.cache != nil {
+							s.cache.Put(c.path, c.size, c.modTime, h)
+						}
 					}
 					hashedFiles.Add(1)
 					emit("hashing", c.path, filesScanned.Load(), bytesScanned.Load(), hashedFiles.Load())
@@ -325,6 +354,8 @@ func (s *Scanner) Scan(ctx context.Context, roots []string, minBytes int64, excl
 	if err := s.stopped(ctx); err != nil {
 		return Report{}, err
 	}
+	// 缓存写失败只影响下次命中率，不作为扫描失败。
+	_ = s.cache.Flush()
 
 	// 阶段 5：按全量哈希分组，交 diskusage.Annotate 探测释放量。
 	byHash := map[string][]candidate{}
@@ -379,6 +410,7 @@ func (s *Scanner) Scan(ctx context.Context, roots []string, minBytes int64, excl
 				Size:       m.LogicalBytes,
 				Modified:   mod.UTC().Format(time.RFC3339),
 				Policy:     policy,
+				Identity:   identity.Capture(m.Path),
 			})
 		}
 		report.Groups = append(report.Groups, Group{

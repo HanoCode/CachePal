@@ -15,16 +15,16 @@ import (
 )
 
 const (
-	SchemaVersion        = 1
-	MaxRules             = 20
-	MaxRootsPerRule      = 8
-	MaxPatternsPerRule   = 16
-	MaxTextLength        = 80
-	MaxFilterDays        = 3650
-	MaxEntriesPerRule    = 20000
-	ModifiedModeAny      = "any"
-	ModifiedModeOlder    = "olderThan"
-	ModifiedModeNewer    = "newerThan"
+	SchemaVersion      = 1
+	MaxRules           = 20
+	MaxRootsPerRule    = 8
+	MaxPatternsPerRule = 16
+	MaxTextLength      = 80
+	MaxFilterDays      = 3650
+	MaxEntriesPerRule  = 20000
+	ModifiedModeAny    = "any"
+	ModifiedModeOlder  = "olderThan"
+	ModifiedModeNewer  = "newerThan"
 )
 
 var (
@@ -50,6 +50,8 @@ type Rule struct {
 	ModifiedTime           ModifiedTime `json:"modifiedTime"`
 	Recursive              bool         `json:"recursive"`
 	RemoveEmptyDirectories bool         `json:"removeEmptyDirectories"`
+	// SameFilesystem 让每个根只扫描同一挂载点；跨设备子目录整棵跳过。
+	SameFilesystem bool `json:"sameFilesystem"`
 }
 
 // Preferences is the persisted rule set shared by every custom-cleanup entry

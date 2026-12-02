@@ -20,6 +20,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/HanoCode/CachePal/internal/core/identity"
 )
 
 // CandidateFloorBytes 是候选保留的硬下限：无论用户阈值多低，遍历期只保留
@@ -41,6 +43,8 @@ type Entry struct {
 	Size       int64  `json:"size"`
 	// Modified 为 RFC3339 UTC 时间字符串。
 	Modified string `json:"modified"`
+	// Identity 是扫描时捕获的文件身份，服务层删除时复检；不下发前端。
+	Identity identity.FileIdentity `json:"-"`
 }
 
 // Result 是一次扫描（或重过滤）的结果。TotalCount/TotalBytes 覆盖全部满足
@@ -62,6 +66,9 @@ type Result struct {
 type Exclusions struct {
 	Paths []string `json:"paths"`
 	Names []string `json:"names"`
+	// SameFilesystem 让每个根只扫描同一挂载点；遍历到跨设备子目录时整棵跳过。
+	// 默认 false 保持既有行为。
+	SameFilesystem bool `json:"sameFilesystem"`
 }
 
 // Progress 是遍历进度快照，由服务层节流后转成事件下发。
@@ -90,6 +97,9 @@ type Scanner struct {
 	canceled atomic.Bool
 	// spotlightCancel 让 Cancel() 能中断正在运行的 mdfind 子进程。
 	spotlightCancel context.CancelFunc
+	// seenFiles 按文件身份（dev+inode）去重：嵌套根被剔除后仍可能经
+	// 硬链接/重复路径命中同一文件，只保留第一次出现。
+	seenFiles map[identity.FileIdentity]bool
 }
 
 // New 创建扫描器。
@@ -118,6 +128,7 @@ func (s *Scanner) Scan(ctx context.Context, roots []string, minBytes int64, excl
 	s.mu.Lock()
 	s.retained = nil
 	s.skipped = 0
+	s.seenFiles = make(map[identity.FileIdentity]bool)
 	s.mu.Unlock()
 
 	if minBytes < CandidateFloorBytes {
@@ -133,14 +144,16 @@ func (s *Scanner) Scan(ctx context.Context, roots []string, minBytes int64, excl
 		if ctx.Err() != nil || s.canceled.Load() {
 			break
 		}
-		if info, err := os.Lstat(root); err != nil {
+		rootInfo, err := os.Lstat(root)
+		if err != nil {
 			s.addSkipped()
 			continue
-		} else if !info.IsDir() {
+		} else if !rootInfo.IsDir() {
 			// 单文件根：直接判断。
-			s.consider(root, info, protected, &foundItems, &foundBytes)
+			s.consider(root, rootInfo, protected, &foundItems, &foundBytes)
 			continue
 		}
+		rootDev := sameDev(rootInfo)
 		_ = filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
 			if ctx.Err() != nil || s.canceled.Load() {
 				return filepath.SkipAll
@@ -151,6 +164,11 @@ func (s *Scanner) Scan(ctx context.Context, roots []string, minBytes int64, excl
 			}
 			emit(p)
 			if d.IsDir() {
+				if excl.SameFilesystem && p != root {
+					if dirInfo, err := d.Info(); err == nil && sameDev(dirInfo) != rootDev {
+						return filepath.SkipDir
+					}
+				}
 				if skipDir(p, excl, protected) {
 					return filepath.SkipDir
 				}
@@ -233,7 +251,7 @@ func (s *Scanner) Filter(minBytes int64) Result {
 }
 
 // consider 只按硬下限收入 retained（用户阈值在 buildResult 里再过滤）；
-// 受保护路径跳过并计数。
+// 受保护路径跳过并计数；同一文件身份（dev+inode）只保留第一次出现。
 func (s *Scanner) consider(path string, info os.FileInfo, protected ProtectedCheck, foundItems, foundBytes *atomic.Int64) {
 	size := info.Size()
 	if size < CandidateFloorBytes {
@@ -245,15 +263,21 @@ func (s *Scanner) consider(path string, info os.FileInfo, protected ProtectedChe
 			return
 		}
 	}
-	e := Entry{
+	fileID := identity.Capture(path)
+	s.mu.Lock()
+	if s.seenFiles[fileID] {
+		s.mu.Unlock()
+		return
+	}
+	s.seenFiles[fileID] = true
+	s.retained = append(s.retained, Entry{
 		Name:       filepath.Base(path),
 		Path:       path,
 		ParentPath: filepath.Dir(path),
 		Size:       size,
 		Modified:   info.ModTime().UTC().Format(time.RFC3339),
-	}
-	s.mu.Lock()
-	s.retained = append(s.retained, e)
+		Identity:   fileID,
+	})
 	s.mu.Unlock()
 	foundItems.Add(1)
 	foundBytes.Add(size)
@@ -307,8 +331,9 @@ func pathExcluded(p string, excl Exclusions) bool {
 	return false
 }
 
-// normalizeRoots 展开 ~、绝对化、排序去重。不做嵌套剔除（大文件扫描中
-// 嵌套只影响重复计数，保留用户意图；重复文件扫描在 core/duplicates 里剔除）。
+// normalizeRoots 展开 ~、绝对化、排序去重，并剔除嵌套根（父目录在列表中
+// 时子目录不再单独扫描——否则同一文件会被两条根重复计入）。剔除按完整
+// 路径比较；大小写归一仅在 Windows 生效。
 func normalizeRoots(roots []string) []string {
 	out := make([]string, 0, len(roots))
 	seen := map[string]bool{}
@@ -329,6 +354,17 @@ func normalizeRoots(roots []string) []string {
 			r = strings.ToLower(r)
 		}
 		if seen[r] {
+			continue
+		}
+		// 嵌套剔除：已入列的根中若包含 r，则 r 是冗余子根，跳过。
+		nested := false
+		for prev := range seen {
+			if prev != r && isUnder(r, prev) {
+				nested = true
+				break
+			}
+		}
+		if nested {
 			continue
 		}
 		seen[r] = true

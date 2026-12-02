@@ -16,6 +16,7 @@ import (
 
 	"github.com/HanoCode/CachePal/internal/core/customcleanup"
 	"github.com/HanoCode/CachePal/internal/core/duplicates"
+	"github.com/HanoCode/CachePal/internal/core/identity"
 	"github.com/HanoCode/CachePal/internal/core/projects"
 	"github.com/HanoCode/CachePal/internal/core/scan"
 )
@@ -37,10 +38,12 @@ func (s *LargeFilesService) ScanCustom(scanID string, prefs CustomCleanupPrefere
 	taskID := newTaskID()
 	minBytes := minBytesFromMB(minMB)
 	sizes := map[string]int64{}
+	identities := map[string]identity.FileIdentity{}
 	entries := make([]LargeFileEntryDTO, 0, len(session.result.Files))
 	var foundBytes int64
 	for _, f := range session.result.Files {
 		sizes[f.Path] = f.Size
+		identities[f.Path] = identity.Capture(f.Path)
 		if f.Size < minBytes {
 			continue
 		}
@@ -51,7 +54,7 @@ func (s *LargeFilesService) ScanCustom(scanID string, prefs CustomCleanupPrefere
 	}
 	roots := append([]string{}, session.roots()...)
 	s.emitLarge("sysmaint:largefiles:start", FileCleanProgressDTO{TaskID: taskID, Stage: "analyzing"})
-	s.storeSession(taskID, nil, sizes, roots)
+	s.storeSession(taskID, nil, sizes, identities, roots)
 	s.mu.Lock()
 	if sess := s.sessions[taskID]; sess != nil {
 		sess.customEntries = entries
@@ -220,18 +223,25 @@ func (t *TaskService) ScanCustom(scanID string, prefs CustomCleanupPreferencesDT
 		summary.ReclaimableBytes = 0
 	}
 	refs := map[string]scan.Candidate{}
+	// 跨规则全局去重：同一文件被多条规则命中时只保留第一条（按规则顺序），
+	// 避免同一路径重复计入可回收量与清单。
+	globalSeen := map[string]bool{}
 	for _, rule := range session.preferences.Rules {
 		items := make([]ItemDTO, 0)
 		for _, f := range session.result.Files {
 			if f.RuleID != rule.ID {
 				continue
 			}
+			if globalSeen[f.Path] {
+				continue
+			}
+			globalSeen[f.Path] = true
 			id := "custom-" + rule.ID + "-" + fmt.Sprint(len(items))
 			items = append(items, ItemDTO{
 				ID: id, Name: f.Name, Risk: "confirm", Kind: "custom-file",
 				Regenerability: "destructive", Selectable: true,
 				SizeBytes: f.Size, ItemCount: 1,
-				Paths: []string{f.Path},
+				Paths:  []string{f.Path},
 				Impact: "自定义规则命中的文件。删除后可从回收站还原",
 			})
 			refs[id] = largeFileCandidate(f.Path, f.Size)

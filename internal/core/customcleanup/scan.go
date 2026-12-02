@@ -54,6 +54,7 @@ func Scan(ctx context.Context, rules []Rule, protected ProtectedCheck, onProgres
 			if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
 				return result, errors.New("custom cleanup directories must be real directories")
 			}
+			rootDev := devOf(info)
 			visited := map[string]bool{}
 			err = filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
 				if ctxErr := ctx.Err(); ctxErr != nil {
@@ -63,6 +64,11 @@ func Scan(ctx context.Context, rules []Rule, protected ProtectedCheck, onProgres
 					return nil
 				}
 				if d.IsDir() {
+					if rule.SameFilesystem && path != root {
+						if dirInfo, dirErr := d.Info(); dirErr == nil && devOf(dirInfo) != rootDev {
+							return filepath.SkipDir
+						}
+					}
 					if path != root && !rule.Recursive {
 						return filepath.SkipDir
 					}
