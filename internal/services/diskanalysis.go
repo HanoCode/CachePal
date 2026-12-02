@@ -2,7 +2,6 @@ package services
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -14,6 +13,7 @@ import (
 	"github.com/HanoCode/CachePal/internal/core/clean"
 	"github.com/HanoCode/CachePal/internal/core/dirindex"
 	"github.com/HanoCode/CachePal/internal/core/diskanalysis"
+	"github.com/HanoCode/CachePal/internal/core/identity"
 	"github.com/HanoCode/CachePal/internal/core/scan"
 	"github.com/HanoCode/CachePal/internal/core/trash"
 )
@@ -155,8 +155,9 @@ type DiskDiffDTO struct {
 
 // diskSession 是删除校验用的会话快照：路径 → 扫描时大小/是否目录。
 type diskSession struct {
-	sizes map[string]int64
-	isDir map[string]bool
+	sizes      map[string]int64
+	isDir      map[string]bool
+	identities map[string]identity.FileIdentity
 }
 
 // DiskAnalysisService 提供「磁盘空间分析」（系统维护模块，参考 temp/mangodisk）。
@@ -403,15 +404,17 @@ func (s *DiskAnalysisService) runScan(ctx context.Context, taskID, root string) 
 
 // storeDiskSession 记录删除校验会话（路径→扫描时大小，上限 8 个 FIFO 淘汰）。
 func (s *DiskAnalysisService) storeDiskSession(res *diskanalysis.Result) {
-	sess := &diskSession{sizes: map[string]int64{}, isDir: map[string]bool{}}
+	sess := &diskSession{sizes: map[string]int64{}, isDir: map[string]bool{}, identities: map[string]identity.FileIdentity{}}
 	for _, e := range res.Entries {
 		sess.sizes[e.Path] = e.Bytes
 		sess.isDir[e.Path] = e.IsDir
+		sess.identities[e.Path] = identity.Capture(e.Path)
 	}
 	for _, d := range res.Dirs {
 		if _, found := sess.sizes[d.Path]; !found {
 			sess.sizes[d.Path] = d.Bytes
 			sess.isDir[d.Path] = true
+			sess.identities[d.Path] = identity.Capture(d.Path)
 		}
 	}
 	s.mu.Lock()
@@ -549,17 +552,23 @@ func (s *DiskAnalysisService) Reveal(path string) string {
 
 // diskEntryCandidate 把一条分析条目包装成 clean 管线候选（与 largeFileCandidate
 // 同款：risk confirm，进回收站）。
-func diskEntryCandidate(path string, size int64) scan.Candidate {
+func diskEntryCandidate(path string, size int64, snapshots ...identity.FileIdentity) scan.Candidate {
 	name := filepath.Base(path)
+	snap := identity.Capture(path)
+	if len(snapshots) > 0 {
+		snap = snapshots[0]
+	}
 	return scan.Candidate{
-		RuleID:    "disk-analysis:" + name,
-		Name:      name,
-		Risk:      "confirm",
-		Kind:      "disk-analysis",
-		Category:  "other",
-		Paths:     []string{path},
-		SizeBytes: size,
-		ItemCount: 1,
+		RuleID:       "disk-analysis:" + name,
+		Name:         name,
+		Risk:         "confirm",
+		Kind:         "disk-analysis",
+		Category:     "other",
+		Paths:        []string{path},
+		ExecutePaths: []string{path},
+		SizeBytes:    size,
+		ItemCount:    1,
+		Identity:     []identity.FileIdentity{snap},
 	}
 }
 
@@ -594,17 +603,23 @@ func (s *DiskAnalysisService) Delete(scanID string, paths []string) FileCleanRes
 			result.Items = append(result.Items, FileCleanItemDTO{Path: p, Status: "skipped", Note: "路径不在扫描结果中"})
 			continue
 		}
-		if info, err := os.Lstat(p); err != nil || (!sess.isDir[p] && info.Size() != size) {
-			result.SkippedCount++
-			result.Items = append(result.Items, FileCleanItemDTO{Path: p, Status: "skipped", Note: "条目已变化，请重新扫描"})
-			continue
-		}
 		if err := protected(p); err != nil {
 			result.SkippedCount++
 			result.Items = append(result.Items, FileCleanItemDTO{Path: p, Status: "skipped", Note: "受保护的路径已跳过"})
 			continue
 		}
-		cands = append(cands, diskEntryCandidate(p, size))
+		snap, ok := sess.identities[p]
+		if !ok {
+			result.SkippedCount++
+			result.Items = append(result.Items, FileCleanItemDTO{Path: p, Status: "skipped", Note: "路径缺少扫描身份快照，请重新扫描"})
+			continue
+		}
+		if err := identity.Verify(p, snap); err != nil {
+			result.SkippedCount++
+			result.Items = append(result.Items, FileCleanItemDTO{Path: p, Status: "skipped", Note: "条目已变化，请重新扫描"})
+			continue
+		}
+		cands = append(cands, diskEntryCandidate(p, size, snap))
 	}
 	if len(cands) == 0 {
 		return result

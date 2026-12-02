@@ -2,13 +2,13 @@ package services
 
 import (
 	"context"
-	"os"
 	"sync"
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
 	"github.com/HanoCode/CachePal/internal/core/clean"
+	"github.com/HanoCode/CachePal/internal/core/identity"
 	"github.com/HanoCode/CachePal/internal/core/largefiles"
 	"github.com/HanoCode/CachePal/internal/core/scan"
 	"github.com/HanoCode/CachePal/internal/core/trash"
@@ -44,6 +44,7 @@ type largeFilesSession struct {
 	taskID        string
 	scanner       *largefiles.Scanner
 	sizes         map[string]int64 // path -> size（删除前比对，防漂移）
+	identities    map[string]identity.FileIdentity
 	roots         []string
 	customEntries []LargeFileEntryDTO // 来自自定义规则扫描；scanner 为 nil 时用
 }
@@ -179,8 +180,10 @@ func (s *LargeFilesService) runScan(scanner *largefiles.Scanner, taskID string, 
 	}
 	// 会话候选取下限层的全部 retained（结果层可能被用户阈值过滤掉）。
 	sizes := map[string]int64{}
+	identities := map[string]identity.FileIdentity{}
 	for _, e := range scanner.Filter(largefiles.CandidateFloorBytes).Entries {
 		sizes[e.Path] = e.Size
+		identities[e.Path] = e.Identity
 	}
 	if err != nil {
 		s.emitLarge("sysmaint:largefiles:error", FileCleanProgressDTO{TaskID: taskID, Error: scanErrorText(err)})
@@ -192,7 +195,7 @@ func (s *LargeFilesService) runScan(scanner *largefiles.Scanner, taskID string, 
 		return
 	}
 	dto := s.largeFilesResultDTO(taskID, res)
-	s.storeSession(taskID, scanner, sizes, res.Roots)
+	s.storeSession(taskID, scanner, sizes, identities, res.Roots)
 	s.emitLarge("sysmaint:largefiles:done", dto)
 	s.scanMu.Lock()
 	if s.scanTaskID == taskID {
@@ -202,10 +205,10 @@ func (s *LargeFilesService) runScan(scanner *largefiles.Scanner, taskID string, 
 }
 
 // storeSession 记录扫描会话（上限 8 个，FIFO 淘汰最旧）。
-func (s *LargeFilesService) storeSession(taskID string, scanner *largefiles.Scanner, sizes map[string]int64, roots []string) {
+func (s *LargeFilesService) storeSession(taskID string, scanner *largefiles.Scanner, sizes map[string]int64, identities map[string]identity.FileIdentity, roots []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.sessions[taskID] = &largeFilesSession{taskID: taskID, scanner: scanner, sizes: sizes, roots: roots}
+	s.sessions[taskID] = &largeFilesSession{taskID: taskID, scanner: scanner, sizes: sizes, identities: identities, roots: roots}
 	s.order = append(s.order, taskID)
 	for len(s.order) > 8 {
 		oldest := s.order[0]
@@ -269,7 +272,13 @@ func (s *LargeFilesService) Delete(scanID string, paths []string) FileCleanResul
 			result.Items = append(result.Items, FileCleanItemDTO{Path: p, Status: "skipped", Note: "路径不在扫描结果中"})
 			continue
 		}
-		if info, err := os.Lstat(p); err != nil || info.Size() != size {
+		snap, ok := sess.identities[p]
+		if !ok {
+			result.SkippedCount++
+			result.Items = append(result.Items, FileCleanItemDTO{Path: p, Status: "skipped", Note: "路径缺少扫描身份快照，请重新扫描"})
+			continue
+		}
+		if err := identity.Verify(p, snap); err != nil {
 			result.SkippedCount++
 			result.Items = append(result.Items, FileCleanItemDTO{Path: p, Status: "skipped", Note: "文件已变化，请重新扫描"})
 			continue
@@ -279,7 +288,7 @@ func (s *LargeFilesService) Delete(scanID string, paths []string) FileCleanResul
 			result.Items = append(result.Items, FileCleanItemDTO{Path: p, Status: "skipped", Note: "受保护的路径已跳过"})
 			continue
 		}
-		cands = append(cands, largeFileCandidate(p, size))
+		cands = append(cands, largeFileCandidate(p, size, snap))
 	}
 	if len(cands) == 0 {
 		return result

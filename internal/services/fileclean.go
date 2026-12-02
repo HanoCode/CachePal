@@ -229,8 +229,12 @@ func discardFileCleanUndo(source, taskID string) {
 
 // largeFileCandidate 把一条大文件包装成 clean 管线候选（risk confirm：
 // 用户文件删除是显式勾选的破坏性操作，绝不预选）。
-func largeFileCandidate(path string, size int64) scan.Candidate {
+func largeFileCandidate(path string, size int64, snapshots ...identity.FileIdentity) scan.Candidate {
 	name := filepath.Base(path)
+	snap := identity.Capture(path)
+	if len(snapshots) > 0 {
+		snap = snapshots[0]
+	}
 	return scan.Candidate{
 		RuleID:      "large-file:" + name,
 		Name:        name,
@@ -242,13 +246,17 @@ func largeFileCandidate(path string, size int64) scan.Candidate {
 		ItemCount:   1,
 		Regenerable: false,
 		Impact:      "用户大文件。删除后需自行恢复或重新获取；可从回收站还原",
-		Identity:    []identity.FileIdentity{identity.Capture(path)},
+		Identity:    []identity.FileIdentity{snap},
 	}
 }
 
 // dupCopyCandidate 把一条重复副本包装成 clean 管线候选。
-func dupCopyCandidate(path string, size int64) scan.Candidate {
+func dupCopyCandidate(path string, size int64, snapshots ...identity.FileIdentity) scan.Candidate {
 	name := filepath.Base(path)
+	snap := identity.Capture(path)
+	if len(snapshots) > 0 {
+		snap = snapshots[0]
+	}
 	return scan.Candidate{
 		RuleID:      "dup-copy:" + name,
 		Name:        name,
@@ -260,7 +268,7 @@ func dupCopyCandidate(path string, size int64) scan.Candidate {
 		ItemCount:   1,
 		Regenerable: false,
 		Impact:      "重复副本。同内容文件仍保留至少一份；可从回收站还原",
-		Identity:    []identity.FileIdentity{identity.Capture(path)},
+		Identity:    []identity.FileIdentity{snap},
 	}
 }
 

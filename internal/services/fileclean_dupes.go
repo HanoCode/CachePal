@@ -8,6 +8,7 @@ import (
 
 	"github.com/HanoCode/CachePal/internal/core/clean"
 	"github.com/HanoCode/CachePal/internal/core/duplicates"
+	"github.com/HanoCode/CachePal/internal/core/identity"
 	"github.com/HanoCode/CachePal/internal/core/scan"
 	"github.com/HanoCode/CachePal/internal/core/trash"
 )
@@ -260,16 +261,32 @@ func (s *DuplicatesService) Delete(scanID string, paths []string) FileCleanResul
 	}
 	var cands []scan.Candidate
 	for _, p := range valid {
-		size := int64(0)
-		for _, g := range report.Groups {
-			for _, m := range g.Members {
-				if m.Path == p {
-					size = m.Size
+		var member *duplicates.Member
+		for gi := range report.Groups {
+			for mi := range report.Groups[gi].Members {
+				if report.Groups[gi].Members[mi].Path == p {
+					member = &report.Groups[gi].Members[mi]
 					break
 				}
 			}
+			if member != nil {
+				break
+			}
 		}
-		cands = append(cands, dupCopyCandidate(p, size))
+		if member == nil {
+			result.SkippedCount++
+			result.Items = append(result.Items, FileCleanItemDTO{Path: p, Status: "skipped", Note: "路径不在扫描结果中"})
+			continue
+		}
+		if err := identity.Verify(p, member.Identity); err != nil {
+			result.SkippedCount++
+			result.Items = append(result.Items, FileCleanItemDTO{Path: p, Status: "skipped", Note: "文件已变化，请重新扫描"})
+			continue
+		}
+		cands = append(cands, dupCopyCandidate(p, member.Size, member.Identity))
+	}
+	if len(cands) == 0 {
+		return result
 	}
 	out, all := fileCleanDelete(s.ctx, s.executor, cands)
 	s.mu.Lock()
