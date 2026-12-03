@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   Bot,
   ChevronRight,
+  Gauge,
   RefreshCw,
   Trash2,
   Undo2,
@@ -27,9 +28,9 @@ import vscodeLogo from "@/assets/agents/vscode.svg";
 import windsurfLogo from "@/assets/agents/windsurf.svg";
 import workbuddyLogo from "@/assets/agents/workbuddy.svg";
 import zcodeLogo from "@/assets/agents/zcode.png";
-import type { AiAgentItem, AiAgentScan, AiTrashResult } from "@/services/types";
+import type { AiAgentItem, AiAgentScan, AiTrashResult, AiUsageAgent } from "@/services/types";
 import { useAiAgentsStore } from "@/stores/aiAgentsStore";
-import { trashAiItems, undoAiTrash, openPath } from "@/services/api";
+import { trashAiItems, undoAiTrash, openPath, fetchAiUsage } from "@/services/api";
 import { useToastStore } from "@/stores/toastStore";
 import { SizeText } from "@/components/SizeText";
 import { Button } from "@/components/Button";
@@ -41,6 +42,14 @@ import { TriStateCheckbox } from "@/components/TriStateCheckbox";
 import { ScanState } from "@/components/ScanState";
 import { formatBytes } from "@/lib/format";
 import { useT } from "@/lib/i18n";
+import { Hint } from "@/components/Hint";
+
+/** 金额估算格式化，与「AI 用量」页保持一致。 */
+function formatCost(v: number): string {
+  if (!Number.isFinite(v) || v <= 0) return "$0.00";
+  if (v < 0.01) return `$${v.toFixed(4)}`;
+  return `$${v.toFixed(2)}`;
+}
 
 /** 风险级别 → 展示映射。颜色沿用 §2 的三色体系，语义与标签对齐 DESIGN.md。 */
 const RISK_META: Record<string, { label: string; tone: string; selectable: boolean }> = {
@@ -204,14 +213,13 @@ function ItemRow({
       </div>
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
-          <button
+          <Hint content={tt("查看详情")}><button
             type="button"
             onClick={onOpenDetail}
-            title={tt("查看详情")}
             className="focus-ring interactive truncate text-sm font-medium hover:text-accent"
           >
             {item.name}
-          </button>
+          </button></Hint>
           <RiskPill risk={item.risk} />
         </div>
         <div className="mt-0.5 truncate text-xs text-text-secondary">
@@ -222,15 +230,14 @@ function ItemRow({
         </div>
       </div>
       <SizeText bytes={item.sizeBytes} className="shrink-0" />
-      <button
+      <Hint content={tt("打开目录")}><button
         type="button"
         onClick={() => void openPath(item.path)}
         className="focus-ring interactive shrink-0 rounded-lg p-2 text-text-muted hover:bg-surface-2 hover:text-text"
-        title={tt("打开目录")}
         aria-label={tt("打开目录")}
       >
         <FolderOpen size={14} />
-      </button>
+      </button></Hint>
     </div>
   );
 }
@@ -296,12 +303,95 @@ function AiToolsScanState({
   );
 }
 
+/** agent 详情页顶部的用量卡片：只读展示该 agent 近 30 天的本地 token 用量。 */
+function AgentUsageCard({
+  usage,
+  loading,
+  onOpenUsage,
+}: {
+  usage: AiUsageAgent | null;
+  loading: boolean;
+  onOpenUsage?: () => void;
+}) {
+  const tt = useT();
+  if (loading) {
+    return (
+      <div className="mb-4 rounded-xl border border-border bg-surface px-4 py-3 text-xs text-text-muted">
+        {tt("正在读取本地会话用量…")}
+      </div>
+    );
+  }
+  if (!usage || usage.totalTokens === 0) {
+    return (
+      <div className="mb-4 rounded-xl border border-border bg-surface px-4 py-3 text-xs text-text-muted">
+        {tt("近 30 天没有可读的 token 用量")}
+      </div>
+    );
+  }
+  return (
+    <div className="mb-4 rounded-xl border border-border bg-surface p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="flex items-center gap-2 text-xs font-medium text-text-secondary">
+          <Gauge size={14} className="text-accent" />
+          {tt("AI 用量")} · {tt("近 30 天")}
+        </span>
+        {onOpenUsage && (
+          <button
+            type="button"
+            onClick={onOpenUsage}
+            className="focus-ring interactive rounded-md px-1 text-2xs text-accent hover:underline"
+          >
+            {tt("查看用量详情")} <ChevronRight size={11} className="inline" />
+          </button>
+        )}
+      </div>
+      <div className="mt-2 flex flex-wrap items-baseline justify-between gap-3">
+        <div>
+          <div className="text-2xs text-text-muted">{tt("估算花费（本地可见部分）")}</div>
+          <div className="mt-0.5 text-xl font-semibold tabular">{formatCost(usage.estimatedCost)}</div>
+        </div>
+        <div className="text-right">
+          <div className="text-2xs text-text-muted">{tt("总 token")}</div>
+          <div className="mt-0.5 text-base font-medium tabular">{usage.totalTokens.toLocaleString()}</div>
+        </div>
+      </div>
+      <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 text-3xs text-text-muted sm:grid-cols-4">
+        <span>{tt("输入")} <span className="tabular text-text-secondary">{usage.input.toLocaleString()}</span></span>
+        <span>{tt("输出")} <span className="tabular text-text-secondary">{usage.output.toLocaleString()}</span></span>
+        <span>{tt("缓存读")} <span className="tabular text-text-secondary">{usage.cacheRead.toLocaleString()}</span></span>
+        <span>{tt("缓存写")} <span className="tabular text-text-secondary">{usage.cacheWrite.toLocaleString()}</span></span>
+      </div>
+      {usage.models.length > 0 && (
+        <div className="mt-3 border-t border-border/70 pt-2">
+          <div className="mb-1 text-2xs text-text-muted">{tt("按模型")}</div>
+          {usage.models.map((m) => (
+            <div key={m.model} className="flex items-center justify-between gap-3 py-1 text-2xs">
+              <span className="min-w-0 truncate text-text-secondary">{m.model}</span>
+              <span className="shrink-0 tabular">{m.totalTokens.toLocaleString()} tok</span>
+              <span className="w-16 shrink-0 text-right tabular">{m.priced ? formatCost(m.cost) : "—"}</span>
+            </div>
+          ))}
+        </div>
+      )}
+      {usage.unpricedTokens > 0 && (
+        <p className="mt-2 text-2xs text-text-muted">
+          {tt("有 {n} 个 token 未计入金额：没有配置单价的模型。", { n: usage.unpricedTokens.toLocaleString() })}
+        </p>
+      )}
+    </div>
+  );
+}
+
 /**
  * AI 工具页：总览（agent 卡片 + 外层勾选）→ 点击卡片进详情（面包屑返回，
  * 内层条目部分/全选）。清理统一走回收站；勾选中含危险项（非 safe）时
  * 弹确认弹窗列出后果。
  */
-export function AiHubView() {
+export function AiHubView({
+  onNavigate,
+}: {
+  onNavigate?: (view: string, agentKey?: string, agentName?: string) => void;
+}) {
   const tt = useT();
   const { list, loading, error, load } = useAiAgentsStore();
   const showToast = useToastStore((s) => s.show);
@@ -313,6 +403,8 @@ export function AiHubView() {
   const [lastResult, setLastResult] = useState<AiTrashResult | null>(null);
   const [undoing, setUndoing] = useState(false);
   const [detailItem, setDetailItem] = useState<AiAgentItem | null>(null);
+  const [agentUsage, setAgentUsage] = useState<AiUsageAgent | null>(null);
+  const [usageLoading, setUsageLoading] = useState(false);
 
   useEffect(() => {
     void load();
@@ -321,6 +413,23 @@ export function AiHubView() {
   const agents = useMemo(() => list?.agents ?? [], [list]);
   const installed = useMemo(() => agents.filter((a) => a.installed), [agents]);
   const active = agents.find((a) => a.key === activeKey) ?? null;
+
+  /** 详情页用量：复用全局扫描结果按 agent key 取分项，异步加载不阻塞清理列表。 */
+  useEffect(() => {
+    const key = active?.key;
+    if (!key) {
+      setAgentUsage(null);
+      return;
+    }
+    let cancelled = false;
+    setAgentUsage(null);
+    setUsageLoading(true);
+    void fetchAiUsage(30)
+      .then((u) => { if (!cancelled) setAgentUsage(u.agents.find((a) => a.key === key) ?? null); })
+      .catch(() => { if (!cancelled) setAgentUsage(null); })
+      .finally(() => { if (!cancelled) setUsageLoading(false); });
+    return () => { cancelled = true; };
+  }, [active?.key]);
 
   /** 全部已扫描条目（跨 agent），勾选与危险判定都在这上面做。 */
   const allItems = useMemo(() => agents.flatMap((a) => a.items), [agents]);
@@ -467,18 +576,17 @@ export function AiHubView() {
       <ToolPageShell
         title={active.name}
         subtitle={
-          <button
+          <Hint content={tt("返回 AI 工具")}><button
             type="button"
             onClick={goBack}
             className="focus-ring interactive inline-flex items-center gap-1.5 rounded-lg text-xs text-text-secondary hover:text-accent"
-            title={tt("返回 AI 工具")}
           >
             <ArrowLeft size={13} className="shrink-0" />
             <span className="hover:underline">{tt("AI 工具")}</span>
             <ChevronRight size={12} className="text-text-muted" />
             <span className="font-medium text-text">{active.name}</span>
             <AgentIcon agent={active} size={12} />
-          </button>
+          </button></Hint>
         }
         actions={<>
           {undoButton}
@@ -502,6 +610,15 @@ export function AiHubView() {
         </div>}
         footer={footer}
       >
+        <AgentUsageCard
+          usage={agentUsage}
+          loading={usageLoading}
+          onOpenUsage={
+            onNavigate && active
+              ? () => onNavigate("aiusage", active.key, active.name)
+              : undefined
+          }
+        />
         {active.items.length === 0 ? (
           <ToolEmptyState
             title={tt("没有可清理的项目")}

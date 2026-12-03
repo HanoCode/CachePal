@@ -102,7 +102,9 @@ const ProjectsView = lazy(() => import("@/views/ProjectsView").then((m) => ({ de
 import { Modal } from "@/components/Modal";
 const SystemMaintenanceView = lazy(() => import("@/views/SystemMaintenanceView").then((m) => ({ default: m.SystemMaintenanceView })));
 const SystemOptimizationView = lazy(() => import("@/views/SystemOptimizationView").then((m) => ({ default: m.SystemOptimizationView })));
+const AiUsageView = lazy(() => import("@/views/AiUsageView").then((m) => ({ default: m.AiUsageView })));
 import { CommandPalette, type CommandItem } from "@/components/CommandPalette";
+import { Hint } from "@/components/Hint";
 
 // 懒加载视图的 chunk 预取清单：首帧渲染后空闲时统一拉取（Wails 本地资源，体积小），
 // 消除「首次点击菜单 → chunk 未加载 → 内容区短暂空白」的闪动。
@@ -113,6 +115,7 @@ const PRELOAD_VIEWS: (() => Promise<unknown>)[] = [
   () => import("@/views/SettingsView"),
   () => import("@/views/SkillsView"),
   () => import("@/views/AiHubView"),
+  () => import("@/views/AiUsageView"),
   () => import("@/views/QuarantineView"),
   () => import("@/views/PrivacyView"),
   () => import("@/views/ProcessView"),
@@ -135,6 +138,7 @@ type View =
   | { name: "rulestore" }
   | { name: "skills" }
   | { name: "aihub" }
+  | { name: "aiusage"; agentKey?: string; agentName?: string }
   | { name: "quarantine" }
   | { name: "privacy" }
   | { name: "process" }
@@ -183,7 +187,6 @@ const NAV_GROUPS: NavGroup[] = [
     labelKey: "nav.group.overview",
     items: [
       { key: "overview", labelKey: "nav.overview", icon: Home, view: { name: "overview" } },
-      { key: "cleanworkbench", labelKey: "nav.cleanworkbench", icon: Rocket, view: { name: "cleanworkbench" } },
     ],
   },
   // 清理与规则商店：清理是默认首页；规则商店常驻第二位，便于发现社区规则。
@@ -308,16 +311,15 @@ function ChromeButton({
   children: ReactNode;
 }) {
   return (
-    <button
+    <Hint content={label}><button
       type="button"
       aria-label={label}
-      title={label}
       onClick={onClick}
       style={{ ["--wails-draggable" as string]: "no-drag" }}
       className="icon-tilt focus-ring interactive flex h-[var(--control-h)] min-w-[var(--control-h)] items-center justify-center gap-1 rounded-lg px-1.5 text-text-secondary hover:bg-accent-soft hover:text-accent"
     >
       {children}
-    </button>
+    </button></Hint>
   );
 }
 
@@ -523,14 +525,13 @@ function DiskSummary() {
   }
   const d = diskBreakdown(disk, sources);
   return (
-    <div
+    <Hint content={`${disk.label} · ${t("已使用")} ${formatBytes(d.usedBytes)}/${formatBytes(d.totalBytes)}`}><div
       className="flex h-9 w-[280px] shrink-0 flex-col justify-center gap-1.5 rounded-lg px-3"
       style={{
         background: "linear-gradient(100deg, var(--accent-soft) 0%, transparent 100%)",
         border: "1px solid var(--accent-soft)",
         boxShadow: "var(--shadow-card)",
       }}
-      title={`${disk.label} · ${t("已使用")} ${formatBytes(d.usedBytes)}/${formatBytes(d.totalBytes)}`}
     >
       <div className="flex items-center justify-between gap-3 leading-none">
         <span className="flex min-w-0 items-center gap-1.5">
@@ -542,7 +543,7 @@ function DiskSummary() {
         </span>
       </div>
       <DiskSegmentsBar d={d} className="h-1" showFreeLabel={false} accentOnly />
-    </div>
+    </div></Hint>
   );
 }
 
@@ -578,10 +579,9 @@ function TopBar({
       </div>
       {/* 占位，把右侧按钮推到最右 */}
       <div className="flex-1" />
-      <button
+      <Hint content={t("访问官网")}><button
         type="button"
         onClick={onOpenWebsite}
-        title={t("访问官网")}
         aria-label={t("访问官网")}
         style={{ ["--wails-draggable" as string]: "no-drag" }}
         className="focus-ring interactive group mr-1 flex h-[var(--control-h)] items-center gap-1.5 rounded-lg px-2 text-xs text-text-secondary hover:bg-accent-soft hover:text-accent"
@@ -591,7 +591,7 @@ function TopBar({
           {t("官网")}
           <span className="absolute -bottom-0.5 left-0 h-px w-full bg-accent opacity-0 transition-opacity duration-[var(--motion-fast)] group-hover:opacity-100" />
         </span>
-      </button>
+      </button></Hint>
       <ChromeButton label={updateAvailable ? t("top.updateAvailable") : t("top.checkUpdate")} onClick={onCheckUpdate}>
         {/* 有新版本（已发现、下载中或已下载）时，图标右上角显示角标。 */}
         <span className="relative flex items-center justify-center">
@@ -660,6 +660,7 @@ export function App() {
   const undoListRef = useScrollFade<HTMLDivElement>();
   // 设置改为居中模态弹窗（背景虚化），不再是主区路由页。
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsSection, setSettingsSection] = useState("general");
   const [aboutOpen, setAboutOpen] = useState(false);
   const [communityOpen, setCommunityOpen] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
@@ -860,6 +861,72 @@ export function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  // 视图保活：访问过的视图保留实例，扫描结果、筛选与滚动位置在切换菜单后不丢，
+  // 不再自动重扫；刷新只由各页的「重新扫描 / 刷新」按钮触发。
+  // 带 id 的 source 仍按当前路由渲染（依赖 summary 派生的来源对象，不扫描）。
+  const keptViews = useRef<string[]>([]);
+  if (view.name !== "source" && !keptViews.current.includes(view.name)) {
+    keptViews.current.push(view.name);
+  }
+
+  const renderKeptView = (name: string): ReactNode => {
+    switch (name) {
+      case "overview":
+        return (
+          <SystemOverview
+            onOpenScan={() => setView({ name: "dashboard" })}
+            onOpenAnalysis={() => setView({ name: "dashboard" })}
+            onOpenAgents={() => setView({ name: "skills" })}
+            onOpenHistory={() => setView({ name: "history" })}
+          />
+        );
+      case "dashboard":
+        return <Dashboard onOpenSource={(id) => setView({ name: "source", id })} />;
+      case "rulestore": return <RuleStoreView />;
+      case "skills": return <SkillsView />;
+      case "aihub":
+        return (
+          <AiHubView
+            onNavigate={(next, agentKey, agentName) =>
+              setView({ name: next, agentKey, agentName } as View)
+            }
+          />
+        );
+      case "quarantine": return <QuarantineView />;
+      case "privacy": return <PrivacyView />;
+      case "optimization": return <SystemOptimizationView />;
+      case "maintenance":
+        return <SystemMaintenanceView onNavigate={(next) => setView(next as View)} onOpenSettings={() => setSettingsOpen(true)} />;
+      case "process": return <ProcessView />;
+      case "startup": return <StartupView />;
+      case "uninstall": return <AppManagementView />;
+      case "slim": return <SlimView />;
+      case "registry": return <RegistryView />;
+      case "largefiles": return <LargeFilesView />;
+      case "dupes": return <DuplicatesView />;
+      case "installer": return <InstallerView />;
+      case "cleanworkbench":
+        return <CleanWorkbenchView onNavigate={(next) => setView({ name: next } as View)} />;
+      case "disk": return <DiskAnalysisView />;
+      case "projects": return <ProjectsView />;
+      case "history": return <HistoryView />;
+      case "aiusage":
+        return (
+          <AiUsageView
+            agentKey={view.name === "aiusage" ? view.agentKey : undefined}
+            agentName={view.name === "aiusage" ? view.agentName : undefined}
+            onBack={() => setView({ name: "aihub" })}
+          />
+        );
+      default: return null;
+    }
+  };
+
+  // 保活视图从隐藏切回可见时补一次 resize，让依赖容器尺寸的图表/浮层重新测量。
+  useEffect(() => {
+    window.dispatchEvent(new Event("resize"));
+  }, [view.name]);
+
   const source =
     view.name === "source" ? summary?.sources.find((s) => s.id === view.id) : undefined;
 
@@ -1050,53 +1117,69 @@ export function App() {
         <PageShell
           notice={
             view.name === "dashboard" && scanCoverage && scanCoverage.skippedCount > 0
-              ? <ScanCoverageNotice coverage={scanCoverage} />
+              ? <ScanCoverageNotice
+                  coverage={scanCoverage}
+                  onOpenSettings={() => {
+                    setSettingsSection("security");
+                    setSettingsOpen(true);
+                  }}
+                  onAppendPaths={(paths) => {
+                    const store = useSettingsStore.getState();
+                    const current = store.settings.allowCleanupPaths ?? [];
+                    const next = Array.from(new Set([...current, ...paths]));
+                    const added = next.length - current.length;
+                    store.update("allowCleanupPaths", next);
+                    showToast(
+                      added > 0
+                        ? t("已追加 {n} 条路径到可清理白名单", { n: added })
+                        : t("没有可追加的排除路径"),
+                      added > 0 ? "success" : "info",
+                    );
+                  }}
+                />
               : undefined
           }
         >
           <RecoveryNotice />
-          {/* 局部 Suspense 边界：懒加载视图 chunk 未就绪时只换内容区，
-              不再冒泡到 main.tsx 的根边界导致整个 App 卸载重建（页面闪动）。 */}
+          {/* 视图保活：访问过的视图保留实例，切换菜单不卸载、不自动重扫。
+              每个视图独立 Suspense，避免某个 chunk 未就绪时整块内容闪白。 */}
           <Suspense fallback={null}>
-            {view.name === "overview" && (
-              <SystemOverview
-                onOpenScan={() => setView({ name: "dashboard" })}
-                onOpenAnalysis={() => setView({ name: "dashboard" })}
-                onOpenAgents={() => setView({ name: "skills" })}
-                onOpenHistory={() => setView({ name: "history" })}
-              />
-            )}
-            {view.name === "dashboard" && (
-              <Dashboard onOpenSource={(id) => setView({ name: "source", id })} />
-            )}
-            {view.name === "rulestore" && (
-              <RuleStoreView />
-            )}
-            {view.name === "skills" && <SkillsView />}
-            {view.name === "aihub" && <AiHubView />}
-            {view.name === "quarantine" && <QuarantineView />}
-            {view.name === "privacy" && <PrivacyView />}
-            {view.name === "optimization" && <SystemOptimizationView />}
-            {view.name === "maintenance" && <SystemMaintenanceView onNavigate={(next) => setView(next as View)} onOpenSettings={() => setSettingsOpen(true)} />}
-            {view.name === "process" && <ProcessView />}
-            {view.name === "startup" && <StartupView />}
-            {view.name === "uninstall" && <AppManagementView />}
-            {view.name === "slim" && <SlimView />}
-            {view.name === "registry" && <RegistryView />}
-            {view.name === "largefiles" && <LargeFilesView />}
-            {view.name === "dupes" && <DuplicatesView />}
-            {view.name === "installer" && <InstallerView />}
-            {view.name === "cleanworkbench" && <CleanWorkbenchView onNavigate={(name) => setView({ name } as View)} />}
-            {view.name === "disk" && <DiskAnalysisView />}
-            {view.name === "projects" && <ProjectsView />}
+            {keptViews.current.map((name) => {
+              const active = view.name === name;
+              return (
+                <Suspense key={name} fallback={null}>
+                  {/* 非当前视图移到视口外、零尺寸且不可见：内容区始终只保留
+                      一个视图的卡片，避免多个视图卡片堆叠成「多层」。实例仍挂载，
+                      扫描结果、筛选与滚动位置不丢。 */}
+                  <div
+                    aria-hidden={!active}
+                    className="flex min-h-0 flex-1 flex-col"
+                    style={
+                      active
+                        ? undefined
+                        : {
+                            position: "fixed",
+                            top: 0,
+                            left: "-10000px",
+                            width: 0,
+                            height: 0,
+                            overflow: "hidden",
+                            visibility: "hidden",
+                            pointerEvents: "none",
+                          }
+                    }
+                  >
+                    {renderKeptView(name)}
+                  </div>
+                </Suspense>
+              );
+            })}
             {view.name === "source" && source && (
               <SourceDetail
+                key="source-live"
                 source={source}
                 onBack={() => setView({ name: "dashboard" })}
               />
-            )}
-            {view.name === "history" && (
-              <HistoryView />
             )}
           </Suspense>
 
@@ -1275,9 +1358,9 @@ export function App() {
       </Modal>
 
       {/* 设置模态弹窗：居中 + 背景虚化（§5.2）。 */}
-      <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)}>
+      <SettingsModal open={settingsOpen} onClose={() => { setSettingsOpen(false); setSettingsSection("general"); }}>
         <Suspense fallback={null}>
-          <SettingsView />
+          <SettingsView initialSection={settingsSection} />
         </Suspense>
       </SettingsModal>
 
@@ -1352,12 +1435,11 @@ export function App() {
               <span className="flex shrink-0 items-center gap-1.5">
                 <SizeText bytes={item.bytes} />
                 {item.rebuildCost && (
-                  <span
+                  <Hint content={item.rebuildCostNote || undefined}><span
                     className="rounded-full bg-surface-2 px-1.5 py-0.5 text-2xs text-text-secondary"
-                    title={item.rebuildCostNote || undefined}
                   >
                     {t("重建代价：{level}", { level: rebuildLevelLabel(item.rebuildCost) })}
-                  </span>
+                  </span></Hint>
                 )}
               </span>
             </div>

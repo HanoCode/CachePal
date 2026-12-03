@@ -42,6 +42,7 @@ import {
   type DiskFolders,
   type DiskVolume,
 } from "@/services/api";
+import { Hint } from "@/components/Hint";
 
 // 结果分批渲染（对齐 LargeFilesView 的分批策略，避免一次挂载数千行 DOM）。
 const RENDER_BATCH = 200;
@@ -368,15 +369,17 @@ export function DiskAnalysisView() {
               </div>,
               document.body
             )}
-          {store.phase === "done" ? (
-            <Button variant="primary" icon={RefreshCw} onClick={() => startScan(result?.root ?? store.scope)}>
-              {t("重新分析")}
-            </Button>
-          ) : (
-            <Button variant="primary" icon={Search} disabled={!store.scope || scanning} onClick={() => startScan(store.scope)}>
-              {t("开始分析")}
-            </Button>
-          )}
+          {/* 空态时主按钮由 AnalysisIntro 承担（带扫描模式选择），避免顶部出现重复的禁用按钮 */}
+          {!(store.phase === "idle" && !result) &&
+            (store.phase === "done" ? (
+              <Button variant="primary" icon={RefreshCw} onClick={() => startScan(result?.root ?? store.scope)}>
+                {t("重新分析")}
+              </Button>
+            ) : (
+              <Button variant="primary" icon={Search} disabled={!store.scope || scanning} onClick={() => startScan(store.scope)}>
+                {t("开始分析")}
+              </Button>
+            ))}
         </div>
       }
       footer={
@@ -627,9 +630,9 @@ function ScanOverlay({ onCancel }: { onCancel: () => void }) {
         <h2 className="text-lg font-semibold">{t("正在扫描文件夹…")}</h2>
         <div className="flex w-full items-center gap-2 text-sm text-text-secondary">
           <Folder size={15} className="shrink-0 text-text-muted" />
-          <span className="truncate tabular" title={progress?.currentPath}>
+          <Hint content={progress?.currentPath}><span className="truncate tabular">
             {progress?.currentPath || "…"}
-          </span>
+          </span></Hint>
         </div>
         <div className="h-1 w-full overflow-hidden rounded-full bg-surface-2">
           <div className="h-full w-1/3 animate-pulse rounded-full bg-accent" />
@@ -718,10 +721,10 @@ function ChangesTab() {
           <div className="max-h-[60vh] overflow-auto">
             {diff.dirs.map((d) => (
               <div key={d.path} className="flex items-center gap-2 px-3 py-2 text-sm odd:bg-surface-2/40">
-                <span className="min-w-0 flex-1 truncate" title={d.path}>
+                <Hint content={d.path}><span className="min-w-0 flex-1 truncate">
                   {d.added ? <Badge>{t("新增")}</Badge> : d.removed ? <Badge>{t("已删除")}</Badge> : null}
                   <span className="ml-1">{d.path.replace(snapshotsRoot || diff.root, "") || d.path}</span>
-                </span>
+                </span></Hint>
                 <span className={`w-24 text-right tabular ${d.deltaBytes === 0 ? "text-text-muted" : ""}`}>
                   {d.deltaBytes >= 0 ? "+" : "−"}
                   {formatBytes(Math.abs(d.deltaBytes))}
@@ -830,7 +833,7 @@ function ScopeItem({ label, hint, active, onClick }: { label: string; hint?: str
       }`}
     >
       <span className="min-w-0 flex-1 truncate">{label}</span>
-      {hint && <span className="max-w-28 truncate text-xs text-text-muted" title={hint}>{hint}</span>}
+      {hint && <Hint content={hint}><span className="max-w-28 truncate text-xs text-text-muted">{hint}</span></Hint>}
       {active && <Check size={14} className="shrink-0 text-accent" />}
     </button>
   );
@@ -857,23 +860,23 @@ function EntryRow({
         {entry.isDir ? <Folder size={15} className="shrink-0 text-accent" /> : <span className="w-[15px] shrink-0" />}
         <span className="truncate">{entry.name}</span>
       </button>
-      <span className="w-20 shrink-0 text-right tabular text-text-secondary" title={String(entry.bytes)}>
+      <Hint content={String(entry.bytes)}><span className="w-20 shrink-0 text-right tabular text-text-secondary">
         {formatBytes(entry.bytes)}
-      </span>
+      </span></Hint>
       <span className="w-16 shrink-0 text-right tabular text-text-muted">{entry.isDir ? entry.fileCount.toLocaleString() : "—"}</span>
       <span className="w-40 shrink-0 text-right text-xs text-text-muted">
         {entry.modifiedAt > 0 ? new Date(entry.modifiedAt).toLocaleString() : "—"}
       </span>
-      <span className="w-14 shrink-0 text-right text-xs tabular text-text-muted" title={`${share.toFixed(2)}% ${t("占当前目录")}`}>
+      <Hint content={`${share.toFixed(2)}% ${t("占当前目录")}`}><span className="w-14 shrink-0 text-right text-xs tabular text-text-muted">
         {share >= 0.1 ? `${share.toFixed(1)}%` : "<0.1%"}
-      </span>
+      </span></Hint>
       <span className="flex w-14 shrink-0 items-center justify-end gap-0.5 opacity-0 transition group-hover:opacity-100">
-        <button type="button" className="focus-ring interactive rounded p-1 text-text-secondary hover:bg-surface-2 hover:text-text" title={t("在访达中显示")} onClick={onReveal}>
+        <Hint content={t("在访达中显示")}><button type="button" className="focus-ring interactive rounded p-1 text-text-secondary hover:bg-surface-2 hover:text-text" onClick={onReveal}>
           <FolderOpen size={14} />
-        </button>
-        <button type="button" className="focus-ring interactive rounded p-1 text-text-secondary hover:bg-surface-2 hover:text-text" title={t("移到废纸篓")} onClick={onTrash}>
+        </button></Hint>
+        <Hint content={t("移到废纸篓")}><button type="button" className="focus-ring interactive rounded p-1 text-text-secondary hover:bg-surface-2 hover:text-text" onClick={onTrash}>
           <Trash2 size={14} />
-        </button>
+        </button></Hint>
       </span>
     </div>
   );
@@ -897,7 +900,7 @@ function TreemapTileView({
     else if (tile.entry?.path) onDrill(tile.entry.path);
   };
   return (
-    <button
+    <Hint content={`${tile.entry?.name ?? t("其他")} · ${formatBytes(tile.bytes)}${tile.entryCount != null ? ` · ${tile.entryCount}` : ""}`}><button
       type="button"
       onClick={onClick}
       disabled={!clickable}
@@ -910,7 +913,6 @@ function TreemapTileView({
         background: `color-mix(in srgb, var(--accent) ${tint}, var(--surface))`,
         zIndex: tile.depth,
       }}
-      title={`${tile.entry?.name ?? t("其他")} · ${formatBytes(tile.bytes)}${tile.entryCount != null ? ` · ${tile.entryCount}` : ""}`}
     >
       {tile.headerHeight > 0 && tile.entry && (
         <span className="flex items-center gap-1 truncate px-1.5 font-medium" style={{ height: tile.headerHeight }}>
@@ -925,7 +927,7 @@ function TreemapTileView({
           <span className="truncate text-2xs tabular opacity-70">{formatBytes(tile.bytes)}</span>
         </span>
       )}
-    </button>
+    </button></Hint>
   );
 }
 

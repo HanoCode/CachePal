@@ -110,8 +110,8 @@ function formatDuration(sec: number): string {
 }
 
 /**
- * 扫描进度区：大号百分比逐位跳动，并显示已用时间与剩余时间。
- * 剩余时间按“已耗时 ÷ 已完成规则数 × 剩余规则数”估算，样本太少时不给出数字。
+ * 扫描进度区：大号百分比逐位跳动，并显示已用时间。
+ * 剩余时间估算不准（规则耗时不均），只保留已用耗时。
  */
 function ScanMeter({ progress, startedAt }: { progress: ScanProgress; startedAt: number | null }) {
   const [now, setNow] = useState(() => Date.now());
@@ -128,12 +128,6 @@ function ScanMeter({ progress, startedAt }: { progress: ScanProgress; startedAt:
   const pct = known ? Math.min(100, Math.round((done / total) * 100)) : 0;
   const elapsed = startedAt ? Math.max(0, (now - startedAt) / 1000) : 0;
 
-  let remaining = t("计算剩余时间…");
-  if (known && done >= total) remaining = t("即将完成");
-  else if (known && done > 0) {
-    remaining = t("剩余约 {d}", { d: formatDuration(Math.max(1, (elapsed * (total - done)) / done)) });
-  }
-
   return (
     <div className="rounded-xl border border-border bg-surface-2/50 p-4">
       <div className="mb-3 flex items-end justify-between gap-4">
@@ -145,7 +139,6 @@ function ScanMeter({ progress, startedAt }: { progress: ScanProgress; startedAt:
         </div>
         <div className="tabular text-right text-xs text-text-muted">
           <div>{t("已用")} {formatDuration(elapsed)}</div>
-          <div className="mt-0.5 font-medium text-text-secondary">{remaining}</div>
         </div>
       </div>
       {known ? (
@@ -175,6 +168,7 @@ export function ScanProgressPanel() {
   const startedAt = useScanStore((s) => s.startedAt);
   const setBackground = useScanStore((s) => s.setBackground);
   const cancelScan = useScanStore((s) => s.cancelScan);
+  const cancelling = useScanStore((s) => s.cancelling);
   if (!progress) return null;
 
   return (
@@ -206,10 +200,11 @@ export function ScanProgressPanel() {
             variant="secondary"
             size="sm"
             icon={X}
+            disabled={cancelling}
             onClick={() => void cancelScan()}
             aria-label={t("取消扫描")}
           >
-            {t("取消扫描")}
+            {cancelling ? t("取消中…") : t("取消扫描")}
           </Button>
         </div>
       </div>
@@ -229,6 +224,7 @@ export function ScanBackgroundBar() {
   const progress = useScanStore((s) => s.progress);
   const setBackground = useScanStore((s) => s.setBackground);
   const cancelScan = useScanStore((s) => s.cancelScan);
+  const cancelling = useScanStore((s) => s.cancelling);
   if (!progress) return null;
   const known = progress.total > 0;
   const pct = known ? Math.min(100, Math.round((progress.done / progress.total) * 100)) : null;
@@ -244,8 +240,8 @@ export function ScanBackgroundBar() {
       <Button variant="ghost" size="sm" icon={Maximize2} onClick={() => setBackground(false)}>
         {t("查看进度")}
       </Button>
-      <Button variant="secondary" size="sm" icon={X} onClick={() => void cancelScan()}>
-        {t("取消扫描")}
+      <Button variant="secondary" size="sm" icon={X} disabled={cancelling} onClick={() => void cancelScan()}>
+        {cancelling ? t("取消中…") : t("取消扫描")}
       </Button>
     </div>
   );

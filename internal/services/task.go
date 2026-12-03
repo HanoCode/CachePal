@@ -240,7 +240,9 @@ func newPolicyForRegistry(reg *rule.Registry, st *Settings) *safety.Policy {
 				"~/OneDrive/*", "~/Dropbox/*", "~/Nutstore Files/*",
 			)
 		}
-		if st.UserDirsProtected && !st.AllowUserDirsCleanup {
+		// 用户目录由 DefaultRedlines 的前缀保护兜底；白名单非空时不再叠加
+		// deny glob，否则会连白名单路径一起拒绝。非白名单路径仍被前缀拦截。
+		if st.UserDirsProtected && !st.AllowUserDirsCleanup && len(st.AllowCleanupPaths) == 0 {
 			deny = append(deny, "~/Desktop/*", "~/Documents/*", "~/Downloads/*")
 		}
 		for _, name := range st.CustomProtectedNames {
@@ -263,6 +265,24 @@ func newPolicyForRegistry(reg *rule.Registry, st *Settings) *safety.Policy {
 		}
 	}
 
+	// 用户关闭「用户目录保护」或显式开启「允许用户目录清理」时，必须切到
+	// AllowUserDirs 变体：NewPolicy 会无条件把 Downloads/Desktop 等并入硬红线，
+	// 仅靠上面追加 deny glob 无法解除（反向也不行）。系统树、云盘、凭证目录
+	// 与符号链接仍受保护；清理仍走回收站，可撤销。
+	allowUserDirs := st != nil && (!st.UserDirsProtected || st.AllowUserDirsCleanup)
+	allowPaths := []string(nil)
+	if st != nil {
+		allowPaths = st.AllowCleanupPaths
+	}
+	if allowUserDirs && len(allowPaths) > 0 {
+		return safety.NewPolicyAllowUserDirsWithAllowedPaths(home, protected, protectedPaths, deny, allowPaths, false)
+	}
+	if allowUserDirs {
+		return safety.NewPolicyAllowUserDirs(home, protected, protectedPaths, deny, false)
+	}
+	if len(allowPaths) > 0 {
+		return safety.NewPolicyWithAllowedPaths(home, protected, protectedPaths, deny, allowPaths, false)
+	}
 	return safety.NewPolicy(home, protected, protectedPaths, deny, false)
 }
 

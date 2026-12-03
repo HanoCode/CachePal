@@ -10,6 +10,7 @@ import { copyText } from "@/lib/clipboard";
 import { useUpdateStore } from "@/stores/updateStore";
 import { showToast } from "@/stores/toastStore";
 import { GitHubIcon, QQIcon, WeChatIcon } from "@/components/icons/SocialIcons";
+import { Hint } from "@/components/Hint";
 
 /** size?: number 兼容 lucide 与 SocialIcons 两类图标组件（调用签名避免 lucide propTypes 冲突）。 */
 type IconComponent = (props: { size?: number; className?: string }) => ReactNode;
@@ -116,7 +117,7 @@ export function AboutModal({
           const enabled = hasPopover || Boolean(entry.url);
           const isOpen = popover === entry.icon;
           return (
-            <button
+            <Hint content={tFn(entry.desc)}><button
               key={entry.label}
               type="button"
               disabled={!enabled}
@@ -129,7 +130,6 @@ export function AboutModal({
                   void openExternal(entry.url);
                 }
               }}
-              title={tFn(entry.desc)}
               className={`icon-tilt focus-ring interactive flex flex-col items-center gap-1.5 rounded-lg border px-2 py-3 text-center disabled:cursor-default disabled:opacity-60 disabled:hover:border-border disabled:hover:bg-transparent ${
                 isOpen
                   ? "border-accent/60 bg-accent-soft"
@@ -141,7 +141,7 @@ export function AboutModal({
               </span>
               <span className="text-xs font-medium">{tFn(entry.label)}</span>
               <span className="w-full truncate text-2xs text-text-muted">{tFn(entry.desc)}</span>
-            </button>
+            </button></Hint>
           );
         })}
 

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { RefreshCw, Trash2, X } from "lucide-react";
 import { Button } from "@/components/Button";
 import { Drawer } from "@/components/Drawer";
+import { BreadcrumbBack } from "@/components/BreadcrumbBack";
 import { AnalysisIntro } from "@/components/FileScanIntro";
 import { EmptyState } from "@/components/EmptyState";
 import { ToolPageShell, toolRowClass } from "@/components/ToolPageShell";
@@ -163,7 +164,9 @@ export function RegistryView() {
         />
       )}
     </ToolPageShell>
-    <Drawer open={detail !== null} onClose={() => setDetail(null)} title={tt("注册表条目详情")}>
+    <Drawer open={detail !== null} onClose={() => setDetail(null)} title={
+      <BreadcrumbBack parent={tt("nav.registry")} current={detail?.name ?? tt("注册表条目详情")} onBack={() => setDetail(null)} size={12} />
+    }>
       {detail && <div className="space-y-5"><div><h2 className="text-lg font-semibold">{detail.name}</h2><p className="mt-1 text-sm text-text-muted">{detail.issue}</p></div><dl className="space-y-3 text-sm"><div><dt className="text-xs text-text-muted">{tt("注册表路径")}</dt><dd className="mt-1 break-all rounded bg-surface-2 px-2.5 py-2 font-mono text-xs">{detail.path}</dd></div><div><dt className="text-xs text-text-muted">{tt("关联程序")}</dt><dd className="mt-1 break-all text-text-secondary">{detail.associatedPath || tt("未提供")}</dd></div></dl>{(detail.relatedPaths?.length ?? 0) > 0 && <div><h3 className="mb-2 text-xs text-text-muted">{tt("关联键")}</h3><div className="space-y-2">{detail.relatedPaths?.map((path) => <code key={path} className="block break-all rounded bg-surface-2 px-2.5 py-2 text-2xs">{path}</code>)}</div></div>}</div>}
     </Drawer>
     {/* 确认抽屉：备份先行说明 + 勾选清单（destructive 语义由文案与描边按钮承担）。 */}

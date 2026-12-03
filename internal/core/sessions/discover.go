@@ -18,10 +18,12 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/HanoCode/CachePal/internal/core/aicost"
 	"github.com/HanoCode/CachePal/internal/core/identity"
 	"github.com/HanoCode/CachePal/internal/core/quarantine"
 )
@@ -36,6 +38,15 @@ type Info struct {
 	// LastUsed 取两者较晚者。
 	AccessTime time.Time `json:"accessTime"`
 	LastUsed   time.Time `json:"lastUsed"`
+	// Tokens 是该会话转录里可读到的 token 用量；读不到时为 0。
+	// 价格不在这里折算——单价属于用户设置，由服务层按模型价目表计算。
+	Tokens aicost.Tokens `json:"tokens"`
+	// TokensByModel 是按模型拆分的用量，键为转录里记录的模型 id。
+	TokensByModel map[string]aicost.Tokens `json:"tokensByModel,omitempty"`
+	// TokensByDay 是按本地日期拆分的用量，供时间窗与预算展示。
+	TokensByDay map[string]aicost.Tokens `json:"tokensByDay,omitempty"`
+	// TokensByModelDay 是「模型 → 日期 → 用量」，供按时间窗拆分到模型。
+	TokensByModelDay map[string]map[string]aicost.Tokens `json:"tokensByModelDay,omitempty"`
 }
 
 // Discover 返回 home 下全部 CLI 会话，按 LastUsed 倒序。
@@ -120,7 +131,10 @@ func discoverClaudeCtx(ctx context.Context, home string) []Info {
 		if stats.cwd != "" {
 			s.Project = stats.cwd
 		}
-		out = append(out, finish(s, t))
+		in := finish(s, t)
+		in.Tokens, in.TokensByModel, in.TokensByDay = stats.tokens, stats.tokensByModel, stats.tokensByDay
+		in.TokensByModelDay = stats.tokensByModelDay
+		out = append(out, in)
 	}
 	return out
 }
@@ -149,7 +163,10 @@ func discoverCodexCtx(ctx context.Context, home string) []Info {
 		s.Artifacts = []quarantine.Artifact{{Path: p, Role: "transcript"}}
 		stats := scanTranscript(p)
 		s.MessageCount, s.AttachmentRefs, s.Project = stats.messages, stats.attachments, stats.cwd
-		out = append(out, finish(s, p))
+		in := finish(s, p)
+		in.Tokens, in.TokensByModel, in.TokensByDay = stats.tokens, stats.tokensByModel, stats.tokensByDay
+		in.TokensByModelDay = stats.tokensByModelDay
+		out = append(out, in)
 		return nil
 	})
 	return out
@@ -316,6 +333,15 @@ type transcriptStats struct {
 	messages    int
 	attachments int
 	cwd         string
+	// tokens 是本文件可读到的 token 用量合计；tokensByModel 按模型拆分。
+	// 读不到 usage 的转录保持零值，不伪造。
+	tokens        aicost.Tokens
+	tokensByModel map[string]aicost.Tokens
+	// tokensByDay 按本地日期（YYYY-MM-DD）分桶，供「预算/时间窗」展示。
+	// 行里没有可解析时间戳时归入空键，只计入全量，不猜测日期。
+	tokensByDay map[string]aicost.Tokens
+	// tokensByModelDay 是「模型 → 日期 → 用量」，用于按时间窗拆分到模型。
+	tokensByModelDay map[string]map[string]aicost.Tokens
 }
 
 var transcriptCache = struct {
@@ -329,9 +355,18 @@ var transcriptCache = struct {
 	stats transcriptStats
 }{}}
 
-// scanTranscript 逐行统计消息条数与附件引用数，只解析最外层 type 与 cwd，
-// 不把内容读入内存。附件引用按内容块中 image / document 类型计数（启发式，
-// 仅用于清单展示，不参与任何删除判定）。
+// scanTranscript 逐行统计消息条数与附件引用数，并读取可用的 token 用量。
+//
+// 只解析最外层 type / cwd / usage，不把消息内容读入内存。附件引用按内容块中
+// image / document 类型计数（启发式，仅用于清单展示，不参与任何删除判定）。
+//
+// token 用量读取遵循两条硬规则：
+//   - Claude Code 的 assistant 行可能因流式写入重复出现同一条 message.id，
+//     以最后一次出现的 usage 为准，不重复累加；
+//   - Codex 的 token_count 是累计值（total_token_usage），每个模型只取该文件
+//     里最大的累计值，不把中间快照相加。
+//
+// 读不到 usage 的转录保持零值；本函数绝不猜测或补齐。
 func scanTranscript(path string) transcriptStats {
 	var st transcriptStats
 	f, err := os.Open(path)
@@ -350,27 +385,41 @@ func scanTranscript(path string) transcriptStats {
 	if found && cached.id == id {
 		return cached.stats
 	}
+	// 去重与累计只在本次扫描内存在，不进入缓存，避免长期占用内存。
+	claudeUsage := map[string]claudeUsageEntry{}
+	codexPrev := map[string]aicost.Tokens{}
+	codexModel := "codex"
+	lineNo := 0
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 0, 1<<20), 64<<20)
 	for sc.Scan() {
 		line := sc.Bytes()
+		lineNo++
 		var head struct {
-			Type    string `json:"type"`
-			Cwd     string `json:"cwd"`
-			Payload struct {
-				Type string `json:"type"`
-				Role string `json:"role"`
-				Cwd  string `json:"cwd"`
+			Type      string `json:"type"`
+			Cwd       string `json:"cwd"`
+			Timestamp string `json:"timestamp"`
+			Payload   struct {
+				Type      string `json:"type"`
+				Role      string `json:"role"`
+				Cwd       string `json:"cwd"`
+				Model     string `json:"model"`
+				ModelName string `json:"model_name"`
 			} `json:"payload"`
 		}
 		if json.Unmarshal(line, &head) != nil {
 			continue
 		}
+		day := dayOf(head.Timestamp)
 		switch {
 		case head.Type == "user" || head.Type == "assistant":
 			st.messages++
 		case head.Type == "response_item" && head.Payload.Type == "message":
 			st.messages++
+		case head.Type == "turn_context" || head.Type == "session_meta":
+			if m := firstNonEmpty(head.Payload.Model, head.Payload.ModelName); m != "" {
+				codexModel = m
+			}
 		}
 		if st.cwd == "" {
 			if head.Cwd != "" {
@@ -381,8 +430,95 @@ func scanTranscript(path string) transcriptStats {
 		}
 		st.attachments += bytes.Count(line, []byte(`"type":"image"`)) + bytes.Count(line, []byte(`"type":"document"`)) +
 			bytes.Count(line, []byte(`"type":"input_image"`))
+
+		// Claude Code：assistant 行的 message.usage。同一 message.id 只保留
+		// 最后一次（流式写入会重复），没有 id 的行用行号兜底，各自计一次。
+		if bytes.Contains(line, []byte(`"usage"`)) {
+			var cc struct {
+				Message struct {
+					ID    string `json:"id"`
+					Model string `json:"model"`
+					Usage *struct {
+						Input      int64 `json:"input_tokens"`
+						Output     int64 `json:"output_tokens"`
+						CacheRead  int64 `json:"cache_read_input_tokens"`
+						CacheWrite int64 `json:"cache_creation_input_tokens"`
+					} `json:"usage"`
+				} `json:"message"`
+				RequestID string `json:"requestId"`
+			}
+			if json.Unmarshal(line, &cc) == nil && cc.Message.Usage != nil {
+				u := cc.Message.Usage
+				key := firstNonEmpty(cc.Message.ID, cc.RequestID, "line-"+strconv.Itoa(lineNo))
+				claudeUsage[key] = claudeUsageEntry{
+					model: cc.Message.Model,
+					day:   day,
+					tokens: aicost.Tokens{
+						Input:      u.Input,
+						Output:     u.Output,
+						CacheRead:  u.CacheRead,
+						CacheWrite: u.CacheWrite,
+					},
+				}
+			}
+		}
+
+		// Codex：token_count 事件携带累计用量。相邻两次累计值之差即为该事件
+		// 产生的用量，按事件时间归入当天；累计值回退（压缩/新会话）时按整段计。
+		if bytes.Contains(line, []byte(`"token_count"`)) {
+			var cx struct {
+				Payload struct {
+					Type string `json:"type"`
+					Info *struct {
+						Total *struct {
+							Input      int64 `json:"input_tokens"`
+							Cached     int64 `json:"cached_input_tokens"`
+							CacheWrite int64 `json:"cache_write_input_tokens"`
+							Output     int64 `json:"output_tokens"`
+						} `json:"total_token_usage"`
+					} `json:"info"`
+				} `json:"payload"`
+			}
+			if json.Unmarshal(line, &cx) == nil && cx.Payload.Type == "token_count" &&
+				cx.Payload.Info != nil && cx.Payload.Info.Total != nil {
+				t := cx.Payload.Info.Total
+				// Codex 的 input_tokens 含缓存读写，扣掉避免重复计价。
+				input := t.Input - t.Cached - t.CacheWrite
+				if input < 0 {
+					input = 0
+				}
+				candidate := aicost.Tokens{
+					Input:      input,
+					Output:     t.Output,
+					CacheRead:  t.Cached,
+					CacheWrite: t.CacheWrite,
+				}
+				prev := codexPrev[codexModel]
+				delta := aicost.Tokens{
+					Input:      maxInt64(0, candidate.Input-prev.Input),
+					Output:     maxInt64(0, candidate.Output-prev.Output),
+					CacheRead:  maxInt64(0, candidate.CacheRead-prev.CacheRead),
+					CacheWrite: maxInt64(0, candidate.CacheWrite-prev.CacheWrite),
+				}
+				codexPrev[codexModel] = candidate
+				if delta.Total() > 0 {
+					addModelTokens(&st, codexModel, delta, day)
+				}
+			}
+		}
 	}
 	if sc.Err() == nil {
+		// 汇总 Claude 去重后的 usage。
+		for _, e := range claudeUsage {
+			if e.tokens.Total() == 0 {
+				continue
+			}
+			model := e.model
+			if model == "" {
+				model = "unknown"
+			}
+			addModelTokens(&st, model, e.tokens, e.day)
+		}
 		after, err := f.Stat()
 		if err == nil && identity.FromInfo(after) == id {
 			transcriptCache.Lock()
@@ -397,6 +533,71 @@ func scanTranscript(path string) transcriptStats {
 		}
 	}
 	return st
+}
+
+type claudeUsageEntry struct {
+	model  string
+	day    string
+	tokens aicost.Tokens
+}
+
+// addModelTokens 把一次用量累加到按模型、按日期与总计上。day 为空时只进合计。
+func addModelTokens(st *transcriptStats, model string, t aicost.Tokens, day string) {
+	if st.tokensByModel == nil {
+		st.tokensByModel = map[string]aicost.Tokens{}
+	}
+	cur := st.tokensByModel[model]
+	cur.Add(t)
+	st.tokensByModel[model] = cur
+	if day != "" {
+		if st.tokensByDay == nil {
+			st.tokensByDay = map[string]aicost.Tokens{}
+		}
+		d := st.tokensByDay[day]
+		d.Add(t)
+		st.tokensByDay[day] = d
+		if st.tokensByModelDay == nil {
+			st.tokensByModelDay = map[string]map[string]aicost.Tokens{}
+		}
+		if st.tokensByModelDay[model] == nil {
+			st.tokensByModelDay[model] = map[string]aicost.Tokens{}
+		}
+		md := st.tokensByModelDay[model][day]
+		md.Add(t)
+		st.tokensByModelDay[model][day] = md
+	}
+	st.tokens.Add(t)
+}
+
+// dayOf 把转录行的时间戳换算成本地日期；解析失败返回空串（不猜测）。
+func dayOf(ts string) string {
+	if len(ts) < 10 {
+		return ""
+	}
+	if t, err := time.Parse(time.RFC3339, ts); err == nil {
+		return t.Local().Format("2006-01-02")
+	}
+	// 兼容不带时区的 ISO 时间（YYYY-MM-DDTHH:MM:SS）。
+	if t, err := time.Parse("2006-01-02T15:04:05", ts); err == nil {
+		return t.Format("2006-01-02")
+	}
+	return ts[:10]
+}
+
+func maxInt64(a, b int64) int64 {
+	if a > b {
+		return a
+	}
+	return b
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 func existing(paths ...string) []string {

@@ -3,6 +3,7 @@ import { AlertTriangle, Check, HelpCircle, RefreshCw, Rocket, Shield, Sparkles, 
 import { Button } from "@/components/Button";
 import { Modal } from "@/components/Modal";
 import { Drawer } from "@/components/Drawer";
+import { BreadcrumbBack } from "@/components/BreadcrumbBack";
 import { ToolEmptyState } from "@/components/FileScanIntro";
 import { ToolPageShell, toolIconClass, toolRowClass, toolStatusClass, toolTabClass } from "@/components/ToolPageShell";
 import { ScanState } from "@/components/ScanState";
@@ -129,7 +130,9 @@ export function SystemOptimizationView() {
       )}
     </ToolPageShell>
     <Modal open={confirm !== null} onClose={() => setConfirm(null)} label={t("确认高风险系统优化")} initialFocusSelector="[data-safe-action]"><div><div className="flex items-start gap-3"><span className="flex size-9 items-center justify-center rounded-lg bg-redownload-soft text-redownload"><AlertTriangle size={18} /></span><div><h2 className="text-lg font-semibold">{t("确认高风险设置")}</h2><p className="mt-1 text-sm text-text-secondary">{t("这些设置可能改变系统默认行为，请确认你了解影响")}</p></div></div><div className="mt-4 divide-y divide-border rounded-lg border border-border">{confirm?.map((item) => <div key={item.id} className="px-3 py-2.5"><div className="text-sm font-medium">{t(item.name)}</div><div className="mt-0.5 text-xs text-text-muted">{t(item.description)}</div></div>)}</div><div className="mt-5 flex justify-end gap-2"><Button variant="ghost" data-safe-action onClick={() => setConfirm(null)}>{t("取消")}</Button><Button variant="danger" onClick={() => void apply()}>{t("确认应用")}</Button></div></div></Modal>
-    <Drawer open={detail !== null} onClose={() => setDetail(null)} title={t("优化项详情")}>
+    <Drawer open={detail !== null} onClose={() => setDetail(null)} title={
+      <BreadcrumbBack parent={t("nav.optimization")} current={detail ? t(detail.name) : t("优化项详情")} onBack={() => setDetail(null)} size={12} />
+    }>
       {detail && <div className="space-y-5"><div><h2 className="text-lg font-semibold">{t(detail.name)}</h2><p className="mt-1 text-sm text-text-muted">{t(detail.description)}</p></div><dl className="grid grid-cols-[90px_1fr] gap-y-3 text-sm"><dt className="text-text-muted">{t("分类")}</dt><dd>{t(categoryLabels[detail.category as Category] ?? detail.category)}</dd><dt className="text-text-muted">{t("当前状态")}</dt><dd>{detail.optimized ? t("已启用") : t("未启用")}</dd><dt className="text-text-muted">{t("影响级别")}</dt><dd className={detail.risk === "high" ? "text-redownload" : "text-text-secondary"}>{detail.risk === "high" ? t("高影响") : detail.risk === "caution" ? t("注意") : t("标准")}</dd></dl>{detail.requiresRestart && <div className="rounded-lg bg-redownload-soft px-3 py-3 text-sm text-redownload">{t("应用变更后需要重新启动相关应用才能生效")}</div>}</div>}
     </Drawer>
   </>;

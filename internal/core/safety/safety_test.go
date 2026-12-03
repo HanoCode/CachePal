@@ -155,3 +155,75 @@ func TestCredentialRedlineFloorIsLoadIndependent(t *testing.T) {
 		t.Errorf("CheckAll(普通路径) 不应拒绝: %v", err)
 	}
 }
+
+// TestNewPolicyAllowUserDirs 验证安装包清理专用策略只放开用户个人目录，
+// 系统/云盘/凭证红线仍拦截；否则默认扫描根目录（Downloads/Desktop）会被全部过滤。
+func TestNewPolicyAllowUserDirs(t *testing.T) {
+	home := t.TempDir()
+	strict := NewPolicy(home, nil, nil, nil, false)
+	loose := NewPolicyAllowUserDirs(home, nil, nil, nil, false)
+
+	downloads := filepath.Join(home, "Downloads", "setup.dmg")
+	if err := strict.Check(downloads); err == nil {
+		t.Fatal("通用策略应拒绝 Downloads 下的文件")
+	}
+	if err := loose.Check(downloads); err != nil {
+		t.Fatalf("安装包策略应允许 Downloads 下的文件: %v", err)
+	}
+
+	for _, target := range []string{
+		filepath.Join(home, ".ssh", "id_rsa"),
+		filepath.Join(home, ".gnupg"),
+		filepath.Join(home, ".config", "config.json"),
+		filepath.Join(home, "Library", "Mobile Documents", "com~apple~CloudDocs", "Downloads", "a.dmg"),
+		"/System/Library/foo",
+	} {
+		if err := loose.Check(target); err == nil {
+			t.Errorf("安装包策略仍应拒绝 %q", target)
+		}
+	}
+
+	custom := filepath.Join(home, "Downloads", "keep.dmg")
+	if err := NewPolicyAllowUserDirs(home, nil, []string{custom}, nil, false).Check(custom); err == nil {
+		t.Fatal("用户自定义保护路径应仍然生效")
+	}
+}
+
+// TestAllowedPathsWhitelist 验证用户显式加入白名单的路径只豁免用户目录
+// 红线与受保护文件名/扩展名；凭证红线、未列入白名单的同级路径仍被拒绝。
+func TestAllowedPathsWhitelist(t *testing.T) {
+	home := t.TempDir()
+	allowedDir := filepath.Join(home, "Library", "Caches", "JetBrains", "Default")
+	p := NewPolicyWithAllowedPaths(home, nil, nil, nil, []string{allowedDir}, false)
+
+	config := filepath.Join(allowedDir, "config.json")
+	if err := p.Check(config); err != nil {
+		t.Fatalf("白名单路径应通过 Check: %v", err)
+	}
+	if verdict, reason := p.Judge(config, time.Time{}); verdict == VerdictDenied {
+		t.Fatalf("白名单路径应豁免受保护文件名: %s", reason)
+	}
+	weight := filepath.Join(allowedDir, "model.safetensors")
+	if verdict, reason := p.Judge(weight, time.Time{}); verdict == VerdictDenied {
+		t.Fatalf("白名单路径应豁免受保护扩展名: %s", reason)
+	}
+
+	sibling := filepath.Join(home, "Library", "Caches", "JetBrains", "Other", "config.json")
+	if verdict, _ := p.Judge(sibling, time.Time{}); verdict != VerdictDenied {
+		t.Fatal("白名单外的同级路径仍应被受保护文件名拒绝")
+	}
+
+	downloads := filepath.Join(home, "Downloads", "setup.dmg")
+	if err := p.Check(downloads); err == nil {
+		t.Fatal("未列入白名单的用户目录应继续被红线拒绝")
+	}
+	withDownloads := NewPolicyWithAllowedPaths(home, nil, nil, nil, []string{filepath.Join(home, "Downloads")}, false)
+	if err := withDownloads.Check(downloads); err != nil {
+		t.Fatalf("列入白名单的用户目录应通过: %v", err)
+	}
+
+	withSSH := NewPolicyWithAllowedPaths(home, nil, nil, nil, []string{filepath.Join(home, ".ssh")}, false)
+	if err := withSSH.Check(filepath.Join(home, ".ssh", "id_rsa")); err == nil {
+		t.Fatal("凭证红线不能被可清理路径白名单绕过")
+	}
+}

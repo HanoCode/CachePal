@@ -4,7 +4,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Events } from "@wailsio/runtime";
 import { useScrollFade } from "@/lib/useScrollFade";
 import type { ReactNode } from "react";
-import { ArrowLeft, ChevronDown, ChevronRight, FileText, Folder, Lock, Package, Search, Sparkles, Square } from "lucide-react";
+import { ChevronDown, ChevronRight, FileText, Folder, Lock, Package, Search, Sparkles, Square } from "lucide-react";
 import { Button } from "@/components/Button";
 import type { CacheItem, CacheSource, Explanation } from "@/services/types";
 import { listChildren } from "@/services/api";
@@ -16,6 +16,7 @@ import { showToast } from "@/stores/toastStore";
 import { RegenerabilityPill, TypePill } from "@/components/pills";
 import { TriStateCheckbox } from "@/components/TriStateCheckbox";
 import { Drawer } from "@/components/Drawer";
+import { BreadcrumbBack } from "@/components/BreadcrumbBack";
 import { Modal } from "@/components/Modal";
 import { runElevatedGuide } from "@/services/api";
 import { ruleCheckState, sourceBytes, sourceCheckState } from "@/components/SourceCard";
@@ -25,6 +26,7 @@ import { categoryLabel, getVendorLogo, vendorLabel } from "@/lib/vendors";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { AiExplainService } from "../../bindings/github.com/HanoCode/CachePal/internal/services";
 import type { AiExplainDeltaDTO, AiExplainDoneDTO } from "../../bindings/github.com/HanoCode/CachePal/internal/services/models.js";
+import { Hint } from "@/components/Hint";
 
 /** 右侧抽屉展示的对象：一个缓存项，或其下的某个文件/文件夹。 */
 interface Target {
@@ -175,20 +177,16 @@ export function SourceDetail({
   return (
     <div ref={scrollRef} className={`${embedded ? "deep-clean-embedded" : "deep-clean-page flex min-h-0 flex-1 flex-col overflow-hidden"}`}>
       {!embedded && <div className="deep-clean-header flex shrink-0 items-center gap-3 border-b border-border px-5 py-3">
-        <button
-          type="button"
-          onClick={onBack}
-          aria-label={t("返回扫描概览")}
-          className="icon-tilt focus-ring interactive rounded-lg p-1.5 text-text-secondary hover:bg-surface-2"
-        >
-          <ArrowLeft size={16} />
-        </button>
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
-            <h1 className="truncate text-lg font-semibold">{t("深度清理")}</h1>
-            <span className="text-xs text-text-muted">/</span>
-            <span className="truncate text-sm text-text-secondary">{source.name}</span>
-          </div>
+          <BreadcrumbBack
+            parent={t("扫描概览")}
+            current={source.name}
+            onBack={onBack}
+            size={15}
+            icon={getVendorLogo(source.vendor)
+              ? <img src={getVendorLogo(source.vendor) ?? undefined} alt="" className="size-4 shrink-0 object-contain" />
+              : <Package size={13} className="shrink-0" />}
+          />
           <div className="mt-0.5 text-2xs text-text-muted">
             {categoryLabel(source.category)} · {vendorLabel(source.vendor)}
           </div>
@@ -329,19 +327,18 @@ const ReviewRow = memo(function ReviewRow({
             />
           </span>
         ) : (
-          <button
+          <Hint content={t("该项不可选中，查看原因")}><button
             type="button"
             onClick={(e) => {
               e.stopPropagation();
               lockedToast(item);
             }}
             aria-label={t("该项不可选中，查看原因")}
-            title={t("该项不可选中，查看原因")}
             className="focus-ring flex h-4 w-4 shrink-0 items-center justify-center rounded-[var(--radius-xs)] border border-dashed opacity-50 hover:opacity-100"
             style={{ borderColor: "var(--border-strong)" }}
           >
             <Lock size={10} className="text-text-muted" aria-hidden="true" />
-          </button>
+          </button></Hint>
         )}
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
@@ -459,19 +456,18 @@ function ChildRows({
           <div key={c.key}>
             <div className="flex h-9 items-center gap-3 rounded-lg px-2 hover:bg-surface-2">
               {!selectable ? (
-                <button
+                <Hint content={t("该项不可选中，查看原因")}><button
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
                     lockedToast(item);
                   }}
                   aria-label={t("该项不可选中，查看原因")}
-                  title={t("该项不可选中，查看原因")}
                   className="focus-ring flex h-4 w-4 shrink-0 items-center justify-center rounded-[var(--radius-xs)] border border-dashed opacity-50 hover:opacity-100"
                   style={{ borderColor: "var(--border-strong)" }}
                 >
                   <Lock size={10} className="text-text-muted" aria-hidden="true" />
-                </button>
+                </button></Hint>
               ) : c.isDir ? (
                 <span className="h-4 w-4 shrink-0" aria-hidden="true" />
               ) : (

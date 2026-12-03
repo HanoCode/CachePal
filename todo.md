@@ -651,3 +651,54 @@ ShortDescription 直接顶上会让卸载页整体变英文，属体验回归；
   依据，原条目无法核实且可能与同名软件混淆，未收录时回退到平台描述。
 - Windows 运行时行为仍待实机验证（与既有 Windows 模块一致，仅 GOOS=windows
   build+vet 通过）。
+
+## 十八、规则商店远程端（2026-12-03 补齐）
+
+原实现已有「清单 + 规则包 + sha256 + 台账」骨架，但远程端只到「能填一个地址」。
+本轮按「发布端规范 → 客户端信任模型 → 界面知情同意」三层补齐，接口规范见
+`docs/rule-store-api.md`，发布工具见 `scripts/rulepack`，端到端脚本
+`scripts/test-rule-store.sh`。
+
+**客户端（`internal/services/rule_store.go` 等）**
+- 空地址 = 官方源（`defaultRuleStoreURL`），`off` = 关闭远程商店；缓存按来源生效，
+  切地址后不复用旧清单。地址以 `/` 结尾视为仓库目录，自动拼接 `registry.json`。
+- 只允许 HTTPS，`http` 仅放行回环地址（`net.ParseIP().IsLoopback` 或 localhost）；
+  重定向到 `http` 拒绝（与 `catalogClient` 同语义，硬约束 9）。
+- 清单新增可选字段：`minAppVersion`（老客户端看不懂新字段时拒绝安装）、
+  `platforms`、`category`/`tags`、`verified`、`warnings`、`revoked`。全部向后兼容。
+- **修复**：原安装流程不比对 `manifest.json` 的 `id` 与清单 `id`，清单条目 A
+  可以装成 B，台账里出现清单上不存在的包。现在不一致直接拒绝。
+- 安装前 `PreviewRulePack`：下载 → 校验 → 解析 → 展开 `~` → 走 safety →
+  只测用户目录下真实存在的目标，界面展示规则、路径、体积与冲突。
+  有总时长（4s）与路径数上限，防止恶意包声明巨大目录。
+- 安装改为两段替换（`<id>.stage` → 旧版改名 `<id>.old` → 原子改名为 `<id>`），
+  rename 之间崩溃时旧版本仍在 `.old`，不再出现「新旧都没有」。锁只覆盖写盘，
+  网络与解析在锁外，避免长时间卡住其他规则操作。
+- `enabledPackRegistry` 增加进程内缓存，键为台账指纹 + 每个规则文件的
+  (路径, size, mtime)；安装/卸载/启停主动失效。此前每次 `loadRegistry()` 都会把
+  所有已启用包全量重解析（`rule.LoadFile` 虽按文件缓存，但仍在每次扫描时遍历）。
+- 清单签名（Ed25519，分离签名）：`signature` 存在即必须验过，否则整份清单丢弃
+  并回退缓存；公钥通过 `defaultRuleStorePublicKey` 钉住（未钉住的社区构建只接受
+  无签名清单）。断言内容为「去掉 signature 后按结构体重新编码」，发布工具与
+  客户端各有定义，用交叉校验测试与端到端脚本保证一致。
+
+**信任模型**
+- 清单 `verified: true`（官方包）安装后直接启用；第三方包与本地导入包
+  **安装后停用**，预览弹窗明确写「安装后停用」，用户确认启用后才参与扫描。
+  理由：第三方数据不应默认进入扫描（与第十七节「上游声明路径默认不勾选」同一原则）。
+- 远程包仍然禁止 `command`（安装时 + 每次载入时双重检查），风险语义仍只由
+  `core/rule` 决定，`safety` 与回收站闸门不变。
+
+**发布端**
+- `scripts/rulepack`：`build`（可复现 zip + 生成 registry.json）、`verify`
+  （复用 `rule.Load`/`Registry.Validate`，并强制规则 id 带 `<包ID>/` 前缀——
+  多个包合并进同一注册表时，同 ID 会静默后覆盖前）、`keygen`、`sign`。
+- 默认地址目前指向本仓库 raw 直链（`rules/registry.json`），与软件信息库一致；
+  规则包本体建议发布到 Release 或官网 CDN，`rules/` 只提交清单。迁移官网只改一个常量。
+
+**有意不做 / 待办**
+- `rules/` 目录尚未初始化（还没产出第一个正式规则包）；签名公钥尚未钉住——
+  这一步需要在干净环境生成密钥并重新发版，一旦钉住不可更换。
+- 尚未做下载量统计、评论、按安装量排序等社区功能（需要服务端，静态源做不了）。
+- 端到端脚本里的手动验收（Wails 对话框）仍需在应用内点一次；
+  `scripts/test-rule-store.sh` 已覆盖工具链与验签交叉校验。

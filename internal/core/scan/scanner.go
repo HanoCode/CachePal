@@ -69,15 +69,19 @@ func (s *Scanner) WithDirIndex(idx DirIndex) *Scanner {
 // measureIndexed 先查目录索引，命中则复用；否则全量遍历并回写。
 // 只用于整目录测量（PathModeContents 需逐条 recency 判断，不走缓存）。
 // 命中时不会重新收集上次遍历中的 skipped 证据。
-func (s *Scanner) measureIndexed(p string) (int64, int) {
+// 取消中断的遍历不回写索引：部分计量结果会低估目录体积。
+func (s *Scanner) measureIndexed(ctx context.Context, p string) (int64, int) {
 	if s.dirIndex == nil {
-		return measurePathWithCollector(p, s.collect)
+		return measurePathCtx(ctx, p, s.collect)
 	}
 	if n, c, ok := s.dirIndex.Lookup(p); ok {
 		return n, c
 	}
 	started := time.Now()
-	n, c := measurePathWithCollector(p, s.collect)
+	n, c := measurePathCtx(ctx, p, s.collect)
+	if ctx.Err() != nil {
+		return n, c
+	}
 	s.dirIndex.Put(p, n, c, started)
 	return n, c
 }
@@ -388,11 +392,16 @@ func (s *Scanner) measureRule(ctx context.Context, r *rule.Rule, home string, pr
 	paths = s.filterScope(paths)
 
 	// Safety: reject any path that violates the policy.
-	if err := s.policy.CheckAll(paths); err != nil {
-		// A protected path in a rule means the whole rule is unsafe to apply;
-		// skip it. This is the hard invariant — even a buggy rule file
-		// cannot produce a protected candidate.
-		return Candidate{}, false
+	// 记录命中的路径作为 excluded 证据：用户目录红线（如 ~/Downloads）会让
+	// 整条规则恒空，此前直接 return 导致 UI 无任何提示，用户以为「没扫到」。
+	for _, p := range paths {
+		if err := s.policy.Check(p); err != nil {
+			s.collect(p, SkipExcluded)
+			// A protected path in a rule means the whole rule is unsafe to apply;
+			// skip it. This is the hard invariant — even a buggy rule file
+			// cannot produce a protected candidate.
+			return Candidate{}, false
+		}
 	}
 
 	// keepRecentDays（minAgeDays）：最近 N 天内修改过的顶层条目不推荐清理，
@@ -436,7 +445,7 @@ func (s *Scanner) measureRule(ctx context.Context, r *rule.Rule, home string, pr
 			needsReview = needsReview || measurement.review
 		} else {
 			ids = append(ids, identity.Capture(p))
-			n, c = s.measureIndexed(p)
+			n, c = s.measureIndexed(ctx, p)
 			executePaths = append(executePaths, p)
 		}
 		total += n
@@ -500,6 +509,7 @@ func (s *Scanner) measureGeneric(ctx context.Context, g rule.GenericCacheRoot, h
 
 	root := expandHome(g.Root, home)
 	if err := s.policy.Check(root); err != nil {
+		s.collect(root, SkipExcluded)
 		return Candidate{}, false
 	}
 
@@ -513,6 +523,9 @@ func (s *Scanner) measureGeneric(ctx context.Context, g rule.GenericCacheRoot, h
 	var count int
 	var pathSizes []PathSize
 	for _, e := range entries {
+		if ctx.Err() != nil {
+			return Candidate{}, false
+		}
 		p := filepath.Join(root, e.Name())
 		// 通用缓存根的条目只有完全位于扫描范围内才计入。
 		if !s.inScope(p) || overlapsAny(p, claimed) {
@@ -521,7 +534,7 @@ func (s *Scanner) measureGeneric(ctx context.Context, g rule.GenericCacheRoot, h
 		if err := s.policy.Check(p); err != nil {
 			continue
 		}
-		n, c := measurePathWithCollector(p, s.collect)
+		n, c := measurePathCtx(ctx, p, s.collect)
 		if n < int64(g.MinMB)*1024*1024 {
 			continue
 		}
@@ -577,6 +590,13 @@ func measurePath(path string) (size int64, count int) {
 // measurePathWithCollector is measurePath plus real evidence for entries the
 // walk could not read. collect may be nil (child measurements / tests).
 func measurePathWithCollector(path string, collect func(string, string)) (size int64, count int) {
+	return measurePathCtx(context.Background(), path, collect)
+}
+
+// measurePathCtx is measurePathWithCollector plus cooperative cancellation:
+// the walk aborts as soon as ctx is done (fs.SkipAll), so CancelScan stops
+// mid-directory instead of waiting for a 100k+ entry tree to finish.
+func measurePathCtx(ctx context.Context, path string, collect func(string, string)) (size int64, count int) {
 	record := func(p, reason string) {
 		if collect != nil {
 			collect(p, reason)
@@ -599,6 +619,9 @@ func measurePathWithCollector(path string, collect func(string, string)) (size i
 	// 避免重复计入可回收空间。
 	seen := make(map[string]bool)
 	_ = filepath.WalkDir(path, func(p string, d fs.DirEntry, err error) error {
+		if ctx.Err() != nil {
+			return fs.SkipAll
+		}
 		if err != nil {
 			record(p, skipReasonForError(err))
 			return nil // skip unreadable entries

@@ -16,6 +16,7 @@ import type {
   SkillInstallTarget,
   SkillOrigin,
 } from "@/services/types";
+import { Hint } from "@/components/Hint";
 
 /**
  * 添加技能弹窗（对齐 cleanzo SkillCatalog 的仓库浏览 + skills.sh 发现两路）。
@@ -345,7 +346,7 @@ function SkillCatalogModal({ onClose, onChanged }: { onClose: () => void; onChan
           <legend className="px-1 text-xs font-medium">{tt("安装到")}</legend>
           <div className="flex flex-wrap gap-x-4 gap-y-1.5">
             {targets.map((root) => (
-              <label key={root.path} className="flex cursor-pointer items-center gap-1.5 text-xs" title={root.path}>
+              <Hint content={root.path}><label key={root.path} className="flex cursor-pointer items-center gap-1.5 text-xs">
                 <input
                   type="checkbox"
                   checked={chosenDirs.has(root.path)}
@@ -359,7 +360,7 @@ function SkillCatalogModal({ onClose, onChanged }: { onClose: () => void; onChan
                   }}
                 />
                 {root.name}
-              </label>
+              </label></Hint>
             ))}
           </div>
           <p className="mt-2 text-2xs text-text-muted">{tt("安装会将技能文件写入所选目录，请确认来源可信。")}</p>

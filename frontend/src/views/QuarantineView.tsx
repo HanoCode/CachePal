@@ -23,6 +23,7 @@ import {
   type QuarantinePreviewDTO,
   type QuarantineSessionDTO,
 } from "@/services/api";
+import { Hint } from "@/components/Hint";
 
 type QuarantineTab = "sessions" | "archived" | "trash";
 
@@ -428,7 +429,7 @@ export function QuarantineView() {
                     ))}
                   </ul>
                   {it.indexRefs && it.indexRefs.length > 0 && (
-                    <div className="mt-2 text-2xs text-amber-600">
+                    <div className="mt-2 text-2xs text-accent">
                       {tt("共享索引不移动（可能暂时指向缺失文件，恢复后一致）")}
                     </div>
                   )}
@@ -492,7 +493,7 @@ function QuarantineScanState({ tt }: { tt: (k: string, p?: Record<string, string
 
 function StateBadge({ state, expired, tt }: { state: string; expired: boolean; tt: (k: string) => string }) {
   const label = state === "quarantined" ? (expired ? tt("已到期") : tt("归档中")) : state === "restored" ? tt("已恢复") : state === "purged" ? tt("系统回收站") : tt("失败");
-  const cls = expired || state === "failed" ? "text-destructive" : state === "quarantined" ? "text-amber-600" : "text-text-muted";
+  const cls = expired || state === "failed" ? "text-destructive" : state === "quarantined" ? "text-accent" : "text-text-muted";
   return <span className={`rounded-full border border-border px-1.5 py-0.5 text-2xs ${cls}`}>{label}</span>;
 }
 
@@ -551,14 +552,13 @@ function GroupRow({
           onToggleExpand();
         }}
       >
-        <button
+        <Hint content={tt("展开会话")}><button
           className="flex shrink-0 items-center text-text-muted hover:text-text"
           aria-expanded={expanded}
           onClick={onToggleExpand}
-          title={tt("展开会话")}
         >
           {expanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
-        </button>
+        </button></Hint>
         <input
           type="checkbox"
           className="shrink-0"

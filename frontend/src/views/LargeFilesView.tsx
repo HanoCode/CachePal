@@ -28,6 +28,7 @@ import {
   type FileCleanResult,
   type LargeFilesResult,
 } from "@/services/api";
+import { Hint } from "@/components/Hint";
 
 // 结果分批渲染：先渲染前 N 条，「加载更多」追加（对齐 mangodisk 的分批策略，
 // 避免一次挂载数千行 DOM）。
@@ -486,9 +487,9 @@ export function LargeFilesView() {
                       />
                     </td>
                     <td className="max-w-[220px] truncate px-2 py-1.5">{e.name}</td>
-                    <td className="max-w-[320px] truncate px-2 py-1.5 font-mono text-2xs text-text-muted" title={e.path}>
+                    <Hint content={e.path}><td className="max-w-[320px] truncate px-2 py-1.5 font-mono text-2xs text-text-muted">
                       {e.parentPath}
-                    </td>
+                    </td></Hint>
                     <td className="px-2 py-1.5 text-right tabular-nums">
                       <SizeText bytes={e.size} />
                     </td>
@@ -523,7 +524,7 @@ export function LargeFilesView() {
             .slice(0, 100)
             .map((e) => (
               <div key={e.path} className="flex items-center justify-between gap-2">
-                <span className="truncate" title={e.path}>{e.name}</span>
+                <Hint content={e.path}><span className="truncate">{e.name}</span></Hint>
                 <span className="tabular-nums text-text-muted">{formatBytes(e.size)}</span>
               </div>
             ))}

@@ -30,6 +30,16 @@ type AiHeader struct {
 	Value string `json:"value"`
 }
 
+// ModelPrice 是一个模型的 token 单价（USD / 百万 token），用于本地用量估算。
+// 单价由用户维护，不联网抓取；未配置的模型在用量页单独标注，不按 0 计算。
+type ModelPrice struct {
+	Model      string  `json:"model"`
+	Input      float64 `json:"input"`
+	Output     float64 `json:"output"`
+	CacheRead  float64 `json:"cacheRead"`
+	CacheWrite float64 `json:"cacheWrite"`
+}
+
 // Settings mirrors frontend `Settings`. Zero values are not meaningful — the
 // frontend always merges over DefaultSettings, and SaveSettings persists the
 // full object, so the backend just stores and returns it verbatim.
@@ -159,6 +169,13 @@ type Settings struct {
 	// 值支持 {uuid}/{timestamp} 占位符，每次请求展开一次。
 	AICustomHeaders []AiHeader `json:"aiCustomHeaders"`
 
+	// ModelPrices 是本地 token 用量估算使用的模型价目表（USD / 百万 token）。
+	// 仅用于「用量与花费」展示，不参与任何清理决策；未配置的模型不按 0 计价。
+	ModelPrices []ModelPrice `json:"modelPrices"`
+	// ModelBudgetUSD 是 30 天用量的预算上限（USD）；0 表示不设预算。
+	// 只用于展示进度，不阻止任何操作。
+	ModelBudgetUSD float64 `json:"modelBudgetUSD"`
+
 	// Safety
 	RefCheckEnabled      bool     `json:"refCheckEnabled"`
 	RefCheckScope        string   `json:"refCheckScope"`
@@ -173,7 +190,10 @@ type Settings struct {
 	// CustomProtectedPaths 是用户自定义路径白名单（前缀匹配）：命中的路径及其
 	// 子路径在任何清理入口都不可删除，优先级低于内置硬红线但高于所有规则。
 	CustomProtectedPaths []string `json:"customProtectedPaths"`
-	LinuxTrashBackend    string   `json:"linuxTrashBackend"`
+	// AllowCleanupPaths 是用户显式放行的清理路径（前缀匹配）：豁免用户目录
+	// 红线与受保护文件名/扩展名；系统、云盘、凭证红线仍然生效。
+	AllowCleanupPaths []string `json:"allowCleanupPaths"`
+	LinuxTrashBackend string   `json:"linuxTrashBackend"`
 
 	// Performance
 	PerfGate            bool    `json:"perfGate"`
@@ -314,6 +334,7 @@ func (s *SettingsService) DefaultSettings() Settings {
 		AITimeoutMs:     8000,
 		AIBatchSize:     20,
 		AICustomHeaders: []AiHeader{},
+		ModelPrices:     []ModelPrice{},
 
 		RefCheckEnabled:      true,
 		RefCheckScope:        "project",
@@ -326,6 +347,7 @@ func (s *SettingsService) DefaultSettings() Settings {
 		CustomProtectedNames: []string{},
 		CustomProtectedExts:  []string{},
 		CustomProtectedPaths: []string{},
+		AllowCleanupPaths:    []string{},
 		LinuxTrashBackend:    "auto",
 
 		// 性能门禁默认关闭：由用户在「设置 → 性能」中主动开启。
@@ -383,10 +405,12 @@ func cloneSettings(st Settings) Settings {
 	st.LargeFilesRoots = cloneSettingSlice(st.LargeFilesRoots)
 	st.DuplicateFilesRoots = cloneSettingSlice(st.DuplicateFilesRoots)
 	st.AICustomHeaders = cloneSettingSlice(st.AICustomHeaders)
+	st.ModelPrices = cloneSettingSlice(st.ModelPrices)
 	st.ProductionGlobs = cloneSettingSlice(st.ProductionGlobs)
 	st.CustomProtectedNames = cloneSettingSlice(st.CustomProtectedNames)
 	st.CustomProtectedExts = cloneSettingSlice(st.CustomProtectedExts)
 	st.CustomProtectedPaths = cloneSettingSlice(st.CustomProtectedPaths)
+	st.AllowCleanupPaths = cloneSettingSlice(st.AllowCleanupPaths)
 	if st.SessionArchivePerAgent != nil {
 		m := make(map[string]int, len(st.SessionArchivePerAgent))
 		for k, v := range st.SessionArchivePerAgent {

@@ -5,6 +5,7 @@ import type { LucideIcon } from "lucide-react";
 import { Button } from "@/components/Button";
 import { Modal } from "@/components/Modal";
 import { Drawer } from "@/components/Drawer";
+import { BreadcrumbBack } from "@/components/BreadcrumbBack";
 import { ToolEmptyState } from "@/components/FileScanIntro";
 import { ToolPageShell, toolIconClass, toolRowClass, toolTabClass } from "@/components/ToolPageShell";
 import { ScanState } from "@/components/ScanState";
@@ -199,7 +200,18 @@ function MaintenanceCatalog({ settings, t, showToast, onNavigate, onOpenSettings
     <Modal open={confirm !== null} onClose={() => setConfirm(null)} label={t("确认执行维护项")} initialFocusSelector="[data-safe-action]">
       {confirm && <div><div className="flex items-start gap-3"><span className="flex size-9 items-center justify-center rounded-lg bg-redownload-soft text-redownload"><Shield size={18} /></span><div><h2 className="text-lg font-semibold">{t("确认执行")}</h2><p className="mt-1 text-sm text-text-secondary">{confirm.name}</p></div></div><div className="mt-4 rounded-lg bg-surface-2 px-3 py-3 text-xs leading-relaxed text-text-secondary">{confirm.impactWarning || confirm.impact || t("该操作可能需要系统权限，请确认你了解它的影响。")}</div><div className="mt-5 flex justify-end gap-2"><Button variant="ghost" data-safe-action onClick={() => setConfirm(null)}>{t("取消")}</Button><Button variant="danger" onClick={() => void execute(confirm)}>{t("确认执行")}</Button></div></div>}
     </Modal>
-    <Drawer open={detail !== null} onClose={() => setDetail(null)} title={t("维护项详情")}>
+    <Drawer
+      open={detail !== null}
+      onClose={() => setDetail(null)}
+      title={
+        <BreadcrumbBack
+          parent={t("nav.maintenance")}
+          current={detail ? t(detail.name) : t("维护项详情")}
+          onBack={() => setDetail(null)}
+          size={12}
+        />
+      }
+    >
       {detail && <div className="space-y-5"><div><h2 className="text-lg font-semibold">{t(detail.name)}</h2><p className="mt-1 text-sm text-text-muted">{t(detail.impact || "系统维护项")}</p></div><div className="rounded-lg bg-surface-2 px-3 py-3 text-sm leading-6 text-text-secondary">{detail.impactWarning || detail.impact || t("该维护项没有额外说明。")}</div><div><h3 className="mb-2 text-xs font-medium text-text-muted">{t("规则范围")}</h3>{detail.paths.length ? <div className="space-y-2">{detail.paths.map((path) => <code key={path} className="block break-all rounded bg-surface-2 px-2.5 py-2 text-2xs text-text-secondary">{path}</code>)}</div> : <p className="text-sm text-text-muted">{t("未提供路径范围")}</p>}</div></div>}
     </Drawer>
   </>;

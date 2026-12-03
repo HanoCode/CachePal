@@ -32,6 +32,7 @@ import { useToastStore } from "@/stores/toastStore";
 import { SizeText } from "@/components/SizeText";
 import { Button } from "@/components/Button";
 import { Drawer } from "@/components/Drawer";
+import { BreadcrumbBack } from "@/components/BreadcrumbBack";
 import { Modal } from "@/components/Modal";
 import { EmptyState } from "@/components/EmptyState";
 import { ToolEmptyState } from "@/components/FileScanIntro";
@@ -42,6 +43,7 @@ import { SkillCatalogButton } from "@/components/SkillCatalogModal";
 import { SkillHistoryButton } from "@/components/SkillHistoryModal";
 import { formatBytes } from "@/lib/format";
 import { useT } from "@/lib/i18n";
+import { Hint } from "@/components/Hint";
 
 /** 问题标记的图标与文案。 */
 const ISSUE_META: Record<SkillIssue, { icon: LucideIcon; label: string; tone: string }> = {
@@ -97,27 +99,26 @@ function SkillRow({
           ) : (
             <Blocks size={14} className="shrink-0 text-text-muted" />
           )}
-          <button
+          <Hint content={tt("查看详情")}><button
             type="button"
             onClick={onOpenDetail}
-            title={tt("查看详情")}
             className="focus-ring interactive truncate text-sm font-medium hover:text-accent"
           >
             {skill.name}
-          </button>
+          </button></Hint>
           <span className="shrink-0 rounded-full bg-surface-2 px-2 py-0.5 text-2xs text-text-muted">
             {dirLabel(skill.dir)}
           </span>
           {skill.link && (
-            <span className="shrink-0 truncate font-mono text-2xs text-text-muted" title={skill.linkTarget}>
+            <Hint content={skill.linkTarget}><span className="shrink-0 truncate font-mono text-2xs text-text-muted">
               → {skill.linkTarget}
-            </span>
+            </span></Hint>
           )}
         </div>
         {skill.description && (
-          <div className="mt-0.5 truncate text-xs text-text-secondary" title={skill.description}>
+          <Hint content={skill.description}><div className="mt-0.5 truncate text-xs text-text-secondary">
             {skill.description}
-          </div>
+          </div></Hint>
         )}
         <div className="mt-1 flex flex-wrap items-center gap-1.5">
           {skill.issues.map((iss) => {
@@ -166,14 +167,13 @@ function SkillRow({
           {tt("升级")}
         </button>
       )}
-      <button
+      <Hint content={skill.path}><button
         type="button"
         onClick={onOpen}
         className="focus-ring interactive shrink-0 rounded-lg px-2 py-1 text-2xs text-text-muted hover:bg-surface-2 hover:text-text"
-        title={skill.path}
       >
         {tt("打开目录")}
-      </button>
+      </button></Hint>
     </div>
   );
 }
@@ -208,7 +208,13 @@ function SkillDetailDrawer({ skill, onClose }: { skill: SkillInfo | null; onClos
   }
 
   return (
-    <Drawer open={!!skill} onClose={onClose} title={skill ? skill.name : tt("技能详情")}>
+    <Drawer
+      open={!!skill}
+      onClose={onClose}
+      title={skill ? (
+        <BreadcrumbBack parent={tt("nav.skills")} current={skill.name} onBack={onClose} size={12} />
+      ) : tt("技能详情")}
+    >
       {skill && (
         <div>
           <p className="text-2xs text-text-muted">{dirLabel(skill.dir)}</p>
@@ -549,9 +555,9 @@ export function SkillsView() {
                   ) : (
                     <Check size={12} className={i.status === "failed" ? "text-destructive" : "text-regenerable"} />
                   )}
-                  <span className="truncate font-mono text-2xs" title={i.path}>
+                  <Hint content={i.path}><span className="truncate font-mono text-2xs">
                     {i.path}
-                  </span>
+                  </span></Hint>
                   <span className="shrink-0 text-2xs text-text-muted">{i.note}</span>
                 </div>
               ))}
@@ -573,10 +579,10 @@ export function SkillsView() {
             <div key={u.path} className="flex items-center justify-between gap-3 rounded-lg bg-surface-2 px-3 py-2">
               <div className="min-w-0">
                 <div className="truncate text-xs font-medium">{u.name}</div>
-                <div className="truncate font-mono text-2xs text-text-muted" title={u.origin.repo}>
+                <Hint content={u.origin.repo}><div className="truncate font-mono text-2xs text-text-muted">
                   {u.origin.repo}
                   {u.modified && <span className="ml-1.5 text-destructive">{tt("本地有改动，将覆盖")}</span>}
-                </div>
+                </div></Hint>
               </div>
             </div>
           ))}
@@ -609,9 +615,9 @@ export function SkillsView() {
             <div key={s.path} className="flex items-center justify-between gap-3 border-b border-border px-3 py-2.5 last:border-b-0">
               <div className="min-w-0">
                 <div className="truncate text-sm">{s.name}</div>
-                <div className="truncate text-2xs text-text-muted" title={s.path}>
+                <Hint content={s.path}><div className="truncate text-2xs text-text-muted">
                   {s.path}
-                </div>
+                </div></Hint>
               </div>
               <div className="flex shrink-0 items-center gap-2 text-2xs text-text-muted">
                 {s.link && <span>{tt("软链")}</span>}

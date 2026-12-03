@@ -10,6 +10,7 @@ import { SizeText } from "@/components/SizeText";
 import { ToolPageShell, toolRowClass, toolStatusClass } from "@/components/ToolPageShell";
 import { formatBytes } from "@/lib/format";
 import { useT } from "@/lib/i18n";
+import { Hint } from "@/components/Hint";
 
 interface CleanItem {
   path: string;
@@ -59,6 +60,7 @@ export function InstallerView() {
   const [error, setError] = useState("");
 
   const load = useCallback(async () => {
+    const startedAt = Date.now();
     setLoading(true);
     setError("");
     try {
@@ -71,6 +73,9 @@ export function InstallerView() {
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
+      // 扫描同步返回很快，保证加载态至少可见 400ms，避免一闪而过。
+      const remaining = 400 - (Date.now() - startedAt);
+      if (remaining > 0) await new Promise((resolve) => setTimeout(resolve, remaining));
       setLoading(false);
     }
   }, []);
@@ -116,6 +121,10 @@ export function InstallerView() {
     () => items.filter((it) => checked.has(it.path)).reduce((n, it) => n + it.size, 0),
     [items, checked],
   );
+  const allSelected = items.length > 0 && items.every((it) => checked.has(it.path));
+  const toggleAll = () => {
+    setChecked(allSelected ? new Set() : new Set(items.map((it) => it.path)));
+  };
 
   const entries: OperationResultEntry[] = (lastResult?.items ?? []).map((it) => ({
     label: it.name || it.path,
@@ -157,9 +166,14 @@ export function InstallerView() {
                   : t("已移入回收站 {n} 项 · {s}", { n: lastResult.deletedCount, s: formatBytes(lastResult.reclaimed) })
                 : t("安装包删除后如需重装需重新下载；全部经回收站，可撤销。")}
             </div>
-            {lastResult?.undoable && !undone && (
-              <Button variant="secondary" icon={Undo2} onClick={() => void runUndo()}>{t("撤销上次清理")}</Button>
-            )}
+            <div className="flex items-center gap-2">
+              <Button variant="ghost" size="sm" disabled={items.length === 0} onClick={toggleAll}>
+                {allSelected ? t("取消全选") : t("全选")}
+              </Button>
+              {lastResult?.undoable && !undone && (
+                <Button variant="secondary" icon={Undo2} onClick={() => void runUndo()}>{t("撤销上次清理")}</Button>
+              )}
+            </div>
           </>
         }
       >
@@ -192,7 +206,7 @@ export function InstallerView() {
               />
               <div className="min-w-0 flex-1">
                 <div className="truncate text-sm font-medium">{it.name}</div>
-                <div className="truncate text-xs text-text-muted" title={it.path}>{it.path}</div>
+                <Hint content={it.path}><div className="truncate text-xs text-text-muted">{it.path}</div></Hint>
               </div>
               <span className={toolStatusClass(true)}>{it.source} · {it.kind.toUpperCase()}</span>
               <SizeText bytes={it.size} />

@@ -44,7 +44,10 @@ import {
   fetchAppCatalogInfo,
   updateAppCatalog,
   resetAppCatalog,
+  fetchFdaStatus,
+  openPrivacySettings,
   type AppCatalogInfo,
+  type FdaStatus,
 } from "@/services/api";
 import { SizeText } from "@/components/SizeText";
 import type {
@@ -58,6 +61,7 @@ import {
 import type { MCPSetupDTO } from "../../bindings/github.com/HanoCode/CachePal/internal/services/models.js";
 import { Button } from "@/components/Button";
 import { Modal } from "@/components/Modal";
+import { ModelPriceModal } from "@/components/ModelPriceModal";
 import { NumberField, Segmented, Select, Switch, TagInput, TextField } from "@/components/controls";
 
 const SECTIONS: { key: string; label: string; icon: LucideIcon }[] = [
@@ -84,7 +88,7 @@ const SETTING_INDEX: { section: string; title: string; desc: string }[] = [
   { section: "general", title: "清理前检查生产文件", desc: "清理涉及工作目录时，先用 git/构建文件做一次只读确认，避免误删未提交改动" },
   { section: "security", title: "云盘同步根保护", desc: "iCloud / OneDrive / Dropbox / 坚果云 的同步目录，默认受保护" },
   { section: "security", title: "用户目录保护", desc: "Desktop / Documents / Downloads，除非开启「允许用户目录清理」" },
-  { section: "security", title: "允许用户目录清理", desc: "在开启用户目录保护的同时，允许清理已保护的用户目录" },
+  { section: "security", title: "允许用户目录清理", desc: "开启前需确认风险；确认后 Desktop / Documents / Downloads 将纳入扫描与清理范围" },
   { section: "security", title: "自定义保护名称", desc: "额外的 basename 或扩展名 deny glob（回车或点添加）" },
   { section: "security", title: "自定义保护扩展名", desc: "额外的文件扩展名 deny glob（回车或点添加，不含点）" },
   { section: "cleaning", title: "默认删除方式", desc: "永久删除不可恢复，建议默认用废纸篓（§3.3）" },
@@ -425,10 +429,11 @@ function SessionSyncCard() {
   );
 }
 
-export function SettingsView() {  const scrollRef = useScrollFade<HTMLDivElement>();
+export function SettingsView({ initialSection = "general" }: { initialSection?: string } = {}) {
+  const scrollRef = useScrollFade<HTMLDivElement>();
   const { settings, loaded, load, update, reset } = useSettingsStore();
   const t = useT();
-  const [section, setSection] = useState("general");
+  const [section, setSection] = useState(initialSection);
   // MCP 接入配置只读；进入该分区时加载一次，失败时显示明确提示而不是空白。
   const [mcpSetup, setMcpSetup] = useState<MCPSetupDTO | null>(null);
   const [mcpError, setMcpError] = useState("");
@@ -452,6 +457,17 @@ export function SettingsView() {  const scrollRef = useScrollFade<HTMLDivElement
     });
   };
   const [ruleEditConfirm, setRuleEditConfirm] = useState(false);
+  // 用户目录清理授权确认：开启前弹窗说明风险并引导 FDA，确认后才写入设置。
+  const [userDirAuthOpen, setUserDirAuthOpen] = useState(false);
+  const [fdaStatus, setFdaStatus] = useState<FdaStatus | null>(null);
+  useEffect(() => {
+    if (!userDirAuthOpen) return;
+    let alive = true;
+    void fetchFdaStatus().then((s) => { if (alive) setFdaStatus(s); }).catch(() => {});
+    return () => { alive = false; };
+  }, [userDirAuthOpen]);
+  // 模型价格弹窗：单价只用于本地 token 用量估算，不参与清理决策。
+  const [modelPriceOpen, setModelPriceOpen] = useState(false);
   const [transferPreview, setTransferPreview] = useState<Awaited<ReturnType<typeof previewCleanupSettingsImport>> | null>(null);
   // 软件信息库：状态（记录数 / 来源 / 校验值）与在线更新进度。
   const [catalogInfo, setCatalogInfo] = useState<AppCatalogInfo | null>(null);
@@ -738,10 +754,14 @@ export function SettingsView() {  const scrollRef = useScrollFade<HTMLDivElement
                   />
                 </Row>
 
-                <Row title="允许用户目录清理" description="在开启用户目录保护的同时，允许清理已保护的用户目录">
+                <Row title="允许用户目录清理" description="开启前需确认风险；确认后 Desktop / Documents / Downloads 将纳入扫描与清理范围">
                   <Switch
                     checked={settings.allowUserDirsCleanup}
-                    onChange={set("allowUserDirsCleanup")}
+                    onChange={(v) => {
+                      // 仅「开启」需要授权确认；关闭直接生效。
+                      if (v && !settings.allowUserDirsCleanup) setUserDirAuthOpen(true);
+                      else update("allowUserDirsCleanup", v);
+                    }}
                     label="允许用户目录清理"
                   />
                 </Row>
@@ -772,6 +792,16 @@ export function SettingsView() {  const scrollRef = useScrollFade<HTMLDivElement
                     onChange={(v) => update("customProtectedPaths", v)}
                     label="路径白名单"
                     placeholder="如：~/Projects/keep"
+                    className="w-full"
+                  />
+                </Row>
+
+                <Row title="可清理路径白名单" description="命中的路径及其子目录可绕过用户目录红线与受保护文件名/扩展名；系统、云盘、凭证红线仍然生效" stack>
+                  <TagInput
+                    value={settings.allowCleanupPaths}
+                    onChange={(v) => update("allowCleanupPaths", v)}
+                    label="可清理路径白名单"
+                    placeholder="如：~/Library/Caches/JetBrains"
                     className="w-full"
                   />
                 </Row>
@@ -1170,6 +1200,37 @@ export function SettingsView() {  const scrollRef = useScrollFade<HTMLDivElement
                     )}
                   </>
                 )}
+              </Card>
+
+              <Card title="模型价格" description="用于把本地 token 用量折算成估算花费，单位：美元 / 百万 token">
+                <Row
+                  title="单价表"
+                  description={`已配置 ${settings.modelPrices?.length ?? 0} 个模型；未配置的模型只统计 token，不计入金额`}
+                >
+                  <Button variant="ghost" size="sm" onClick={() => setModelPriceOpen(true)}>
+                    编辑价格
+                  </Button>
+                </Row>
+                <Row title="30 天预算" description="按本地用量估算的预算上限，只在「AI 用量」页展示进度；0 表示不设预算">
+                  <NumberField
+                    label="30 天预算"
+                    value={settings.modelBudgetUSD}
+                    onChange={set("modelBudgetUSD")}
+                    min={0}
+                    max={100000}
+                    unit="USD"
+                  />
+                </Row>
+                <ModelPriceModal
+                  open={modelPriceOpen}
+                  onClose={() => setModelPriceOpen(false)}
+                  prices={settings.modelPrices ?? []}
+                  observedModels={[]}
+                  onSave={(next) => {
+                    update("modelPrices", next);
+                    showToast(t("模型价格已保存"), "success");
+                  }}
+                />
               </Card>
 
               <Card title="会话归档删除">
@@ -1755,7 +1816,7 @@ export function SettingsView() {  const scrollRef = useScrollFade<HTMLDivElement
               <Card title="远程规则商店">
                 <Row
                   title="规则清单地址"
-                  description="填入 registry.json 的 http(s) 地址；留空时使用本地缓存或内置空清单"
+                  description="留空使用官方源；填 off 关闭远程商店；填自建源必须是 HTTPS（本机回环地址除外）"
                 >
                   <TextField
                     value={settings.ruleStoreURL}
@@ -1888,6 +1949,50 @@ export function SettingsView() {  const scrollRef = useScrollFade<HTMLDivElement
             }}
           >
             {t("确认导入")}
+          </Button>
+        </div>
+      </Modal>
+
+      <Modal
+        open={userDirAuthOpen}
+        onClose={() => setUserDirAuthOpen(false)}
+        label={t("授权用户目录清理")}
+        width={520}
+        initialFocusSelector="[data-action='cancel']"
+      >
+        <div className="mb-4 flex items-start gap-3">
+          <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-destructive-soft text-destructive">
+            <AlertTriangle size={18} aria-hidden="true" />
+          </span>
+          <div className="min-w-0">
+            <h2 className="text-base font-semibold">{t("授权清理个人目录？")}</h2>
+            <p className="mt-2 text-xs leading-relaxed text-text-secondary">
+              {t("开启后，Desktop / Documents / Downloads 等个人目录将纳入扫描与清理范围。这些目录不是缓存，请确认其中没有仍需保留的文件；删除仍经回收站，可撤销。")}
+            </p>
+          </div>
+        </div>
+        {fdaStatus?.isMacOS && !fdaStatus.granted && (
+          <div className="mb-4 rounded-lg border border-border bg-surface-2 p-3">
+            <p className="text-xs leading-relaxed text-text-secondary">
+              {t("部分受保护的应用数据还需要 macOS 完全磁盘访问权限才能读取。可先前往系统设置授权，再回来确认开启。")}
+            </p>
+            <Button className="mt-2" onClick={() => void openPrivacySettings()}>
+              {t("前往系统设置")}
+            </Button>
+          </div>
+        )}
+        <div className="flex justify-end gap-2">
+          <Button data-action="cancel" onClick={() => setUserDirAuthOpen(false)}>
+            {t("取消")}
+          </Button>
+          <Button
+            variant="primary"
+            onClick={() => {
+              update("allowUserDirsCleanup", true);
+              setUserDirAuthOpen(false);
+            }}
+          >
+            {t("确认授权")}
           </Button>
         </div>
       </Modal>

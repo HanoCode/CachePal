@@ -100,6 +100,8 @@ func Run(assets embed.FS) {
 	// 软件信息库：内置 cask / winget 元数据，支持在线更新（默认由安装包自带）。
 	appCatalogSvc := &services.AppCatalogService{Settings: settingsSvc}
 	aiAgentsSvc := &services.AIAgentsService{}
+	// AI 用量与已安装资产：只读，单价来自设置里的模型价目表。
+	aiUsageSvc := &services.AIUsageService{Settings: settingsSvc}
 	// 会话隔离区：发现/聚合/确认清单/隔离/恢复/清除闭环。
 	quarantineSvc := &services.QuarantineService{Settings: settingsSvc}
 	updateSvc := &services.UpdateService{Settings: settingsSvc}
@@ -139,6 +141,7 @@ func Run(assets embed.FS) {
 			application.NewService(ruleStoreSvc),
 			application.NewService(appCatalogSvc),
 			application.NewService(aiAgentsSvc),
+			application.NewService(aiUsageSvc),
 			application.NewService(quarantineSvc),
 			application.NewService(processSvc),
 			application.NewService(startupSvc),

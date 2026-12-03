@@ -3,6 +3,7 @@ import { CheckCircle2, Copy, Loader2, RefreshCw, Sparkles, X } from "lucide-reac
 import { Button } from "@/components/Button";
 import { EmptyState } from "@/components/EmptyState";
 import { Drawer } from "@/components/Drawer";
+import { BreadcrumbBack } from "@/components/BreadcrumbBack";
 import { ToolEmptyState } from "@/components/FileScanIntro";
 import { ToolPageShell, toolIconClass, toolRowClass } from "@/components/ToolPageShell";
 import { ScanState } from "@/components/ScanState";
@@ -194,7 +195,9 @@ export function SlimView() {
         />
       )}
     </ToolPageShell>
-    <Drawer open={detail !== null} onClose={() => setDetail(null)} title={tt("瘦身项详情")}>
+    <Drawer open={detail !== null} onClose={() => setDetail(null)} title={
+      <BreadcrumbBack parent={tt("nav.slim")} current={detail?.name ?? tt("瘦身项详情")} onBack={() => setDetail(null)} size={12} />
+    }>
       {detail && <div className="space-y-5"><div><h2 className="text-lg font-semibold">{detail.name}</h2><p className="mt-1 text-sm text-text-muted">{detail.description}</p></div><div className="rounded-lg bg-surface-2 px-3 py-3 text-sm text-text-secondary">{detail.statusText}</div>{detail.warning && <div className="rounded-lg bg-redownload-soft px-3 py-3 text-sm text-redownload">{tt("注意：{w}", { w: detail.warning })}</div>}{detail.vhds && detail.vhds.length > 0 && <div><h3 className="mb-2 text-xs font-medium text-text-muted">{tt("发现的虚拟磁盘（{n}）", { n: detail.vhds.length })}</h3><ul className="space-y-1 rounded-lg bg-surface-2 px-3 py-3 text-xs text-text-secondary">{detail.vhds.map((d) => <li key={d.path} className="flex items-center justify-between gap-2"><code className="break-all">{d.path}</code><span className="shrink-0 font-mono">{formatBytes(d.sizeBytes)}</span></li>)}</ul></div>}<div><h3 className="mb-2 text-xs font-medium text-text-muted">{tt("官方命令")}</h3><code className="block break-all whitespace-pre-wrap rounded-lg bg-surface-2 px-3 py-3 text-xs text-text-secondary">{detail.guide || tt("暂无官方命令")}</code></div></div>}
     </Drawer>
   </>;

@@ -12,6 +12,8 @@ import (
 	"github.com/HanoCode/CachePal/internal/core/clean"
 	"github.com/HanoCode/CachePal/internal/core/identity"
 	"github.com/HanoCode/CachePal/internal/core/installer"
+	"github.com/HanoCode/CachePal/internal/core/rule"
+	"github.com/HanoCode/CachePal/internal/core/safety"
 	"github.com/HanoCode/CachePal/internal/core/scan"
 	"github.com/HanoCode/CachePal/internal/core/trash"
 )
@@ -55,7 +57,7 @@ var _ interface {
 
 func (s *InstallerService) ServiceStartup(ctx context.Context, _ application.ServiceOptions) error {
 	s.ctx = ctx
-	s.executor = clean.NewLocal(newSkillsPolicy(), trash.New())
+	s.executor = clean.NewLocal(newInstallerPolicy(), trash.New())
 	s.taskRuns = map[string][]clean.Result{}
 	s.sessions = map[string]map[string]installer.Item{}
 	s.history = loadFileCleanHistory("installer")
@@ -68,6 +70,18 @@ func (s *InstallerService) enabled() bool {
 		return false
 	}
 	return s.Settings.LoadSettings().InstallerEnabled
+}
+
+// newInstallerPolicy 构造安装包清理专用策略。安装包默认扫描 Downloads/Desktop，
+// 通用策略把这些用户目录列为红线会导致扫描结果恒为空；这里允许扫描用户目录，
+// 但仍拒绝系统/云盘/凭证路径并禁用符号链接，删除同样经回收站可撤销。
+func newInstallerPolicy() *safety.Policy {
+	reg, err := rule.LoadBuiltin()
+	paths := currentProtectedPaths()
+	if err != nil {
+		return safety.NewPolicyAllowUserDirs(homeDir(), nil, paths, nil, false)
+	}
+	return safety.NewPolicyAllowUserDirs(homeDir(), reg.Protected, paths, nil, false)
 }
 
 // DefaultRoots 返回当前平台默认扫描目录。
@@ -97,7 +111,7 @@ func (s *InstallerService) Scan(roots []string) InstallerResultDTO {
 	if len(roots) == 0 {
 		roots = installer.DefaultRoots("")
 	}
-	res, err := installer.Scan(s.ctx, roots, newSkillsPolicy().Check)
+	res, err := installer.Scan(s.ctx, roots, newInstallerPolicy().Check)
 	if err != nil {
 		return InstallerResultDTO{Items: []InstallerItemDTO{}, Errors: []string{err.Error()}}
 	}
@@ -138,7 +152,7 @@ func (s *InstallerService) Delete(scanID string, paths []string) FileCleanResult
 		result.FailedCount++
 		return result
 	}
-	protected := newSkillsPolicy().Check
+	protected := newInstallerPolicy().Check
 	seen := map[string]bool{}
 	var cands []scan.Candidate
 	for _, p := range paths {

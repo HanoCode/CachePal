@@ -5,6 +5,7 @@ import { Button } from "@/components/Button";
 import { SizeText } from "@/components/SizeText";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useT } from "@/lib/i18n";
+import { Hint } from "@/components/Hint";
 
 interface ArchiveFile {
   path: string;
@@ -88,7 +89,7 @@ export function FileArchiveCard() {
           {preview.files.map((f) => (
             <li key={f.path} className="flex items-center gap-2 border-b border-border/50 px-4 py-2 text-xs last:border-0">
               <input type="checkbox" checked={selected.has(f.path)} onChange={() => toggle(f.path)} aria-label={f.name} />
-              <span className="min-w-0 flex-1 truncate" title={f.path}>{f.name}</span>
+              <Hint content={f.path}><span className="min-w-0 flex-1 truncate">{f.name}</span></Hint>
               <SizeText bytes={f.sizeBytes} />
             </li>
           ))}
@@ -97,7 +98,7 @@ export function FileArchiveCard() {
       {lastPaths.length > 0 && (
         <div className="border-t border-border bg-surface-2 px-4 py-2 text-2xs text-text-secondary">
           <div className="flex items-center gap-1.5"><FolderOpen size={12} /> {t("已归档 {n} 项，原文件保留", { n: lastPaths.length })}</div>
-          <div className="mt-1 truncate text-text-muted" title={preview.coldRoot}>{preview.coldRoot}</div>
+          <Hint content={preview.coldRoot}><div className="mt-1 truncate text-text-muted">{preview.coldRoot}</div></Hint>
         </div>
       )}
     </div>

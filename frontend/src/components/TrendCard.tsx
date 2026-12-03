@@ -3,6 +3,7 @@ import { TrendingUp } from "lucide-react";
 import { fetchScanTrend } from "@/services/api";
 import { formatBytes } from "@/lib/format";
 import { useT } from "@/lib/i18n";
+import { Hint } from "@/components/Hint";
 
 interface Snapshot {
   at: string;
@@ -155,10 +156,10 @@ export function TrendCard() {
           {view === "source"
             ? sourceRows.map((r) => (
                 <li key={r.id} className="flex items-center gap-2 text-xs">
-                  <span className="min-w-0 flex-1 truncate text-text-secondary" title={r.label}>
+                  <Hint content={r.label}><span className="min-w-0 flex-1 truncate text-text-secondary">
                     {r.label}
                     {r.stale && <span className="ml-1 text-text-muted">({t("失效规则")})</span>}
-                  </span>
+                  </span></Hint>
                   <Sparkline points={seriesById.get(r.id) ?? []} positive={r.deltaBytes > 0} />
                   <span className={r.deltaBytes > 0 ? "text-destructive" : "text-regenerable"}>
                     {r.deltaBytes > 0 ? "+" : ""}
@@ -170,11 +171,11 @@ export function TrendCard() {
                 const { name, parent } = splitPath(r.path);
                 return (
                   <li key={r.path} className="flex items-center gap-2 text-xs">
-                    <span className="min-w-0 flex-1 truncate text-text-secondary" title={r.path}>
+                    <Hint content={r.path}><span className="min-w-0 flex-1 truncate text-text-secondary">
                       {name}
                       {parent && <span className="ml-1 text-2xs text-text-muted">{parent}</span>}
                       {r.stale && <span className="ml-1 text-text-muted">({t("目录已消失")})</span>}
-                    </span>
+                    </span></Hint>
                     <Sparkline points={seriesByPath.get(r.path) ?? []} positive={r.deltaBytes > 0} />
                     <span className={r.deltaBytes > 0 ? "text-destructive" : "text-regenerable"}>
                       {r.deltaBytes > 0 ? "+" : ""}

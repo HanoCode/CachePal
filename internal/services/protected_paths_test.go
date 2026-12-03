@@ -33,3 +33,21 @@ func TestCustomProtectedPathsAppliedToPolicies(t *testing.T) {
 		t.Fatalf("白名单外路径被误拒: %v", err)
 	}
 }
+
+// 安装包清理默认扫描 Downloads；专用策略必须允许该目录下的安装包，
+// 同时保留凭证目录等硬红线，避免扫描结果恒为空或误删敏感文件。
+func TestInstallerPolicyAllowsUserDownloads(t *testing.T) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy := newInstallerPolicy()
+
+	target := filepath.Join(home, "Downloads", "cleanzo-0.6.3-arm64.dmg")
+	if err := policy.Check(target); err != nil {
+		t.Fatalf("安装包策略应允许扫描 Downloads: %v", err)
+	}
+	if err := policy.Check(filepath.Join(home, ".ssh", "id_rsa")); err == nil {
+		t.Fatal("安装包策略仍应拒绝凭证目录")
+	}
+}

@@ -31,6 +31,7 @@ import {
   validateCustomRule,
   type ModifiedMode,
 } from "@/lib/customCleanup";
+import { Hint } from "@/components/Hint";
 
 export interface CustomScanPayload {
   prefs: CustomCleanupPreferencesDTO;
@@ -215,12 +216,12 @@ export function CustomScanDialog({
                     </span>
                   </button>
                   <div className="hidden shrink-0 gap-0.5 pr-1 group-hover:flex group-focus-within:flex">
-                    <button type="button" aria-label={t("复制规则")} title={t("复制规则")} onClick={() => copyRule(rule, index)} className="rounded p-1 text-text-muted hover:bg-surface hover:text-text">
+                    <Hint content={t("复制规则")}><button type="button" aria-label={t("复制规则")} onClick={() => copyRule(rule, index)} className="rounded p-1 text-text-muted hover:bg-surface hover:text-text">
                       <Copy size={12} />
-                    </button>
-                    <button type="button" aria-label={t("删除规则")} title={t("删除规则")} onClick={() => removeRule(rule.id)} className="rounded p-1 text-text-muted hover:bg-surface hover:text-danger">
+                    </button></Hint>
+                    <Hint content={t("删除规则")}><button type="button" aria-label={t("删除规则")} onClick={() => removeRule(rule.id)} className="rounded p-1 text-text-muted hover:bg-surface hover:text-danger">
                       <Trash2 size={12} />
-                    </button>
+                    </button></Hint>
                   </div>
                 </div>
               ))}
@@ -276,13 +277,13 @@ export function CustomScanDialog({
                     <div className="max-h-[104px] flex-1 overflow-y-auto">
                       {(active.roots ?? []).map((root) => (
                         <div key={root} className="group flex items-center gap-2 border-b border-border px-2.5 py-1.5 last:border-0">
-                          <span className="min-w-0 flex-1 truncate font-mono text-2xs text-text" title={root}>{root}</span>
-                          <button type="button" aria-label={t("在访达中显示")} title={t("在访达中显示")} onClick={() => void CustomCleanupService.Reveal(root)} className="rounded p-1 text-text-muted hover:bg-surface hover:text-text">
+                          <Hint content={root}><span className="min-w-0 flex-1 truncate font-mono text-2xs text-text">{root}</span></Hint>
+                          <Hint content={t("在访达中显示")}><button type="button" aria-label={t("在访达中显示")} onClick={() => void CustomCleanupService.Reveal(root)} className="rounded p-1 text-text-muted hover:bg-surface hover:text-text">
                             <FolderOpen size={13} />
-                          </button>
-                          <button type="button" aria-label={t("移除目录")} title={t("移除目录")} onClick={() => patch({ roots: (active.roots ?? []).filter((p) => p !== root) })} className="rounded p-1 text-text-muted hover:bg-surface hover:text-danger">
+                          </button></Hint>
+                          <Hint content={t("移除目录")}><button type="button" aria-label={t("移除目录")} onClick={() => patch({ roots: (active.roots ?? []).filter((p) => p !== root) })} className="rounded p-1 text-text-muted hover:bg-surface hover:text-danger">
                             <X size={13} />
-                          </button>
+                          </button></Hint>
                         </div>
                       ))}
                     </div>

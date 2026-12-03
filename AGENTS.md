@@ -18,6 +18,7 @@
 - docs/component-api.md：前端组件、状态、服务与 Go 公共接口。
 - docs/user-guide.md：面向最终用户的说明。
 - docs/update-api.md：在线更新源接口规范。
+- docs/rule-store-api.md：规则商店（清单 / 规则包 / 签名）接口规范。
 
 ## 硬约束
 

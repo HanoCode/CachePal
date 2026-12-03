@@ -3,6 +3,7 @@ import { ChevronRight, RefreshCw, Search, ShieldAlert, Terminal } from "lucide-r
 import { Button } from "@/components/Button";
 import { EmptyState } from "@/components/EmptyState";
 import { Drawer } from "@/components/Drawer";
+import { BreadcrumbBack } from "@/components/BreadcrumbBack";
 import { ToolEmptyState } from "@/components/FileScanIntro";
 import { ToolPageShell, toolIconClass, toolRowClass, toolTabClass } from "@/components/ToolPageShell";
 import { ScanState } from "@/components/ScanState";
@@ -10,6 +11,7 @@ import { useT } from "@/lib/i18n";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useToastStore } from "@/stores/toastStore";
 import { fetchStartupItems, toggleStartupItem, type StartupItem } from "@/services/api";
+import { Hint } from "@/components/Hint";
 
 type Filter = "all" | "enabled" | "disabled" | "remaining";
 
@@ -93,7 +95,7 @@ export function StartupView() {
       {loading ? (
         <ScanState title={tt("正在读取启动项")} description={tt("只读枚举登录时自动运行的应用与后台服务")} rows={5} />
       ) : (
-        visible.map((item) => <article key={item.label} className="transition-colors hover:bg-surface-2/30"><div className={toolRowClass}><button type="button" onClick={() => setDetail(item)} className="flex min-w-0 flex-1 items-center gap-3 text-left"><AppIcon item={item} /><span className="min-w-0"><span className="flex flex-wrap items-center gap-2"><strong className="truncate text-md">{item.label}</strong><span className="rounded-full bg-surface-2 px-2 py-0.5 text-2xs text-text-muted">{item.kind || (item.source === "system" ? tt("系统后台启动项") : tt("用户后台启动项"))}</span></span><span className="mt-1 block truncate text-xs text-text-muted" title={item.program || item.path}>{item.program || item.path}</span></span></button><span className={`hidden rounded-full px-2 py-0.5 text-2xs md:inline ${item.disabled ? "bg-surface-2 text-text-muted" : item.unknown ? "bg-redownload-soft text-redownload" : "bg-regenerable-soft text-regenerable"}`}>{statusLabel(item, tt)}</span>{item.canToggle && !item.unknown ? <button type="button" role="switch" aria-checked={!item.disabled} aria-label={`${item.label} ${tt("启用")}`} disabled={busyLabel === item.label} onClick={() => void toggle(item, item.disabled)} className={`relative h-6 w-11 shrink-0 rounded-full p-1 transition-colors ${item.disabled ? "bg-border" : "bg-accent"}`}><span className={`block size-4 rounded-full bg-white shadow transition-transform ${item.disabled ? "translate-x-0" : "translate-x-5"}`} /></button> : <span className="flex shrink-0 items-center gap-1 text-2xs text-text-muted"><ShieldAlert size={13} />{tt("仅查看")}</span>}<button type="button" aria-label={tt("查看详情")} onClick={() => setDetail(item)} className="rounded p-1 text-text-muted hover:bg-surface-2 hover:text-text"><ChevronRight size={16} /></button></div></article>)
+        visible.map((item) => <article key={item.label} className="transition-colors hover:bg-surface-2/30"><div className={toolRowClass}><button type="button" onClick={() => setDetail(item)} className="flex min-w-0 flex-1 items-center gap-3 text-left"><AppIcon item={item} /><span className="min-w-0"><span className="flex flex-wrap items-center gap-2"><strong className="truncate text-md">{item.label}</strong><span className="rounded-full bg-surface-2 px-2 py-0.5 text-2xs text-text-muted">{item.kind || (item.source === "system" ? tt("系统后台启动项") : tt("用户后台启动项"))}</span></span><Hint content={item.program || item.path}><span className="mt-1 block truncate text-xs text-text-muted">{item.program || item.path}</span></Hint></span></button><span className={`hidden rounded-full px-2 py-0.5 text-2xs md:inline ${item.disabled ? "bg-surface-2 text-text-muted" : item.unknown ? "bg-redownload-soft text-redownload" : "bg-regenerable-soft text-regenerable"}`}>{statusLabel(item, tt)}</span>{item.canToggle && !item.unknown ? <button type="button" role="switch" aria-checked={!item.disabled} aria-label={`${item.label} ${tt("启用")}`} disabled={busyLabel === item.label} onClick={() => void toggle(item, item.disabled)} className={`relative h-6 w-11 shrink-0 rounded-full p-1 transition-colors ${item.disabled ? "bg-border" : "bg-accent"}`}><span className={`block size-4 rounded-full bg-white shadow transition-transform ${item.disabled ? "translate-x-0" : "translate-x-5"}`} /></button> : <span className="flex shrink-0 items-center gap-1 text-2xs text-text-muted"><ShieldAlert size={13} />{tt("仅查看")}</span>}<button type="button" aria-label={tt("查看详情")} onClick={() => setDetail(item)} className="rounded p-1 text-text-muted hover:bg-surface-2 hover:text-text"><ChevronRight size={16} /></button></div></article>)
       )}
       {!loading && visible.length === 0 && (
         <ToolEmptyState
@@ -103,7 +105,18 @@ export function StartupView() {
         />
       )}
     </ToolPageShell>
-    <Drawer open={detail !== null} onClose={() => setDetail(null)} title={tt("启动项详情")}>
+    <Drawer
+      open={detail !== null}
+      onClose={() => setDetail(null)}
+      title={
+        <BreadcrumbBack
+          parent={tt("nav.startup")}
+          current={detail?.label ?? tt("启动项详情")}
+          onBack={() => setDetail(null)}
+          size={12}
+        />
+      }
+    >
       {detail && <div className="space-y-5"><div className="flex items-center gap-3"><AppIcon item={detail} /><div><h2 className="font-semibold">{detail.label}</h2><p className="text-xs text-text-muted">{detail.kind || (detail.source === "system" ? tt("系统后台启动项") : tt("用户后台启动项"))}</p></div></div><dl className="grid grid-cols-[90px_1fr] gap-y-3 text-sm"><dt className="text-text-muted">{tt("启动位置")}</dt><dd className="break-all font-mono text-xs">{detail.path || tt("未提供")}</dd><dt className="text-text-muted">{tt("启动命令")}</dt><dd className="break-all font-mono text-xs">{[detail.program, detail.arguments].filter(Boolean).join(" ") || tt("未提供")}</dd><dt className="text-text-muted">{tt("状态")}</dt><dd>{detail.loaded ? tt("当前已加载") : detail.disabled ? tt("已禁用") : tt("未加载或状态不可得")}</dd><dt className="text-text-muted">{tt("说明")}</dt><dd className="text-text-secondary">{detail.canToggle ? tt("切换只改变登录时是否运行，不会删除程序文件") : detail.appleSystem || detail.source === "system" ? tt("系统组件受保护，仅提供查看") : tt("当前平台不支持修改此项")}</dd></dl></div>}
     </Drawer>
   </>;

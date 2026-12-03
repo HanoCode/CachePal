@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight, RefreshCw, Search, XCircle } from "lucide-re
 import { Button } from "@/components/Button";
 import { EmptyState } from "@/components/EmptyState";
 import { Drawer } from "@/components/Drawer";
+import { BreadcrumbBack } from "@/components/BreadcrumbBack";
 import { Modal } from "@/components/Modal";
 import { ToolPageShell } from "@/components/ToolPageShell";
 import { ScanState } from "@/components/ScanState";
@@ -11,6 +12,7 @@ import { useT } from "@/lib/i18n";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useToastStore } from "@/stores/toastStore";
 import { fetchProcesses, killProcess, type KillOutcome, type ProcessInfo } from "@/services/api";
+import { Hint } from "@/components/Hint";
 
 const PROCESS_SNAPSHOT_TTL_MS = 5_000;
 let processSnapshot: { at: number; list: Awaited<ReturnType<typeof fetchProcesses>> } | null = null;
@@ -184,9 +186,9 @@ export function ProcessView() {
                       <span className="rounded bg-accent/10 px-1.5 py-0.5 text-2xs text-accent">{p.agent}</span>
                     )}
                   </div>
-                  <div className="truncate text-2xs text-text-muted" title={p.command}>
+                  <Hint content={p.command}><div className="truncate text-2xs text-text-muted">
                     {p.command}
-                  </div>
+                  </div></Hint>
                 </td>
                 <td className="px-4 py-2.5 font-mono text-xs">{p.pid}</td>
                 <td className="max-w-[150px] truncate px-4 py-2.5 font-mono text-xs">
@@ -243,7 +245,18 @@ export function ProcessView() {
         </div>
       )}
     </Modal>
-    <Drawer open={detail !== null} onClose={() => setDetail(null)} title={tt("进程详情")}>
+    <Drawer
+      open={detail !== null}
+      onClose={() => setDetail(null)}
+      title={
+        <BreadcrumbBack
+          parent={tt("nav.process")}
+          current={detail?.name ?? tt("进程详情")}
+          onBack={() => setDetail(null)}
+          size={12}
+        />
+      }
+    >
       {detail && (
         <div className="space-y-4">
           <div className="flex items-center gap-3">

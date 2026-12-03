@@ -68,8 +68,15 @@ func TestRulePackInstallAndLedger(t *testing.T) {
 	}
 	led := readRulePackLedger()
 	p, ok := findInstalledRulePack(led, "pack-one")
-	if !ok || p.Version != "1.2.0" || !p.Enabled {
+	if !ok || p.Version != "1.2.0" {
 		t.Fatalf("ledger entry: %+v ok=%v", p, ok)
+	}
+	// 本地导入没有来源声明，安装后默认停用，由用户显式启用。
+	if p.Enabled || p.Verified {
+		t.Fatalf("local pack must install disabled and unverified: %+v", p)
+	}
+	if msg := s.SetRulePackEnabled("pack-one", true); msg != "" {
+		t.Fatalf("enable: %s", msg)
 	}
 	if _, err := os.Stat(filepath.Join(rulePackDir("pack-one"), "rules", "test.toml")); err != nil {
 		t.Fatalf("installed rule file: %v", err)

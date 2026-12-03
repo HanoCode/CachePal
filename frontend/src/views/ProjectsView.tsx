@@ -17,6 +17,7 @@ import type {
   PurgeOutcome,
   Report,
 } from "../../bindings/github.com/HanoCode/CachePal/internal/core/projects/models.js";
+import { Hint } from "@/components/Hint";
 
 /**
  * 项目页：把构建缓存按「项目」而不是按规则组织，并附上 git 状态。
@@ -273,7 +274,7 @@ export function ProjectsView() {
                         </span>
                         <span className="text-sm tabular">{formatBytes(p.totalBytes)}</span>
                       </div>
-                      <div className="mt-0.5 truncate text-2xs text-text-muted" title={p.root}>{p.root}</div>
+                      <Hint content={p.root}><div className="mt-0.5 truncate text-2xs text-text-muted">{p.root}</div></Hint>
                       <div className="mt-1 flex flex-wrap items-center gap-3 text-2xs text-text-muted">
                         {p.git?.isRepo ? (
                           <>
@@ -290,7 +291,7 @@ export function ProjectsView() {
                       <div className="mt-2 flex flex-col gap-1">
                         {(p.caches ?? []).map((c) => (
                           <div key={c.ruleId + c.path} className="flex items-center gap-2 text-2xs text-text-secondary">
-                            <span className="min-w-0 flex-1 truncate" title={c.path}>{c.ruleName}</span>
+                            <Hint content={c.path}><span className="min-w-0 flex-1 truncate">{c.ruleName}</span></Hint>
                             <SizeText bytes={c.sizeBytes} />
                           </div>
                         ))}

@@ -30,6 +30,7 @@ import {
   type FileCleanProgress,
   type FileCleanResult,
 } from "@/services/api";
+import { Hint } from "@/components/Hint";
 
 // 阈值预设（KB），对齐 mangodisk 的 DUPLICATE_FILE_MINIMUM_PRESETS。
 const MIN_KB_PRESETS = [200, 1024, 10240, 102400, 512000];
@@ -618,9 +619,9 @@ export function DuplicatesView() {
                             onChange={() => toggle(g, m)}
                             aria-label={m.path}
                           />
-                          <span className="min-w-0 flex-1 truncate font-mono text-xs" title={m.path}>
+                          <Hint content={m.path}><span className="min-w-0 flex-1 truncate font-mono text-xs">
                             {m.path}
-                          </span>
+                          </span></Hint>
                           {isProtected && (
                             <span className="shrink-0 rounded-full border border-border px-1.5 py-0.5 text-2xs text-text-muted">
                               {t("受保护")}
@@ -660,9 +661,9 @@ export function DuplicatesView() {
         </p>
         <div className="mt-3 max-h-48 space-y-1 overflow-y-auto rounded-lg bg-surface-2 px-3 py-2 text-xs text-text-secondary">
           {selectedPaths.slice(0, 100).map((p) => (
-            <div key={p} className="truncate font-mono" title={p}>
+            <Hint content={p}><div key={p} className="truncate font-mono">
               {p}
-            </div>
+            </div></Hint>
           ))}
           {selectedPaths.length > 100 && <div className="text-text-muted">…{t("已选择")} {selectedPaths.length}</div>}
         </div>

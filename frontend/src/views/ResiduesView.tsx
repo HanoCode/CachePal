@@ -19,6 +19,7 @@ import {
   type AppResidue,
   type UninstallResult,
 } from "@/services/api";
+import { Hint } from "@/components/Hint";
 
 type Risk = AppResidue["risk"];
 
@@ -285,7 +286,7 @@ export function ResiduesView() {
                     aria-label={r.path}
                   />
                   <span className="min-w-0">
-                    <code className="block truncate font-mono text-xs text-text" title={r.path}>{r.path}</code>
+                    <Hint content={r.path}><code className="block truncate font-mono text-xs text-text">{r.path}</code></Hint>
                     <span className="mt-0.5 block truncate text-2xs text-text-muted">{dir}</span>
                   </span>
                   <span className={`w-fit rounded-full px-2 py-0.5 text-2xs ${badge.cls}`}>{badge.label}</span>
@@ -316,7 +317,7 @@ export function ResiduesView() {
           </div>
           {selectedPaths.map((p) => (
             <div key={p} className="border-b border-border/60 py-3">
-              <code className="block break-all text-2xs text-text-secondary" title={p}>{p}</code>
+              <Hint content={p}><code className="block break-all text-2xs text-text-secondary">{p}</code></Hint>
             </div>
           ))}
         </div>

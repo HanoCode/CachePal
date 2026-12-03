@@ -14,7 +14,8 @@ interface SettingsStore {
   settings: Settings;
   loaded: boolean;
   load: () => Promise<void>;
-  update: <K extends keyof Settings>(key: K, value: Settings[K]) => void;
+  /** 更新并保存；返回的 Promise 在保存落盘后完成，便于随后触发依赖设置的请求。 */
+  update: <K extends keyof Settings>(key: K, value: Settings[K]) => Promise<void>;
   reset: () => void;
 }
 
@@ -36,14 +37,14 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
     const prev = get().settings;
     const next = { ...prev, [key]: value };
     set({ settings: next });
-    saveChain = saveChain
-      .catch(() => undefined)
-      .then(() => saveSettings(next))
-      .catch((err) => {
-        // 保存失败：回滚本地镜像并提示，用户可重试（下次 update 会再排队保存）。
-        set({ settings: prev });
-        showToast(err instanceof Error ? err.message : t("设置保存失败"), "error");
-      });
+    // 只把「本次保存」交给调用方；串行队列的失败不影响后续调用。
+    const save = saveSettings(next).catch((err) => {
+      // 保存失败：回滚本地镜像并提示，用户可重试（下次 update 会再排队保存）。
+      set({ settings: prev });
+      showToast(err instanceof Error ? err.message : t("设置保存失败"), "error");
+    });
+    saveChain = saveChain.catch(() => undefined).then(() => save);
+    return save;
   },
 
   reset: () => {

@@ -2,6 +2,7 @@ import { t } from "@/lib/i18n";
 import { formatBytes } from "@/lib/format";
 import { useSettingsStore } from "@/stores/settingsStore";
 import type { CacheItem } from "@/services/types";
+import { Hint } from "@/components/Hint";
 
 interface Bucket {
   key: number;
@@ -64,10 +65,9 @@ export function TimeBucketChart({
       </div>
       <div className="flex h-16 items-end gap-1">
         {buckets.map((b) => (
-          <button
+          <Hint content={`${b.label} · ${formatBytes(b.bytes)} · ${b.count}`}><button
             key={b.key}
             type="button"
-            title={`${b.label} · ${formatBytes(b.bytes)} · ${b.count}`}
             onClick={() => onChange(active === b.key ? null : b.key)}
             className="focus-ring interactive flex h-full flex-1 flex-col items-center justify-end gap-1"
           >
@@ -77,7 +77,7 @@ export function TimeBucketChart({
               style={{ height: `${Math.max(b.bytes > 0 ? 6 : 0, (b.bytes / max) * 100)}%`, minHeight: 2 }}
             />
             <span className="text-2xs text-text-muted">{b.label}</span>
-          </button>
+          </button></Hint>
         ))}
       </div>
     </div>

@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { Sparkles, ChevronRight, Search, Package, Clock } from "lucide-react";
 import { BrandMark } from "@/components/BrandMark";
 import { useSelectionStore } from "@/stores/selectionStore";
@@ -8,6 +8,7 @@ import { TrendCard } from "@/components/TrendCard";
 import { HealthSummaryCard } from "@/components/HealthSummaryCard";
 import { ScanBackgroundBar, ScanProgressPanel } from "@/components/TaskProgressPanel";
 import { Button } from "@/components/Button";
+import { BreadcrumbBack } from "@/components/BreadcrumbBack";
 import { formatBytes, formatScanTime } from "@/lib/format";
 import { t, useT } from "@/lib/i18n";
 import { useScanStore } from "@/stores/scanStore";
@@ -101,11 +102,14 @@ export function Dashboard({ onOpenSource: _onOpenSource }: { onOpenSource: (id: 
     if (!entered) clearSelection();
   }, [entered, clearSelection]);
 
-  // 扫描完成后自动进入明细页；保留手动「查看上次结果」入口。
+  // 仅「扫描中 → 完成」时自动进入明细页。点「重新扫描」回到待扫描页时 state 仍是
+  // done，不应被立刻拉回结果页；保留手动「查看上次结果」入口。
+  const previousScanState = useRef(state);
   useEffect(() => {
-    if (state === "done" && summary && !entered) {
+    if (previousScanState.current === "scanning" && state === "done" && summary && !entered) {
       setEntered(true);
     }
+    previousScanState.current = state;
   }, [state, summary, entered]);
 
   // 扫描范围（对齐设置「扫描范围」卡）：缓存分类多选，默认取设置 scanCategories，
@@ -127,7 +131,7 @@ export function Dashboard({ onOpenSource: _onOpenSource }: { onOpenSource: (id: 
     setScanMode(mode);
     if (mode === "standard") {
       clearScanRoots();
-      setEntered(true);
+      setEntered(false);
       void startScan();
       return;
     }
@@ -173,14 +177,14 @@ export function Dashboard({ onOpenSource: _onOpenSource }: { onOpenSource: (id: 
     }
     return (
       <>
-      <div className="flex flex-1 flex-col items-center overflow-y-auto p-6">
+      <div className="flex flex-1 flex-col overflow-y-auto">
         {state === "scanning" && background && (
-          <div className="mb-3 w-full max-w-2xl">
+          <div className="mx-5 mt-4">
             <ScanBackgroundBar />
           </div>
         )}
 
-        <div className="w-full max-w-2xl">
+        <div className="mx-5 my-4">
           {/* 首屏先给结论：可回收多少、来自哪里、上次何时扫描。 */}
           <section className="card p-6">
             <div className="flex items-start justify-between gap-4">
@@ -207,7 +211,7 @@ export function Dashboard({ onOpenSource: _onOpenSource }: { onOpenSource: (id: 
                     setCustomDialogOpen(true);
                     return;
                   }
-                  setEntered(true);
+                  setEntered(false);
                   void startScan();
                 }}
               >
@@ -332,7 +336,7 @@ export function Dashboard({ onOpenSource: _onOpenSource }: { onOpenSource: (id: 
 
   return (
     <>
-      <DeepCleanWorkspace summary={summary} sources={visibleSources} activeSource={activeSource} query={query} setQuery={setQuery} onSelect={setActiveSourceId} onRescan={() => { if (scanMode === "custom") { setCustomDialogOpen(true); return; } setEntered(false); void startScan(); }} scanning={state === "scanning"} onPickRegenerable={pickRegenerable} scanMode={scanMode} onScanMode={handleScanMode} />
+      <DeepCleanWorkspace summary={summary} sources={visibleSources} activeSource={activeSource} query={query} setQuery={setQuery} onSelect={setActiveSourceId} onBack={() => { setEntered(false); setActiveSourceId(null); }} onRescan={() => { setEntered(false); setActiveSourceId(null); }} scanning={state === "scanning"} onPickRegenerable={pickRegenerable} scanMode={scanMode} onScanMode={handleScanMode} />
       <VolumeScanDialog
         open={volumeDialogOpen}
         onClose={() => setVolumeDialogOpen(false)}
@@ -340,7 +344,7 @@ export function Dashboard({ onOpenSource: _onOpenSource }: { onOpenSource: (id: 
           setVolumeDialogOpen(false);
           setScanMode("volumes");
           updateSetting("scanRoots", roots);
-          setEntered(true);
+          setEntered(false);
           void startScan();
         }}
         t={t}
@@ -350,14 +354,18 @@ export function Dashboard({ onOpenSource: _onOpenSource }: { onOpenSource: (id: 
   );
 }
 
-function DeepCleanWorkspace({ summary, sources, activeSource, query, setQuery, onSelect, onRescan, scanning, onPickRegenerable, scanMode, onScanMode }: { summary: NonNullable<ReturnType<typeof useScanStore.getState>["summary"]>; sources: CacheSource[]; activeSource: CacheSource | null; query: string; setQuery: (value: string) => void; onSelect: (id: string) => void; onRescan: () => void; scanning: boolean; onPickRegenerable: () => void; scanMode: FileScanMode; onScanMode: (mode: FileScanMode) => void }) {
+function DeepCleanWorkspace({ summary, sources, activeSource, query, setQuery, onSelect, onBack, onRescan, scanning, onPickRegenerable, scanMode, onScanMode }: { summary: NonNullable<ReturnType<typeof useScanStore.getState>["summary"]>; sources: CacheSource[]; activeSource: CacheSource | null; query: string; setQuery: (value: string) => void; onSelect: (id: string) => void; onBack: () => void; onRescan: () => void; scanning: boolean; onPickRegenerable: () => void; scanMode: FileScanMode; onScanMode: (mode: FileScanMode) => void }) {
   const t = useT();
   const selected = useSelectionStore((s) => s.selected);
   const selectedBytes = useMemo(() => summary.sources.reduce((sum, source) => sum + source.items.reduce((bytes, item) => bytes + (selected.has(item.id) ? item.bytes : 0), 0), 0), [summary.sources, selected]);
   return (
     <div className="deep-clean-page flex min-h-0 flex-1 flex-col overflow-hidden">
       <header className="deep-clean-header flex shrink-0 items-center gap-4 border-b border-border px-5 py-3">
-        <div className="min-w-0 flex-1"><h1 className="text-lg font-semibold">{t("深度清理")}</h1><p className="mt-0.5 text-2xs text-text-muted">{summary.disk.label} · {t("扫描到 {n} 个来源", { n: summary.sources.length })}</p></div>
+        <div className="min-w-0 flex-1">
+          {/* 面包屑返回扫描页（待扫描/开始扫描页），交互与 SourceDetail header 一致 */}
+          <BreadcrumbBack parent={t("深度清理")} current={summary.disk.label} onBack={onBack} />
+          <p className="mt-0.5 text-2xs text-text-muted">{t("扫描到 {n} 个来源", { n: summary.sources.length })}</p>
+        </div>
         <div className="deep-clean-disk-chip"><span className="text-sm font-medium">{summary.disk.label}</span><span className="tabular text-xs text-text-muted">{formatBytes(summary.disk.freeBytes)} {t("可用")}</span></div>
         {/* 重新扫描分裂按钮：主按钮按当前范围重扫，下拉可切标准/选择磁盘/自定义清理。 */}
         <ScanModeButton mode={scanMode} onSelect={onScanMode} onScan={onRescan} t={t} primaryLabel={t("重新扫描")} variant="outline" disabled={scanning} />

@@ -21,6 +21,7 @@ import {
   QuarantineService,
   PrivacyService,
   RestoreCenterService,
+  AIUsageService,
 } from "../../bindings/github.com/HanoCode/CachePal/internal/services";
 import type { SummaryDTO } from "../../bindings/github.com/HanoCode/CachePal/internal/services/models.js";
 import type {
@@ -314,6 +315,18 @@ export async function fetchRules(): Promise<RuleInfo[]> {
   }));
 }
 
+/** 新增自定义规则，固定追加到自定义规则目录下的 custom.toml；返回空串表示成功。 */
+export async function createCustomRule(input: {
+  name: string;
+  impact: string;
+  category: string;
+  risk: string;
+  mode: string;
+  paths: string[];
+}): Promise<string> {
+  return (await TaskService.CreateCustomRule(input)) as unknown as string;
+}
+
 /** 保存内置规则覆盖；返回空串表示成功，否则为错误提示。 */
 export async function saveBuiltinRuleEdit(edit: {
   id: string;
@@ -340,10 +353,53 @@ export interface RemotePackInfo {
   author?: string;
   homepage?: string;
   ruleCount: number;
+  category?: string;
+  tags?: string[];
+  platforms?: string[];
+  verified: boolean;
+  warnings?: string[];
   installed: boolean;
   installedVersion?: string;
   enabled: boolean;
   updateAvailable: boolean;
+  /** 非空表示本机不能安装或更新（撤回 / 客户端版本过低 / 平台不符）。 */
+  blocked?: string;
+  revoked: boolean;
+}
+
+/** 远程商店数据源状态：实际地址、官方默认地址、是否关闭、版本门槛。 */
+export interface RuleStoreStatus {
+  url: string;
+  defaultUrl: string;
+  custom: boolean;
+  off: boolean;
+  appVersion: string;
+  signatureEnforced: boolean;
+}
+
+/** 规则包预览里的一条规则：本机落点与体积。 */
+export interface RulePackRulePreview {
+  id: string;
+  name: string;
+  risk: string;
+  category?: string;
+  platforms?: string[];
+  paths?: string[];
+  targets?: string[];
+  measuredBytes: number;
+  discover: boolean;
+}
+
+/** 安装/更新前的预览：装什么、写到哪里、多大、装完是否启用。 */
+export interface RulePackPreview {
+  pack: RemotePackInfo;
+  manifest: { id: string; name: string; version: string; description?: string; author?: string };
+  rules: RulePackRulePreview[];
+  conflicts: string[];
+  unknownPaths: string[];
+  totalBytes: number;
+  wouldEnable: boolean;
+  verified: boolean;
 }
 
 export interface InstalledPackInfo {
@@ -356,19 +412,31 @@ export interface InstalledPackInfo {
   installedAt: string;
   enabled: boolean;
   ruleCount: number;
+  verified: boolean;
+  revoked: boolean;
 }
 
 function mapRemotePack(p: {
   id: string; name: string; version: string; description: string;
   author?: string; homepage?: string; ruleCount: number;
+  category?: string; tags?: string[] | null; platforms?: string[] | null;
+  verified?: boolean; warnings?: string[] | null; blocked?: string; revoked?: boolean;
   installed: boolean; installedVersion?: string; enabled: boolean; updateAvailable: boolean;
 }): RemotePackInfo {
   return {
     id: p.id, name: p.name, version: p.version, description: p.description,
     author: p.author || undefined, homepage: p.homepage || undefined,
-    ruleCount: p.ruleCount ?? 0, installed: p.installed === true,
+    ruleCount: p.ruleCount ?? 0,
+    category: p.category || undefined,
+    tags: p.tags?.length ? p.tags : undefined,
+    platforms: p.platforms?.length ? p.platforms : undefined,
+    verified: p.verified === true,
+    warnings: p.warnings?.length ? p.warnings : undefined,
+    installed: p.installed === true,
     installedVersion: p.installedVersion || undefined, enabled: p.enabled === true,
     updateAvailable: p.updateAvailable === true,
+    blocked: p.blocked || undefined,
+    revoked: p.revoked === true,
   };
 }
 
@@ -383,6 +451,7 @@ export async function fetchInstalledPacks(): Promise<InstalledPackInfo[]> {
     id: p.id, name: p.name, version: p.version, description: p.description || undefined,
     author: p.author || undefined, source: p.source || undefined,
     installedAt: p.installedAt, enabled: p.enabled === true, ruleCount: p.ruleCount ?? 0,
+    verified: p.verified === true, revoked: p.revoked === true,
   }));
 }
 
@@ -396,6 +465,37 @@ export async function importLocalRulePack(path: string): Promise<string> {
 
 export async function downloadRulePack(id: string): Promise<string> {
   return (await RuleStoreService.DownloadAndInstallRulePack(id)) as unknown as string;
+}
+
+/** 远程商店数据源状态（不联网）。 */
+export async function fetchRuleStoreStatus(): Promise<RuleStoreStatus> {
+  const st = await RuleStoreService.StoreStatus();
+  return {
+    url: st.url ?? "", defaultUrl: st.defaultUrl ?? "", custom: st.custom === true,
+    off: st.off === true, appVersion: st.appVersion ?? "",
+    signatureEnforced: st.signatureEnforced === true,
+  };
+}
+
+/** 下载并解析规则包但不安装：返回本机落点与体积，供安装确认使用。 */
+export async function previewRulePack(id: string): Promise<RulePackPreview> {
+  const raw = await RuleStoreService.PreviewRulePack(id);
+  return {
+    pack: mapRemotePack(raw.pack),
+    manifest: raw.manifest,
+    rules: (raw.rules ?? []).map((r) => ({
+      id: r.id, name: r.name, risk: r.risk, category: r.category || undefined,
+      platforms: r.platforms?.length ? r.platforms : undefined,
+      paths: r.paths?.length ? r.paths : undefined,
+      targets: r.targets?.length ? r.targets : undefined,
+      measuredBytes: r.measuredBytes ?? 0, discover: r.discover === true,
+    })),
+    conflicts: raw.conflicts ?? [],
+    unknownPaths: raw.unknownPaths ?? [],
+    totalBytes: raw.totalBytes ?? 0,
+    wouldEnable: raw.wouldEnable === true,
+    verified: raw.verified === true,
+  };
 }
 
 export async function uninstallRulePack(id: string): Promise<string> {
@@ -776,6 +876,8 @@ export const defaultSettings: Settings = {
   aiTimeoutMs: 8000,
   aiBatchSize: 20,
   aiCustomHeaders: [],
+  modelPrices: [],
+  modelBudgetUSD: 0,
 
   refCheckEnabled: true,
   refCheckScope: "project",
@@ -788,6 +890,7 @@ export const defaultSettings: Settings = {
   customProtectedNames: [],
   customProtectedExts: [],
   customProtectedPaths: [],
+  allowCleanupPaths: [],
   linuxTrashBackend: "auto",
 
   perfGate: false,
@@ -830,6 +933,10 @@ export async function saveSettings(settings: Settings): Promise<void> {
 /** 用系统文件管理器打开目录；返回空串表示成功，否则为错误信息。 */
 export async function openPath(path: string): Promise<string> {
   return (await SettingsService.OpenPath(path)) as unknown as string;
+}
+
+export async function openFile(path: string): Promise<string> {
+  return (await SettingsService.OpenFile(path)) as unknown as string;
 }
 
 /* ── Cleanup settings import / export ───────────────────────────────────── */
@@ -968,6 +1075,8 @@ import {
 import type {
   AiAgentsList,
   AiTrashResult,
+  AiUsage,
+  AiAssets,
 } from "./types";
 
 /** 扫描全部 AI agent：安装状态 + 可清理条目（含大小与风险）。 */
@@ -988,6 +1097,29 @@ export async function trashAiItems(paths: string[]): Promise<AiTrashResult> {
 /** 从回收站还原一次 AI 工具清理。 */
 export async function undoAiTrash(taskId: string): Promise<boolean> {
   return AIAgentsService.Undo(taskId) as unknown as Promise<boolean>;
+}
+
+/** 读取本地会话转录的 token 用量，按模型设置里的单价折算估算花费。
+ *  periodDays > 0 时只统计该时间窗（按转录行时间戳）；0 表示全部。 */
+export async function fetchAiUsage(periodDays = 30): Promise<AiUsage> {
+  const dto = (await AIUsageService.Usage(periodDays)) as unknown as AiUsage;
+  return {
+    ...dto,
+    agents: dto.agents ?? [],
+    models: dto.models ?? [],
+    unpricedModels: dto.unpricedModels ?? [],
+    observedModels: dto.observedModels ?? [],
+  };
+}
+
+/** 只读盘点已安装的 AI 软件与本地模型。 */
+export async function fetchAiAssets(): Promise<AiAssets> {
+  const dto = (await AIUsageService.Assets()) as unknown as AiAssets;
+  return {
+    ...dto,
+    tools: dto.tools ?? [],
+    models: dto.models ?? [],
+  };
 }
 
 /** macOS 完全磁盘访问权限状态（其他平台恒为 granted）。 */

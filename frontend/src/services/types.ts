@@ -338,6 +338,93 @@ export interface AiAgentItem {
   icon?: string;
 }
 
+/** 一个模型的 token 单价（USD / 百万 token），由用户在模型设置中维护。 */
+export interface ModelPrice {
+  model: string;
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+}
+
+/** 一个模型的本地用量与估算花费。 */
+export interface AiUsageModel {
+  model: string;
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  totalTokens: number;
+  priced: boolean;
+  cost: number;
+}
+
+/** 一个 AI 工具的用量汇总。 */
+export interface AiUsageAgent {
+  key: string;
+  name: string;
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  totalTokens: number;
+  estimatedCost: number;
+  unpricedTokens: number;
+  models: AiUsageModel[];
+}
+
+/** 「用量与花费」页结果。金额只是按本地单价折算的估算，不等于账单。 */
+export interface AiUsage {
+  scannedAt: string;
+  currency: string;
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  totalTokens: number;
+  estimatedCost: number;
+  unpricedTokens: number;
+  unpricedModels: string[];
+  observedModels: string[];
+  agents: AiUsageAgent[];
+  models: AiUsageModel[];
+  /** 设置里的 30 天预算上限（USD）；0 表示未设置。 */
+  budgetUSD: number;
+  periodDays: number;
+  note: string;
+}
+
+/** 已安装的 AI 软件。 */
+export interface AiAssetTool {
+  key: string;
+  name: string;
+  desc: string;
+  icon?: string;
+  logo?: string;
+  homePath: string;
+  totalBytes: number;
+  targetCount: number;
+}
+
+/** 本地模型。 */
+export interface AiAssetModel {
+  runtime: string;
+  name: string;
+  path: string;
+  sizeBytes: number;
+  fileCount: number;
+  modified?: string;
+}
+
+/** 「已安装 AI 软件与模型」页结果。 */
+export interface AiAssets {
+  scannedAt: string;
+  tools: AiAssetTool[];
+  models: AiAssetModel[];
+  modelBytes: number;
+  note: string;
+}
+
 /** 一个 AI agent 的扫描结果。 */
 export interface AiAgentScan {
   key: string;
@@ -599,6 +686,10 @@ export interface Settings {
   aiTimeoutMs: number;
   aiBatchSize: number;
   aiCustomHeaders: { name: string; value: string }[]; // {uuid}/{timestamp} 占位符可用
+  /** 模型价目表（USD / 百万 token），仅用于本地 token 用量估算。 */
+  modelPrices: ModelPrice[];
+  /** 30 天用量预算上限（USD）；0 表示不设预算。 */
+  modelBudgetUSD: number;
 
   // Safety
   refCheckEnabled: boolean;
@@ -612,6 +703,8 @@ export interface Settings {
   customProtectedNames: string[];
   customProtectedExts: string[];
   customProtectedPaths: string[];
+  /** 显式放行的清理路径；豁免用户目录红线与受保护文件名/扩展名。 */
+  allowCleanupPaths: string[];
   linuxTrashBackend: "auto" | "gio" | "trash-put";
 
   // Performance

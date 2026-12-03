@@ -125,6 +125,14 @@ type Policy struct {
 	// count and, worse, cause deletion to escape the cache directory.
 	AllowSymlinks bool
 
+	// allowPathsSet holds normalized paths the user explicitly opted into.
+	// Under these prefixes the built-in user-dir redline and protected
+	// basename/extension guards are relaxed; system/cloud/credential redlines
+	// and all custom deny globs still apply.
+	allowPathsSet []string
+	// userDirPrefixes marks prefixSet entries that came from user-dir redlines.
+	userDirPrefixes map[string]bool
+
 	// protectedSet, denyCompiled are derived for fast lookup.
 	protectedSet map[string]bool
 	// protectedPathsSet is a slice of prefix strings for fast under-check.
@@ -337,6 +345,29 @@ func DefaultRedlines(home string) []RedlinePath {
 // Built-in platform redlines (cloud disk / system tree / user dir) are always
 // merged in as protected path prefixes.
 func NewPolicy(home string, protected, protectedPaths, denyGlobs []string, allowSymlinks bool) *Policy {
+	return newPolicy(home, protected, protectedPaths, denyGlobs, nil, allowSymlinks, false)
+}
+
+// NewPolicyAllowUserDirs 构造策略，但不把用户个人目录（Downloads/Desktop/Documents 等）
+// 作为禁止扫描的前缀。仅用于安装包清理这类明确以用户目录为扫描目标、且删除走回收站
+// 可撤销的场景。系统目录、云盘目录、凭证目录（~/.ssh 等）与符号链接仍受保护。
+func NewPolicyAllowUserDirs(home string, protected, protectedPaths, denyGlobs []string, allowSymlinks bool) *Policy {
+	return newPolicy(home, protected, protectedPaths, denyGlobs, nil, allowSymlinks, true)
+}
+
+// NewPolicyWithAllowedPaths 在默认红线之上放开用户显式加入白名单的路径。
+// 白名单仅豁免用户目录前缀与受保护文件名/扩展名；系统树、云盘、凭证
+// 红线、自定义 deny glob、符号链接检查仍然生效。
+func NewPolicyWithAllowedPaths(home string, protected, protectedPaths, denyGlobs, allowPaths []string, allowSymlinks bool) *Policy {
+	return newPolicy(home, protected, protectedPaths, denyGlobs, allowPaths, allowSymlinks, false)
+}
+
+// NewPolicyAllowUserDirsWithAllowedPaths 同时放开用户目录与显式白名单。
+func NewPolicyAllowUserDirsWithAllowedPaths(home string, protected, protectedPaths, denyGlobs, allowPaths []string, allowSymlinks bool) *Policy {
+	return newPolicy(home, protected, protectedPaths, denyGlobs, allowPaths, allowSymlinks, true)
+}
+
+func newPolicy(home string, protected, protectedPaths, denyGlobs, allowPaths []string, allowSymlinks, allowUserDirs bool) *Policy {
 	p := &Policy{
 		Root:              normalizePath(home),
 		Protected:         make([]string, 0, len(protected)),
@@ -345,6 +376,13 @@ func NewPolicy(home string, protected, protectedPaths, denyGlobs []string, allow
 		AllowSymlinks:     allowSymlinks,
 		protectedSet:      make(map[string]bool, len(protected)+len(protectedPaths)),
 		protectedPathsSet: make([]string, 0, len(protectedPaths)),
+		userDirPrefixes:   map[string]bool{},
+	}
+	for _, s := range allowPaths {
+		abs := normalizePath(expandHome(s, home))
+		if abs != "" && abs != "." {
+			p.allowPathsSet = append(p.allowPathsSet, abs)
+		}
 	}
 	for _, s := range protected {
 		abs := normalizePath(expandHome(s, home))
@@ -359,9 +397,19 @@ func NewPolicy(home string, protected, protectedPaths, denyGlobs []string, allow
 	for _, s := range denyGlobs {
 		p.DenyGlobs = append(p.DenyGlobs, normalizePath(expandHome(s, home)))
 	}
+	userDirs := map[string]bool{}
+	for _, rl := range userDirRedlines(home) {
+		userDirs[normalizePath(rl.Path)] = true
+	}
 	// Merge built-in redlines as protected path prefixes.
 	for _, rl := range DefaultRedlines(home) {
 		abs := normalizePath(rl.Path)
+		if userDirs[abs] {
+			if allowUserDirs {
+				continue
+			}
+			p.userDirPrefixes[abs] = true
+		}
 		// Avoid duplicates
 		exists := false
 		for _, existing := range p.protectedPathsSet {
@@ -423,7 +471,10 @@ func (p *Policy) checkInfo(target string, info os.FileInfo) error {
 	// 只缓存与文件系统无关的匹配；符号链接检查仍在每次调用时执行。
 	for ancestor := clean; ; ancestor = filepath.Dir(ancestor) {
 		if p.prefixSet[ancestor] {
-			return fmt.Errorf("refusing to touch %q: under protected %q", clean, ancestor)
+			// 白名单只豁免用户目录红线；系统/云盘/凭证与自定义保护仍拒绝。
+			if !(p.userDirPrefixes[ancestor] && p.underAllowedPath(clean)) {
+				return fmt.Errorf("refusing to touch %q: under protected %q", clean, ancestor)
+			}
 		}
 		if parent := filepath.Dir(ancestor); parent == ancestor {
 			break
@@ -465,6 +516,17 @@ func (p *Policy) checkInfo(target string, info os.FileInfo) error {
 	return nil
 }
 
+// underAllowedPath reports whether target equals or lies below any explicitly
+// allowlisted path. Paths are compared after normalization.
+func (p *Policy) underAllowedPath(target string) bool {
+	for _, allowed := range p.allowPathsSet {
+		if target == allowed || isUnderNormalized(target, allowed) {
+			return true
+		}
+	}
+	return false
+}
+
 // CheckAll validates every target and returns the first violation, or nil.
 func (p *Policy) CheckAll(targets []string) error {
 	for _, t := range targets {
@@ -503,14 +565,17 @@ func (p *Policy) CheckExecution(target string) error {
 // per-file rules that depend on a file's name, extension, and mtime.
 func (p *Policy) Judge(absPath string, modTime time.Time) (Verdict, string) {
 	base := filepath.Base(absPath)
+	allowed := p.underAllowedPath(normalizePath(absPath))
 
 	// 1. Protected basename — credentials, keys, config.
-	if ProtectedNames[strings.ToLower(base)] {
+	// Explicitly allowlisted paths opt out of this global basename guard;
+	// path-level redlines (system/cloud/credential) are still enforced by Check.
+	if !allowed && ProtectedNames[strings.ToLower(base)] {
 		return VerdictDenied, "protected filename: " + base
 	}
 
 	// 2. Protected extension — model weights.
-	if ProtectedExtensions[strings.ToLower(filepath.Ext(base))] {
+	if !allowed && ProtectedExtensions[strings.ToLower(filepath.Ext(base))] {
 		return VerdictDenied, "protected model file: " + base
 	}
 

@@ -4,6 +4,7 @@ import { Button } from "@/components/Button";
 import { Modal } from "@/components/Modal";
 import { fetchDiskVolumes, type DiskVolume } from "@/services/api";
 import { formatBytes } from "@/lib/format";
+import { Hint } from "@/components/Hint";
 
 /** 选择磁盘：卷列表来自真实挂载点；系统盘始终参与，其他盘可选。 */
 export function VolumeScanDialog({
@@ -93,7 +94,7 @@ export function VolumeScanDialog({
               <HardDrive size={16} className="shrink-0 text-text-muted" />
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-sm text-text">{v.name}</span>
-                <span className="block truncate font-mono text-2xs text-text-muted" title={v.mountPoint}>{v.mountPoint}</span>
+                <Hint content={v.mountPoint}><span className="block truncate font-mono text-2xs text-text-muted">{v.mountPoint}</span></Hint>
               </span>
               <span className="tabular shrink-0 text-2xs text-text-muted">
                 {t("可用 {size}", { size: formatBytes(v.availableBytes) })}

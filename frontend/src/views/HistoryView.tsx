@@ -50,6 +50,7 @@ import { ToolPageShell } from "@/components/ToolPageShell";
 import { Button } from "@/components/Button";
 import { FileArchiveCard } from "@/components/FileArchiveCard";
 import { Modal } from "@/components/Modal";
+import { Hint } from "@/components/Hint";
 
 /** 记录来源模块的图标与名称，对应后端 HistoryDTO.Source。 */
 const SOURCE_META: Record<NonNullable<CleanRecord["source"]>, { icon: LucideIcon; label: string }> = {
@@ -112,9 +113,9 @@ function SnapshotPanel({ record }: { record: CleanRecord }) {
         <div className="space-y-1">
           {visible.map((entry) => (
             <div key={`${entry.originalPath}:${entry.movedAt ?? ""}`} className="flex items-center gap-2 text-2xs">
-              <span className="min-w-0 flex-1 truncate text-text-secondary" title={entry.originalPath}>
+              <Hint content={entry.originalPath}><span className="min-w-0 flex-1 truncate text-text-secondary">
                 {entry.originalPath}
-              </span>
+              </span></Hint>
               <span className="shrink-0 tabular-nums text-text-muted">{formatBytes(entry.sizeBytes)}</span>
             </div>
           ))}
@@ -170,10 +171,10 @@ function HistoryRow({
         </div>
         <SizeText bytes={record.reclaimedBytes} className="w-28 text-right font-medium" />
         <div className="flex w-40 items-center justify-end gap-3 text-2xs text-text-muted">
-          <span title={t("已删除")}><Check size={12} className="inline text-regenerable" /> {formatCount(record.deletedCount)}</span>
-          <span title={t("跳过")}><SkipForward size={12} className="inline" /> {formatCount(record.skippedCount)}</span>
+          <Hint content={t("已删除")}><span><Check size={12} className="inline text-regenerable" /> {formatCount(record.deletedCount)}</span></Hint>
+          <Hint content={t("跳过")}><span><SkipForward size={12} className="inline" /> {formatCount(record.skippedCount)}</span></Hint>
           {record.failedCount > 0 && (
-            <span title={t("失败")}><XCircle size={12} className="inline text-destructive" /> {formatCount(record.failedCount)}</span>
+            <Hint content={t("失败")}><span><XCircle size={12} className="inline text-destructive" /> {formatCount(record.failedCount)}</span></Hint>
           )}
         </div>
         <span className="inline-flex h-[var(--control-h-sm)] items-center gap-1 rounded-sm bg-surface-2 px-1.5 text-2xs text-text-secondary">

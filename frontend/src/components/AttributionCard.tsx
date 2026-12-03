@@ -3,6 +3,7 @@ import { PieChart } from "lucide-react";
 import { formatBytes } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import type { ScanSummary } from "@/services/types";
+import { Hint } from "@/components/Hint";
 
 /**
  * 空间归因卡片：把「磁盘用了多少」和「CachePal 解释了多少」对上账。
@@ -53,7 +54,7 @@ export function AttributionCard({ summary }: { summary: ScanSummary }) {
       <div className="mt-3 flex h-2 w-full overflow-hidden rounded-full bg-surface-2" role="img"
         aria-label={t("磁盘空间归因")}>
         {segments.map((s) => (
-          <div key={s.key} className={s.cls} style={{ width: `${pct(s.bytes)}%` }} title={`${s.label} ${formatBytes(s.bytes)}`} />
+          <Hint content={`${s.label} ${formatBytes(s.bytes)}`}><div key={s.key} className={s.cls} style={{ width: `${pct(s.bytes)}%` }} /></Hint>
         ))}
       </div>
 

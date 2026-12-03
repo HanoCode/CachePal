@@ -34,6 +34,8 @@ interface ScanStore {
   error: string | null;
   /** 用户收起进度面板后为 true：扫描继续，但结果页面保持可见。 */
   background: boolean;
+  /** 用户已点取消、等待后端停止并返回期间为 true：按钮禁用防止重复点击。 */
+  cancelling: boolean;
   permissionPrompt: boolean;
   permissionPaths: number;
   dismissPermissionPrompt: () => void;
@@ -65,6 +67,7 @@ export const useScanStore = create<ScanStore>((set, get) => ({
   startedAt: null,
   error: null,
   background: false,
+  cancelling: false,
   permissionPrompt: false,
   permissionPaths: 0,
 
@@ -133,7 +136,7 @@ export const useScanStore = create<ScanStore>((set, get) => ({
       });
     }
 
-    set({ state: "scanning", error: null, background: false, startedAt: Date.now(), progress: { current: t("准备中…"), done: 0, total: 0, filesChecked: 0, bytesScanned: 0 } });
+    set({ state: "scanning", error: null, background: false, cancelling: false, startedAt: Date.now(), progress: { current: t("准备中…"), done: 0, total: 0, filesChecked: 0, bytesScanned: 0 } });
     try {
       // The summary and the agents breakdown come from the SAME scan; fetch
       // them in parallel so a slow/failing agents call can't leave the UI
@@ -144,7 +147,7 @@ export const useScanStore = create<ScanStore>((set, get) => ({
       ]);
       // 用户中断：后端未落盘/未写历史，这里保留上次 summary 并回到空闲态。
       if (summary?.cancelled) {
-        set({ state: "idle", progress: null, background: false, startedAt: null, error: null });
+        set({ state: "idle", progress: null, background: false, cancelling: false, startedAt: null, error: null });
         showToast(t("扫描已取消"), "info");
         return;
       }
@@ -152,11 +155,11 @@ export const useScanStore = create<ScanStore>((set, get) => ({
         // A failed scan now rejects above, so reaching here means a real,
         // successful scan that simply found no cache — show the honest empty state.
         const denied = summary?.coverage?.permissionDenied ?? 0;
-        set({ summary, agents, error: null, background: false, state: "done", progress: null, permissionPrompt: denied > 0, permissionPaths: denied });
+        set({ summary, agents, error: null, background: false, state: "done", progress: null, cancelling: false, permissionPrompt: denied > 0, permissionPaths: denied });
         return;
       }
       const denied = summary?.coverage?.permissionDenied ?? 0;
-      set({ summary, agents, error: null, background: false, state: "done", progress: null, permissionPrompt: denied > 0, permissionPaths: denied });
+      set({ summary, agents, error: null, background: false, state: "done", progress: null, cancelling: false, permissionPrompt: denied > 0, permissionPaths: denied });
     } catch (e) {
       // Go Scan now returns an error on failure, so a rejected promise means the
       // scan did not complete. Clear summary so Dashboard renders the error state
@@ -167,6 +170,7 @@ export const useScanStore = create<ScanStore>((set, get) => ({
         summary: null,
         progress: null,
         background: false,
+        cancelling: false,
         permissionPrompt: false,
         permissionPaths: 0,
       });
@@ -174,7 +178,12 @@ export const useScanStore = create<ScanStore>((set, get) => ({
   },
 
   cancelScan: async () => {
+    // 防重复点击：取消请求发出后等待 Scan 返回，由 startScan 的出口重置。
+    if (get().state !== "scanning" || get().cancelling) return;
+    set({ cancelling: true });
     await cancelScanSummary();
+    // race 兜底：扫描恰已结束时无人再清标志，这里直接复位。
+    if (get().state !== "scanning") set({ cancelling: false });
   },
 
   loadAgents: async () => {

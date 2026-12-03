@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { FolderOpen, MousePointerClick, RefreshCw, ShieldAlert, Trash2, X } from "lucide-react";
 import { Button } from "@/components/Button";
 import { Drawer } from "@/components/Drawer";
+import { BreadcrumbBack } from "@/components/BreadcrumbBack";
 import { AnalysisIntro } from "@/components/FileScanIntro";
 import { EmptyState } from "@/components/EmptyState";
 import { ToolPageShell, toolRowClass, toolTabClass } from "@/components/ToolPageShell";
@@ -209,7 +210,9 @@ export function ContextMenuView() {
         )}
       </ToolPageShell>
 
-      <Drawer open={detail !== null} onClose={() => setDetail(null)} title={tt("右键菜单项详情")}>
+      <Drawer open={detail !== null} onClose={() => setDetail(null)} title={
+        <BreadcrumbBack parent={tt("右键菜单清理")} current={detail?.displayName ?? tt("右键菜单项详情")} onBack={() => setDetail(null)} size={12} />
+      }>
         {detail && (
           <div className="space-y-5">
             <div>

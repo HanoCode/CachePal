@@ -1,34 +1,40 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  BadgeCheck,
   Check,
   ChevronLeft,
   ChevronRight,
   Download,
-  FolderOpen,
   Link2,
   Pencil,
+  Plus,
   RefreshCw,
   RotateCcw,
   Save,
   ScrollText,
+  ShieldAlert,
   Store,
   Upload,
 } from "lucide-react";
 import {
   chooseRulePackFile,
+  createCustomRule,
   downloadRulePack,
   fetchRemotePacks,
   fetchRuleStats,
   fetchRules,
+  fetchRuleStoreStatus,
   importLocalRulePack,
-  openPath,
+  previewRulePack,
   resetBuiltinRuleEdit,
   saveBuiltinRuleEdit,
   setRulePackEnabled,
   uninstallRulePack,
   type RemotePackInfo,
   type RuleInfo,
+  type RulePackPreview,
   type RuleStatsReport,
+  type RuleStoreStatus,
 } from "@/services/api";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useT } from "@/lib/i18n";
@@ -36,6 +42,7 @@ import { showToast } from "@/stores/toastStore";
 import { formatBytes, formatCount } from "@/lib/format";
 import { Button } from "@/components/Button";
 import { Drawer } from "@/components/Drawer";
+import { BreadcrumbBack } from "@/components/BreadcrumbBack";
 import { ToolPageShell } from "@/components/ToolPageShell";
 import { ToolEmptyState } from "@/components/FileScanIntro";
 import { UnderlineTabs } from "@/components/UnderlineTabs";
@@ -43,7 +50,7 @@ import { Select, Switch, TextField } from "@/components/controls";
 import { Modal } from "@/components/Modal";
 
 type StoreTab = "builtin" | "remote";
-type RuleTab = "all" | "builtin" | "custom" | "pack";
+type RuleTab = "all" | "builtin" | "pack";
 type RuleDraft = {
   id: string;
   name: string;
@@ -51,6 +58,24 @@ type RuleDraft = {
   category: string;
   risk: string;
   paths: string;
+};
+
+type CustomRuleDraft = {
+  name: string;
+  impact: string;
+  category: string;
+  risk: string;
+  mode: string;
+  paths: string;
+};
+
+const emptyCustomRuleDraft: CustomRuleDraft = {
+  name: "",
+  impact: "",
+  category: "other",
+  risk: "safe",
+  mode: "contents",
+  paths: "",
 };
 
 function draftFrom(rule: RuleInfo): RuleDraft {
@@ -72,6 +97,7 @@ export function RuleStoreView() {
   const [stats, setStats] = useState<RuleStatsReport | null>(null);
   const [error, setError] = useState("");
   const [storeTab, setStoreTab] = useState<StoreTab>("builtin");
+  const [customPageOpen, setCustomPageOpen] = useState(false);
   const [tab, setTab] = useState<RuleTab>("all");
   const [category, setCategory] = useState("all");
   const [query, setQuery] = useState("");
@@ -85,9 +111,14 @@ export function RuleStoreView() {
   const [uninstallConfirm, setUninstallConfirm] = useState<RemotePackInfo | null>(null);
   const [storeUrlOpen, setStoreUrlOpen] = useState(false);
   const [storeUrlDraft, setStoreUrlDraft] = useState("");
+  const [storeStatus, setStoreStatus] = useState<RuleStoreStatus | null>(null);
+  const [preview, setPreview] = useState<RulePackPreview | null>(null);
   const [detailId, setDetailId] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<RuleDraft | null>(null);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [createDraft, setCreateDraft] = useState<CustomRuleDraft>(emptyCustomRuleDraft);
+  const [createBusy, setCreateBusy] = useState(false);
 
   const load = useCallback(async () => {
     setError("");
@@ -107,7 +138,9 @@ export function RuleStoreView() {
   const loadRemote = useCallback(async (refresh = false) => {
     setRemoteError("");
     try {
-      setRemotePacks(await fetchRemotePacks(refresh));
+      const [packs, status] = await Promise.all([fetchRemotePacks(refresh), fetchRuleStoreStatus()]);
+      setRemotePacks(packs);
+      setStoreStatus(status);
     } catch (e) {
       setRemoteError(e instanceof Error ? e.message : String(e));
     }
@@ -119,24 +152,27 @@ export function RuleStoreView() {
 
   useEffect(() => {
     setPage(1);
-  }, [tab, category, query, pageSize]);
+  }, [customPageOpen, tab, category, query, pageSize]);
 
+  const customRules = useMemo(() => (rules ?? []).filter((r) => r.source === "custom"), [rules]);
+  const scopedRules = customPageOpen ? customRules : (rules ?? []);
   const categories = useMemo(
-    () => Array.from(new Set((rules ?? []).map((r) => r.category))).sort(),
-    [rules],
+    () => Array.from(new Set(scopedRules.map((r) => r.category))).sort(),
+    [scopedRules],
   );
   const builtinCount = rules?.filter((r) => r.source === "builtin").length ?? 0;
-  const customCount = rules?.filter((r) => r.source === "custom").length ?? 0;
+  const customCount = customRules.length;
+  const enabledCustomCount = customRules.filter((r) => !settings.ignoredRuleIds.includes(r.id)).length;
   const packCount = rules?.filter((r) => r.source === "pack").length ?? 0;
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return (rules ?? []).filter((r) => {
-      if (tab !== "all" && r.source !== tab) return false;
+    return scopedRules.filter((r) => {
+      if (!customPageOpen && tab !== "all" && r.source !== tab) return false;
       if (category !== "all" && r.category !== category) return false;
       if (!q) return true;
       return `${r.name} ${r.id} ${r.category} ${r.impact}`.toLowerCase().includes(q);
     });
-  }, [rules, tab, category, query]);
+  }, [scopedRules, customPageOpen, tab, category, query]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const currentPage = Math.min(page, totalPages);
@@ -194,9 +230,51 @@ export function RuleStoreView() {
     await load();
   };
 
-  const openCustomDir = async () => {
-    const err = await openPath(settings.customRulesDir);
-    if (err) showToast(err, "error");
+  const openCustomPage = () => {
+    setCustomPageOpen(true);
+    setCategory("all");
+    setQuery("");
+    setPage(1);
+  };
+
+  const closeCustomPage = () => {
+    setCustomPageOpen(false);
+    setCategory("all");
+    setQuery("");
+    setPage(1);
+  };
+
+  const saveCustomRule = async () => {
+    if (!createDraft.name.trim()) {
+      showToast(t("规则名称不能为空"), "error");
+      return;
+    }
+    const paths = createDraft.paths.split(/\r?\n/).map((p) => p.trim()).filter(Boolean);
+    if (paths.length === 0) {
+      showToast(t("请至少填写一条路径"), "error");
+      return;
+    }
+    setCreateBusy(true);
+    try {
+      const msg = await createCustomRule({
+        name: createDraft.name.trim(),
+        impact: createDraft.impact.trim(),
+        category: createDraft.category.trim() || "other",
+        risk: createDraft.risk,
+        mode: createDraft.mode,
+        paths,
+      });
+      if (msg) {
+        showToast(msg, "error");
+        return;
+      }
+      showToast(t("自定义规则已添加"));
+      setCreateOpen(false);
+      setCreateDraft(emptyCustomRuleDraft);
+      await load();
+    } finally {
+      setCreateBusy(false);
+    }
   };
 
   /** 行内开关：切换规则是否参与扫描（写/删 ignoredRuleIds，与原设置页同一字段）。 */
@@ -224,6 +302,26 @@ export function RuleStoreView() {
     }
   };
 
+  /** 安装/更新前先下载解析：把「会清理哪些目录、本机现在多大」摆给用户。 */
+  const openPackPreview = async (pack: RemotePackInfo) => {
+    setRemoteBusy(pack.id);
+    try {
+      const result = await previewRulePack(pack.id);
+      setPreview(result);
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : String(e), "error");
+    } finally {
+      setRemoteBusy("");
+    }
+  };
+
+  const confirmInstall = async () => {
+    const pack = preview?.pack;
+    if (!pack) return;
+    setPreview(null);
+    await runPackAction(pack.id, () => downloadRulePack(pack.id), pack.installed ? "规则包已更新" : "规则包已安装");
+  };
+
   const importPack = async () => {
     const path = await chooseRulePackFile();
     if (!path) return;
@@ -238,31 +336,77 @@ export function RuleStoreView() {
 
   return (
     <ToolPageShell
-      title={t("规则商店")}
-      subtitle={t("浏览内置规则与本机自定义规则；远程商店将在后续版本开放。")}
+      title={customPageOpen ? t("自定义规则") : t("规则商店")}
+      subtitle={customPageOpen ? t("管理仅在本机生效的清理规则。") : t("浏览内置规则、本机自定义规则与远程规则包；远程包只含路径，不执行命令。")}
       actions={
-        <Button size="sm" icon={RefreshCw} onClick={() => (storeTab === "remote" ? void loadRemote(true) : void load())}>
-          {t("刷新")}
-        </Button>
+        customPageOpen ? (
+          <>
+            <Button size="sm" icon={RefreshCw} onClick={() => void load()}>{t("刷新")}</Button>
+            <Button
+              size="sm"
+              variant="primary"
+              icon={Plus}
+              onClick={() => { setCreateDraft(emptyCustomRuleDraft); setCreateOpen(true); }}
+            >
+              {t("新增规则")}
+            </Button>
+          </>
+        ) : (
+          <Button size="sm" icon={RefreshCw} onClick={() => (storeTab === "remote" ? void loadRemote(true) : void load())}>
+            {t("刷新")}
+          </Button>
+        )
       }
       toolbar={
-        <UnderlineTabs
-          label={t("规则商店分类")}
-          value={storeTab}
-          onChange={(key) => setStoreTab(key as StoreTab)}
-          items={[
-            { key: "builtin", label: t("内置") },
-            { key: "remote", label: t("远程商店") },
-          ]}
-        />
+        customPageOpen ? (
+          <div className="flex w-full flex-wrap items-center gap-3">
+            <Button variant="ghost" size="sm" icon={ChevronLeft} onClick={closeCustomPage}>
+              {t("规则商店")}
+            </Button>
+            <span className="h-4 w-px bg-border" aria-hidden="true" />
+            <span className="text-xs text-text-muted">
+              {t("共 {total} 条 · 已启用 {enabled} 条", { total: customCount, enabled: enabledCustomCount })}
+            </span>
+            <div className="ml-auto flex flex-wrap items-center gap-2">
+              <Select
+                value={category}
+                onChange={setCategory}
+                options={[
+                  { value: "all", label: t("全部分类") },
+                  ...categories.map((c) => ({ value: c, label: c })),
+                ]}
+                label={t("按分类筛选")}
+              />
+              <TextField
+                value={query}
+                onChange={setQuery}
+                label={t("搜索规则")}
+                placeholder={t("名称 / ID / 分类")}
+                className="w-48"
+              />
+            </div>
+          </div>
+        ) : (
+          <UnderlineTabs
+            label={t("规则商店分类")}
+            value={storeTab}
+            onChange={(key) => { setStoreTab(key as StoreTab); closeCustomPage(); }}
+            items={[
+              { key: "builtin", label: t("内置") },
+              { key: "remote", label: t("远程商店") },
+            ]}
+          />
+        )
       }
       divided={false}
       footer={<>
         <div className="flex min-w-0 items-center gap-3">
           <span className="text-xs text-text-muted">
-            {storeTab === "remote"
-              ? t("{n} 个规则包 · 已安装 {installed} 个", { n: remotePacks?.length ?? 0, installed: remotePacks?.filter((p) => p.installed).length ?? 0 })
-              : t("共 {total} 条规则 · 当前显示 {shown} 条", { total: rules?.length ?? 0, shown: filtered.length })}
+            {customPageOpen
+              ? t("共 {total} 条自定义规则 · 当前显示 {shown} 条", { total: customCount, shown: filtered.length })
+              : storeTab === "remote"
+                ? t("{n} 个规则包 · 已安装 {installed} 个", { n: remotePacks?.length ?? 0, installed: remotePacks?.filter((p) => p.installed).length ?? 0 })
+                : t("共 {total} 条规则 · 当前显示 {shown} 条", { total: rules?.length ?? 0, shown: filtered.length })}
           </span>
           {storeTab === "remote" && (
             <span className="hidden text-xs text-text-muted sm:inline">
@@ -271,7 +415,7 @@ export function RuleStoreView() {
           )}
         </div>
         <div className="flex items-center gap-3">
-          {storeTab === "builtin" && filtered.length > 0 && (
+          {(customPageOpen || storeTab === "builtin") && filtered.length > 0 && (
             <div className="flex items-center gap-2 text-xs text-text-muted">
               <label className="flex items-center gap-2">
                 {t("每页")}
@@ -292,7 +436,6 @@ export function RuleStoreView() {
             </div>
           )}
           <div className="flex items-center gap-2">
-            <Button size="sm" icon={FolderOpen} onClick={() => void openCustomDir()}>{t("自定义规则目录")}</Button>
             <Button size="sm" icon={ScrollText} onClick={() => setStatsOpen(true)}>{t("规则命中率")}</Button>
           </div>
         </div>
@@ -300,82 +443,116 @@ export function RuleStoreView() {
     >
       {storeTab === "builtin" ? (
         <>
-          <div className="mb-5 grid grid-cols-2 gap-4">
-            <section className="card h-full rounded-xl border border-border p-4">
-              <div className="mb-3 flex items-center gap-2 text-sm font-medium">
-                <FolderOpen size={16} className="text-accent" />
-                {t("自定义规则")}
-              </div>
-              <div className="flex items-center gap-2">
-                <code className="min-w-0 flex-1 truncate rounded bg-surface-2 px-2 py-1 font-mono text-2xs text-text-secondary">
-                  {settings.customRulesDir}
-                </code>
-                <Button size="sm" icon={FolderOpen} onClick={() => void openCustomDir()}>
-                  {t("打开")}
-                </Button>
-              </div>
-              <p className="mt-3 text-xs text-text-muted">
-                {t("把 .toml 规则文件放进目录即可生效；同 ID 的内置规则优先。")}
-              </p>
-            </section>
+          {!customPageOpen && (
+            <div className="mb-5 grid gap-4 lg:grid-cols-[1.6fr_1fr]">
+              <section className="card overflow-hidden rounded-xl border border-border">
+                <div className="flex items-start gap-3 p-4">
+                  <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent">
+                    <ScrollText size={19} aria-hidden="true" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <h2 className="text-sm font-semibold">{t("自定义规则")}</h2>
+                    <p className="mt-1 text-xs leading-relaxed text-text-muted">
+                      {t("为个人目录创建清理规则，仅在本机生效。")}
+                    </p>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    icon={Plus}
+                    onClick={() => { setCreateDraft(emptyCustomRuleDraft); setCreateOpen(true); }}
+                  >
+                    {t("新增规则")}
+                  </Button>
+                </div>
+                <div className="flex items-center justify-between gap-3 border-t border-border bg-surface-2/30 px-4 py-2.5">
+                  <span className="text-xs text-text-muted">
+                    {t("共 {total} 条 · 已启用 {enabled} 条", { total: customCount, enabled: enabledCustomCount })}
+                  </span>
+                  <Button variant="ghost" size="sm" onClick={openCustomPage}>
+                    {t("管理规则")}
+                    <ChevronRight size={14} aria-hidden="true" />
+                  </Button>
+                </div>
+              </section>
 
-            <button
-              type="button"
-              onClick={() => setStatsOpen(true)}
-              aria-label={`${t("规则命中率")} · ${t("查看详情")}`}
-              className="focus-ring interactive card flex h-full flex-col items-stretch gap-3 rounded-xl border border-border px-4 py-3 text-left hover:bg-surface-2/40"
-            >
-              <span className="flex items-center gap-2 text-sm font-medium">
-                <ScrollText size={16} className="shrink-0 text-accent" />
-                {t("规则命中率")}
-              </span>
-              <span className="min-w-0 flex-1 text-xs text-text-muted">
-                {t("基于 {n} 次 GUI 扫描的本地累计统计", { n: formatCount(stats?.totalScans ?? 0) })}
-              </span>
-              <span className="flex items-center gap-1 text-xs text-text-secondary">
-                {t("查看详情")}
-                <ChevronRight size={14} className="text-text-muted" aria-hidden="true" />
-              </span>
-            </button>
-          </div>
-
-          <section className="card overflow-hidden rounded-xl border border-border">
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-2.5">
-              <UnderlineTabs
-                label={t("规则来源")}
-                value={tab}
-                onChange={(key) => setTab(key as RuleTab)}
-                items={[
-                  { key: "all", label: `${t("全部")} ${rules?.length ?? 0}` },
-                  { key: "builtin", label: `${t("内置")} ${builtinCount}` },
-                  { key: "custom", label: `${t("自定义")} ${customCount}` },
-                  { key: "pack", label: `${t("远程包")} ${packCount}` },
-                ]}
-              />
-              <div className="flex flex-wrap items-center gap-2">
-                <Select
-                  value={category}
-                  onChange={setCategory}
-                  options={[
-                    { value: "all", label: t("全部分类") },
-                    ...categories.map((c) => ({ value: c, label: c })),
-                  ]}
-                  label={t("按分类筛选")}
-                />
-                <TextField
-                  value={query}
-                  onChange={setQuery}
-                  label={t("搜索规则")}
-                  placeholder={t("名称 / ID / 分类")}
-                  className="w-48"
-                />
-              </div>
+              <button
+                type="button"
+                onClick={() => setStatsOpen(true)}
+                aria-label={`${t("规则命中率")} · ${t("查看详情")}`}
+                className="focus-ring interactive card flex h-full flex-col items-stretch gap-3 rounded-xl border border-border px-4 py-3 text-left hover:bg-surface-2/40"
+              >
+                <span className="flex items-center gap-2 text-sm font-medium">
+                  <ScrollText size={16} className="shrink-0 text-accent" />
+                  {t("规则命中率")}
+                </span>
+                <span className="min-w-0 flex-1 text-xs text-text-muted">
+                  {t("基于 {n} 次 GUI 扫描的本地累计统计", { n: formatCount(stats?.totalScans ?? 0) })}
+                </span>
+                <span className="flex items-center gap-1 text-xs text-text-secondary">
+                  {t("查看详情")}
+                  <ChevronRight size={14} className="text-text-muted" aria-hidden="true" />
+                </span>
+              </button>
             </div>
+          )}
+
+          {/* 筛选栏滚动到顶后固定：sticky 依赖滚动容器，外层 section 不能用 overflow-hidden 裁剪 */}
+          <section className="card rounded-xl border border-border [&>*:last-child]:rounded-b-xl">
+            {!customPageOpen && (
+              <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-3 rounded-t-xl border-b border-border bg-surface px-4 py-2.5">
+                <UnderlineTabs
+                  label={t("规则来源")}
+                  value={tab}
+                  onChange={(key) => setTab(key as RuleTab)}
+                  items={[
+                    { key: "all", label: `${t("全部")} ${rules?.length ?? 0}` },
+                    { key: "builtin", label: `${t("内置")} ${builtinCount}` },
+                    { key: "pack", label: `${t("远程包")} ${packCount}` },
+                  ]}
+                />
+                <div className="flex flex-wrap items-center gap-2">
+                  <Select
+                    value={category}
+                    onChange={setCategory}
+                    options={[
+                      { value: "all", label: t("全部分类") },
+                      ...categories.map((c) => ({ value: c, label: c })),
+                    ]}
+                    label={t("按分类筛选")}
+                  />
+                  <TextField
+                    value={query}
+                    onChange={setQuery}
+                    label={t("搜索规则")}
+                    placeholder={t("名称 / ID / 分类")}
+                    className="w-48"
+                  />
+                </div>
+              </div>
+            )}
 
             {error && <div className="px-4 py-3 text-xs text-destructive">{t("加载失败")}：{error}</div>}
             {!error && rules === null && <div className="px-4 py-8 text-center text-xs text-text-muted">{t("加载中…")}</div>}
             {!error && rules !== null && paged.length === 0 && (
-              <div className="px-4 py-10 text-center text-sm text-text-muted">{t("没有匹配的规则")}</div>
+              customPageOpen && customCount === 0 ? (
+                <ToolEmptyState
+                  kind="tool"
+                  title={t("还没有自定义规则")}
+                  description={t("为常用缓存目录添加一条规则，之后即可在扫描中重复使用。")}
+                  action={
+                    <Button
+                      variant="primary"
+                      icon={Plus}
+                      onClick={() => { setCreateDraft(emptyCustomRuleDraft); setCreateOpen(true); }}
+                    >
+                      {t("新增规则")}
+                    </Button>
+                  }
+                />
+              ) : (
+                <div className="px-4 py-10 text-center text-sm text-text-muted">{t("没有匹配的规则")}</div>
+              )
             )}
 
             {paged.map((r) => {
@@ -435,13 +612,34 @@ export function RuleStoreView() {
               >
                 {t("清单地址")}
               </Button>
+              {storeStatus?.custom && (
+                <Button
+                  size="sm"
+                  icon={RotateCcw}
+                  onClick={() => {
+                    void (async () => {
+                      await useSettingsStore.getState().update("ruleStoreURL", "");
+                      showToast(t("已恢复官方规则商店"));
+                      await loadRemote(true);
+                    })();
+                  }}
+                >
+                  {t("恢复官方源")}
+                </Button>
+              )}
               <Button size="sm" icon={Upload} onClick={() => void importPack()}>{t("导入本地包")}</Button>
               <Button size="sm" icon={RefreshCw} onClick={() => void loadRemote(true)}>{t("刷新")}</Button>
             </div>
           </div>
-          {!settings.ruleStoreURL && (
+          {storeStatus?.off ? (
             <p className="border-b border-border bg-surface-2/40 px-4 py-2.5 text-xs text-text-muted">
-              {t("未设置规则清单地址，当前显示本地缓存或内置清单。点击右上角「清单地址」可快速设置。")}
+              {t("远程商店已关闭，当前只使用内置规则与本地导入的规则包。在「清单地址」中清空即可恢复官方源。")}
+            </p>
+          ) : (
+            <p className="border-b border-border bg-surface-2/40 px-4 py-2.5 text-xs text-text-muted">
+              {storeStatus?.custom ? t("当前使用自定义清单地址：") : t("官方规则商店：")}
+              <span className="break-all font-mono text-2xs">{storeStatus?.url || "…"}</span>
+              {storeStatus?.signatureEnforced ? ` · ${t("清单签名校验已开启")}` : ""}
             </p>
           )}
           {remoteError && <div className="px-4 py-3 text-xs text-destructive">{t("加载失败")}：{remoteError}</div>}
@@ -453,26 +651,17 @@ export function RuleStoreView() {
               kind="tool"
               title={t("暂无远程规则包")}
               description={
-                settings.ruleStoreURL
-                  ? t("清单里还没有规则包，可刷新重试，或先导入本地规则包。")
-                  : t("未设置规则清单地址，设置后可拉取远程规则包；也可以先导入本地规则包。")
+                storeStatus?.off
+                  ? t("远程商店已关闭。导入本地规则包，或在「清单地址」中设置一个地址再刷新。")
+                  : t("清单里还没有规则包，可刷新重试，或先导入本地规则包。")
               }
               action={
-                <>
-                  {!settings.ruleStoreURL && (
-                    <Button
-                      variant="primary"
-                      icon={Link2}
-                      onClick={() => { setStoreUrlDraft(settings.ruleStoreURL); setStoreUrlOpen(true); }}
-                    >
-                      {t("设置清单地址")}
-                    </Button>
-                  )}
-                  <Button variant={!settings.ruleStoreURL ? "secondary" : "primary"} icon={RefreshCw} onClick={() => void loadRemote(true)}>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <Button variant="primary" icon={RefreshCw} onClick={() => void loadRemote(true)}>
                     {t("刷新")}
                   </Button>
                   <Button variant="secondary" icon={Upload} onClick={() => void importPack()}>{t("导入本地包")}</Button>
-                </>
+                </div>
               }
             />
           )}
@@ -487,6 +676,13 @@ export function RuleStoreView() {
                 <span className="flex flex-wrap items-center gap-2">
                   <span className="truncate text-sm font-medium">{p.name}</span>
                   <code className="shrink-0 rounded bg-surface-2 px-1.5 py-0.5 font-mono text-2xs text-text-muted">v{p.version}</code>
+                  {p.verified ? (
+                    <span className="inline-flex shrink-0 items-center gap-1 rounded bg-accent-soft px-1.5 py-0.5 text-2xs text-accent">
+                      <BadgeCheck size={11} aria-hidden="true" />{t("官方")}
+                    </span>
+                  ) : (
+                    <span className="shrink-0 rounded bg-surface-2 px-1.5 py-0.5 text-2xs text-text-muted">{t("第三方")}</span>
+                  )}
                   {p.installed && (
                     <span className="shrink-0 rounded bg-accent-soft px-1.5 py-0.5 text-2xs text-accent">
                       {p.enabled ? t("已安装") : t("已停用")}
@@ -494,6 +690,14 @@ export function RuleStoreView() {
                   )}
                   {p.updateAvailable && (
                     <span className="shrink-0 rounded bg-surface-2 px-1.5 py-0.5 text-2xs text-accent">{t("有更新")}</span>
+                  )}
+                  {p.revoked && (
+                    <span className="shrink-0 rounded bg-surface-2 px-1.5 py-0.5 text-2xs text-destructive">{t("已撤回")}</span>
+                  )}
+                  {p.blocked && (
+                    <span className="shrink-0 rounded bg-surface-2 px-1.5 py-0.5 text-2xs text-text-muted" title={p.blocked}>
+                      {t("不可安装")}
+                    </span>
                   )}
                 </span>
                 <span className="mt-1 block truncate text-xs text-text-secondary">{p.description}</span>
@@ -506,6 +710,92 @@ export function RuleStoreView() {
           ))}
         </section>
       )}
+
+      <Modal
+        open={createOpen}
+        onClose={() => { if (!createBusy) setCreateOpen(false); }}
+        label={t("新增自定义规则")}
+        width={560}
+        dismissible={!createBusy}
+      >
+        <div className="space-y-4">
+          <div>
+            <h2 className="text-sm font-semibold">{t("新增自定义规则")}</h2>
+            <p className="mt-1 text-xs text-text-muted">
+              {t("为个人目录创建清理规则，仅在本机生效。")}
+            </p>
+          </div>
+
+          <label className="block">
+            <span className="mb-1 block text-2xs text-text-muted">{t("名称")}</span>
+            <TextField
+              value={createDraft.name}
+              onChange={(v) => setCreateDraft({ ...createDraft, name: v })}
+              label={t("名称")}
+              className="w-full"
+            />
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-2xs text-text-muted">{t("简介")}</span>
+            <TextField
+              value={createDraft.impact}
+              onChange={(v) => setCreateDraft({ ...createDraft, impact: v })}
+              label={t("简介")}
+              className="w-full"
+            />
+          </label>
+          <div className="flex gap-3">
+            <label className="min-w-0 flex-1">
+              <span className="mb-1 block text-2xs text-text-muted">{t("分类")}</span>
+              <TextField
+                value={createDraft.category}
+                onChange={(v) => setCreateDraft({ ...createDraft, category: v })}
+                label={t("分类")}
+                className="w-full"
+              />
+            </label>
+            <label className="min-w-0 flex-1">
+              <span className="mb-1 block text-2xs text-text-muted">{t("风险")}</span>
+              <Select
+                value={createDraft.risk}
+                onChange={(v) => setCreateDraft({ ...createDraft, risk: v })}
+                options={riskOptions}
+                label={t("风险")}
+              />
+            </label>
+          </div>
+          <label className="block">
+            <span className="mb-1 block text-2xs text-text-muted">{t("清理方式")}</span>
+            <Select
+              value={createDraft.mode}
+              onChange={(v) => setCreateDraft({ ...createDraft, mode: v })}
+              options={[
+                { value: "contents", label: t("清空内容（保留目录）") },
+                { value: "whole", label: t("删除整个目录") },
+                { value: "glob", label: t("通配符匹配") },
+              ]}
+              label={t("清理方式")}
+            />
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-2xs text-text-muted">{t("路径（每行一条）")}</span>
+            <textarea
+              aria-label={t("路径（每行一条）")}
+              value={createDraft.paths}
+              onChange={(e) => setCreateDraft({ ...createDraft, paths: e.target.value })}
+              rows={5}
+              placeholder={"~/Library/Caches/Example"}
+              className="focus-ring interactive w-full resize-y rounded-lg border border-border bg-surface px-3 py-2 font-mono text-2xs text-text shadow-sm"
+            />
+          </label>
+          <div className="flex justify-end gap-2">
+            <Button size="sm" disabled={createBusy} onClick={() => setCreateOpen(false)}>{t("取消")}</Button>
+            <Button size="sm" variant="primary" icon={Save} spinning={createBusy} disabled={createBusy} onClick={() => void saveCustomRule()}>
+              {t("保存")}
+            </Button>
+          </div>
+        </div>
+      </Modal>
 
       <Modal
         open={statsOpen}
@@ -556,8 +846,15 @@ export function RuleStoreView() {
             className="w-full"
           />
           <p className="text-xs text-text-muted">
-            {t("填入 registry.json 的 http(s) 地址；留空时使用本地缓存或内置空清单。")}
+            {t("填入 registry.json 的地址（必须是 HTTPS，本机地址除外）；留空使用官方源，填 off 关闭远程商店。")}
           </p>
+          <button
+            type="button"
+            className="focus-ring text-2xs text-accent hover:underline"
+            onClick={() => setStoreUrlDraft(storeStatus?.defaultUrl || "")}
+          >
+            {t("填入官方地址")}
+          </button>
           <div className="flex justify-end gap-2">
             <Button size="sm" onClick={() => setStoreUrlOpen(false)}>{t("取消")}</Button>
             <Button
@@ -565,10 +862,13 @@ export function RuleStoreView() {
               variant="primary"
               icon={Save}
               onClick={() => {
-                useSettingsStore.getState().update("ruleStoreURL", storeUrlDraft.trim());
-                setStoreUrlOpen(false);
-                showToast(t("规则清单地址已保存"));
-                void loadRemote(true);
+                // 先确认设置写入完成再刷新，否则后端会读到旧地址。
+                void (async () => {
+                  await useSettingsStore.getState().update("ruleStoreURL", storeUrlDraft.trim());
+                  setStoreUrlOpen(false);
+                  showToast(t("规则清单地址已保存"));
+                  await loadRemote(true);
+                })();
               }}
             >
               {t("保存")}
@@ -580,7 +880,11 @@ export function RuleStoreView() {
       <Drawer
         open={detail !== null}
         onClose={() => { setDetailId(null); setEditing(false); }}
-        title={t("规则详情")}
+        title={
+          detail ? (
+            <BreadcrumbBack parent={t("nav.rulestore")} current={detail.name} onBack={() => { setDetailId(null); setEditing(false); }} size={12} />
+          ) : t("规则详情")
+        }
       >        {detail && (
           <div className="space-y-5">
             <div>
@@ -734,7 +1038,11 @@ export function RuleStoreView() {
       <Drawer
         open={remoteDetail !== null}
         onClose={() => setRemoteDetail(null)}
-        title={t("规则包详情")}
+        title={
+          remoteDetail ? (
+            <BreadcrumbBack parent={t("nav.rulestore")} current={remoteDetail.name} onBack={() => setRemoteDetail(null)} size={12} />
+          ) : t("规则包详情")
+        }
       >
         {remoteDetail && (
           <div className="space-y-5">
@@ -750,11 +1058,34 @@ export function RuleStoreView() {
             <dl className="space-y-2 text-xs">
               <div className="flex justify-between gap-3"><dt className="text-text-muted">ID</dt><dd className="break-all text-right font-mono text-text-secondary">{remoteDetail.id}</dd></div>
               <div className="flex justify-between gap-3"><dt className="text-text-muted">{t("作者")}</dt><dd className="text-text-secondary">{remoteDetail.author || "—"}</dd></div>
+              <div className="flex justify-between gap-3"><dt className="text-text-muted">{t("来源")}</dt><dd className="text-text-secondary">{remoteDetail.verified ? t("CachePal 官方") : t("第三方")}</dd></div>
               <div className="flex justify-between gap-3"><dt className="text-text-muted">{t("规则数量")}</dt><dd className="text-text-secondary">{remoteDetail.ruleCount}</dd></div>
+              {remoteDetail.platforms && (
+                <div className="flex justify-between gap-3"><dt className="text-text-muted">{t("适用系统")}</dt><dd className="text-text-secondary">{remoteDetail.platforms.join(" / ")}</dd></div>
+              )}
               <div className="flex justify-between gap-3"><dt className="text-text-muted">{t("本机状态")}</dt><dd className="text-text-secondary">
                 {remoteDetail.installed ? `${t("已安装")} v${remoteDetail.installedVersion}${remoteDetail.enabled ? "" : ` · ${t("已停用")}`}` : t("未安装")}
+                {remoteDetail.revoked ? ` · ${t("商店已撤回")}` : ""}
               </dd></div>
             </dl>
+            {remoteDetail.tags && remoteDetail.tags.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {remoteDetail.tags.map((tag) => (
+                  <span key={tag} className="rounded bg-surface-2 px-1.5 py-0.5 text-2xs text-text-muted">#{tag}</span>
+                ))}
+              </div>
+            )}
+            {remoteDetail.blocked && (
+              <p className="flex items-start gap-2 rounded-lg bg-surface-2 px-3 py-2 text-xs text-destructive">
+                <ShieldAlert size={13} className="mt-0.5 shrink-0" aria-hidden="true" />
+                {remoteDetail.blocked}
+              </p>
+            )}
+            {remoteDetail.warnings && remoteDetail.warnings.length > 0 && (
+              <ul className="space-y-1 rounded-lg bg-surface-2 px-3 py-2 text-xs text-text-secondary">
+                {remoteDetail.warnings.map((w) => <li key={w}>· {w}</li>)}
+              </ul>
+            )}
             <p className="rounded-lg bg-surface-2 px-3 py-2 text-xs text-text-secondary">
               {t("远程规则只含路径与引导，禁止自动执行命令；覆盖内置规则需先在设置中开启「允许修改内置规则」。")}
             </p>
@@ -773,8 +1104,8 @@ export function RuleStoreView() {
                   variant="primary"
                   icon={Download}
                   spinning={remoteBusy === remoteDetail.id}
-                  disabled={!!remoteBusy}
-                  onClick={() => void runPackAction(remoteDetail.id, () => downloadRulePack(remoteDetail.id), remoteDetail.installed ? "规则包已更新" : "规则包已安装")}
+                  disabled={!!remoteBusy || !!remoteDetail.blocked}
+                  onClick={() => void openPackPreview(remoteDetail)}
                 >
                   {remoteDetail.installed ? t("更新") : t("安装")}
                 </Button>
@@ -783,6 +1114,85 @@ export function RuleStoreView() {
           </div>
         )}
       </Drawer>
+
+      <Modal
+        open={preview !== null}
+        onClose={() => setPreview(null)}
+        label={t("确认安装规则包")}
+        width={620}
+      >
+        {preview && (
+          <div className="space-y-4">
+            <div>
+              <h2 className="text-sm font-semibold">
+                {preview.pack.installed ? t("更新") : t("安装")} {preview.manifest.name}
+                <span className="ml-2 font-mono text-2xs font-normal text-text-muted">v{preview.manifest.version}</span>
+              </h2>
+              <p className="mt-1 text-xs text-text-muted">
+                {t("下面是该规则包在本机会命中的目录与占用，确认后才会写入。")}
+              </p>
+            </div>
+            <div className="grid grid-cols-3 gap-2 text-center">
+              <div className="rounded-lg bg-surface-2 px-2 py-2">
+                <div className="text-sm font-semibold">{preview.rules.length}</div>
+                <div className="text-2xs text-text-muted">{t("条规则")}</div>
+              </div>
+              <div className="rounded-lg bg-surface-2 px-2 py-2">
+                <div className="text-sm font-semibold">{formatBytes(preview.totalBytes)}</div>
+                <div className="text-2xs text-text-muted">{t("本机占用")}</div>
+              </div>
+              <div className="rounded-lg bg-surface-2 px-2 py-2">
+                <div className="text-sm font-semibold">{preview.wouldEnable ? t("安装后启用") : t("安装后停用")}</div>
+                <div className="text-2xs text-text-muted">{preview.verified ? t("官方来源") : t("第三方来源")}</div>
+              </div>
+            </div>
+            <div className="max-h-64 space-y-2 overflow-y-auto pr-1">
+              {preview.rules.map((r) => (
+                <div key={r.id} className="rounded-lg border border-border px-3 py-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-medium">{r.name}</span>
+                    <code className="rounded bg-surface-2 px-1 py-0.5 font-mono text-2xs text-text-muted">{r.risk}</code>
+                    <span className="ml-auto text-2xs text-text-muted">{formatBytes(r.measuredBytes)}</span>
+                  </div>
+                  {r.targets && r.targets.length > 0 && (
+                    <ul className="mt-1 space-y-0.5">
+                      {r.targets.map((target) => (
+                        <li key={target} className="break-all font-mono text-2xs text-text-secondary">{target}</li>
+                      ))}
+                    </ul>
+                  )}
+                  {r.discover && (
+                    <p className="mt-1 text-2xs text-text-muted">{t("按标记文件在目录下查找，安装后随扫描定位。")}</p>
+                  )}
+                  {!r.discover && (!r.targets || r.targets.length === 0) && (
+                    <p className="mt-1 text-2xs text-text-muted">{t("本机暂无对应目录，装后不占空间。")}</p>
+                  )}
+                </div>
+              ))}
+            </div>
+            {preview.unknownPaths.length > 0 && (
+              <div className="rounded-lg bg-surface-2 px-3 py-2 text-2xs text-text-secondary">
+                <div className="mb-1 text-text-muted">{t("以下路径不会被测量（安装后仍受安全策略拦截）：")}</div>
+                {preview.unknownPaths.map((u) => <div key={u} className="break-all">· {u}</div>)}
+              </div>
+            )}
+            {preview.conflicts.length > 0 && (
+              <p className="text-2xs text-text-muted">
+                {t("有 {n} 条规则与已有规则同 ID（{ids}）。默认不会覆盖内置规则，开启「允许修改内置规则」后才会生效。", {
+                  n: preview.conflicts.length,
+                  ids: preview.conflicts.join(", "),
+                })}
+              </p>
+            )}
+            <div className="flex justify-end gap-2 border-t border-border pt-3">
+              <Button size="sm" onClick={() => setPreview(null)}>{t("取消")}</Button>
+              <Button size="sm" variant="primary" icon={Download} onClick={() => void confirmInstall()}>
+                {preview.pack.installed ? t("确认更新") : t("确认安装")}
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
 
       <Modal
         open={uninstallConfirm !== null}

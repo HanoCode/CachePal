@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { AlertTriangle, Copy } from "lucide-react";
+import { AlertTriangle, Copy, Plus, Settings2 } from "lucide-react";
 import { Button } from "@/components/Button";
 import { useT } from "@/lib/i18n";
 import { copyText } from "@/lib/clipboard";
@@ -13,7 +13,10 @@ import type { ScanCoverage, ScanSkippedItem } from "@/services/types";
 const REASON_META: Record<ScanSkippedItem["reason"], { label: string; hint: string }> = {
   permissionDenied: { label: "权限不足", hint: "需要完全磁盘访问或目录读权限" },
   readErrors: { label: "读取失败", hint: "路径不存在、被占用或 I/O 错误" },
-  excluded: { label: "安全策略排除", hint: "受保护文件，不计入可回收空间" },
+  excluded: {
+    label: "安全策略排除",
+    hint: "受保护文件，不计入可回收空间；可在 设置 → 安全 追加到可清理路径白名单",
+  },
 };
 
 const REASON_ORDER: ScanSkippedItem["reason"][] = [
@@ -31,7 +34,11 @@ function countOf(coverage: ScanCoverage, reason: ScanSkippedItem["reason"]): num
   return counts[reason];
 }
 
-export function ScanCoverageNotice({ coverage }: { coverage: ScanCoverage }) {
+export function ScanCoverageNotice({ coverage, onOpenSettings, onAppendPaths }: {
+  coverage: ScanCoverage;
+  onOpenSettings?: () => void;
+  onAppendPaths?: (paths: string[]) => void;
+}) {
   const t = useT();
   const [open, setOpen] = useState(false);
 
@@ -42,6 +49,7 @@ export function ScanCoverageNotice({ coverage }: { coverage: ScanCoverage }) {
     count: countOf(coverage, reason),
     items: coverage.items.filter((it) => it.reason === reason),
   })).filter((g) => g.count > 0);
+  const excludedPaths = groups.find((g) => g.reason === "excluded")?.items.map((it) => it.path) ?? [];
 
   const copyAll = () => {
     const lines = groups.flatMap((g) => [
@@ -99,9 +107,26 @@ export function ScanCoverageNotice({ coverage }: { coverage: ScanCoverage }) {
               {t("路径较多，仅列出前")} {coverage.items.length} {t("条；计数为完整值。")}
             </p>
           )}
-          <Button variant="secondary" size="sm" icon={Copy} onClick={copyAll}>
-            {t("复制全部路径")}
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            {excludedPaths.length > 0 && onAppendPaths && (
+              <Button
+                variant="primary"
+                size="sm"
+                icon={Plus}
+                onClick={() => onAppendPaths(excludedPaths)}
+              >
+                {t("一键追加到可清理白名单")}
+              </Button>
+            )}
+            {onOpenSettings && (
+              <Button variant="secondary" size="sm" icon={Settings2} onClick={onOpenSettings}>
+                {t("前往设置")}
+              </Button>
+            )}
+            <Button variant="ghost" size="sm" icon={Copy} onClick={copyAll}>
+              {t("复制全部路径")}
+            </Button>
+          </div>
         </div>
       )}
     </div>

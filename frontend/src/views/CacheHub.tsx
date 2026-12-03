@@ -15,6 +15,7 @@ import { EmptyState } from "@/components/EmptyState";
 import { HubScanningState } from "@/components/HubScanningState";
 import { useT } from "@/lib/i18n";
 import { FdaNotice } from "@/components/FdaNotice";
+import { Hint } from "@/components/Hint";
 
 /** 排序方式。 */
 type SortKey = "size" | "name" | "regen";
@@ -343,14 +344,14 @@ export function CacheHub({
                   const risk = s.items?.[0]?.risk;
                   const dim = risk === "unknown" || risk === "measure_only";
                   return (
-                    <div key={s.id} className={dim ? "opacity-60" : undefined} title={vendorLabel(s.vendor)}>
+                    <Hint content={vendorLabel(s.vendor)}><div key={s.id} className={dim ? "opacity-60" : undefined}>
                       <SourceCard
                         source={s}
                         state={sourceCheckState(s, selected)}
                         onToggle={() => toggleSource(s)}
                         onOpen={() => onOpenSource(s.id)}
                       />
-                    </div>
+                    </div></Hint>
                   );
                 })}
               </div>

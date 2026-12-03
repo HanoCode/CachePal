@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { LucideIcon } from "lucide-react";
 import {
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
   Copy,
@@ -15,8 +16,11 @@ import {
   Sparkles,
   Thermometer,
   Wifi,
+  X,
+  XCircle,
 } from "lucide-react";
 import { Button } from "@/components/Button";
+import { Drawer } from "@/components/Drawer";
 import { useSystemStatus } from "@/components/SystemStatusPanel";
 import { useScanStore } from "@/stores/scanStore";
 import { useT } from "@/lib/i18n";
@@ -24,6 +28,7 @@ import { formatBytes, formatScanTime } from "@/lib/format";
 import { copyText as copyToClipboard } from "@/lib/clipboard";
 import { fetchHistory, fetchOverview, fetchProcesses, type ProcessInfo } from "@/services/api";
 import type { CleanRecord, OverviewDisk, OverviewSnapshot } from "@/services/types";
+import { Hint } from "@/components/Hint";
 
 const RECORD_RANGES = [7, 30, 90] as const;
 type RecordRange = (typeof RECORD_RANGES)[number];
@@ -212,9 +217,6 @@ export function SystemOverview({
         <HardwareCard overview={overview} model={info?.model} osName={osName} />
       </section>
 
-      {/* 最忙进程：复用进程服务，仅展示前五名；sysmaintProcess 关闭时显示引导 */}
-      <BusiestProcesses />
-
       {/* 空间清理 + 磁盘空间 */}
       <section className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
         <CleanupCard
@@ -303,6 +305,9 @@ export function SystemOverview({
           </div>
         </section>
       </section>
+
+      {/* 最忙进程：复用进程服务，仅展示前五名；sysmaintProcess 关闭时显示引导 */}
+      <BusiestProcesses />
 
       {/* 清理记录 */}
       <RecordsCard onOpenScan={onOpenScan} onOpenHistory={onOpenHistory} />
@@ -596,11 +601,79 @@ function RecordsCard({
   );
 }
 
-/** 最忙进程卡：按 CPU 降序取前五，只读；进程模块关闭时不伪造数据。 */
+/** 从启动命令推断来源，给抽屉里的白话说明用；不修改进程本身。 */
+function processOrigin(command: string, t: ReturnType<typeof useT>): string {
+  const cmd = command.trim();
+  if (!cmd) return t("无法读取启动命令，来源未知");
+  const exe = cmd.split(/\s+/)[0]?.replace(/^["']|["']$/g, "") ?? "";
+  if (/\.app\/Contents\/MacOS\//.test(exe)) {
+    const app = exe.match(/\/([^/]+\.app)\/Contents\/MacOS\//)?.[1]?.replace(/\.app$/, "");
+    return t("来自已安装应用「{app}」", { app: app || t("未知应用") });
+  }
+  if (/^\/(System|usr|bin|sbin)\//.test(exe)) return t("macOS 系统自带组件");
+  if (/^\/(Users|home)\//.test(exe)) return t("位于用户目录的程序");
+  return t("从 {path} 启动", { path: exe });
+}
+
+interface ProcessFlag {
+  ok: boolean;
+  reason: string;
+}
+
+/** 缓存清理看 guard（agent 运行时否决依赖它的缓存）；结束权限对齐服务端 KillUser。 */
+function processFlags(
+  p: ProcessInfo,
+  current: string,
+  t: ReturnType<typeof useT>,
+): { cache: ProcessFlag; terminate: ProcessFlag } {
+  const cache: ProcessFlag = p.agentId
+    ? {
+        ok: false,
+        reason: t("{agent} 正在运行，依赖它的缓存被安全守卫拦截；结束该进程后才可清理。", {
+          agent: p.agent || p.name,
+        }),
+      }
+    : { ok: true, reason: t("未发现该进程触发缓存清理守卫。") };
+
+  let terminate: ProcessFlag;
+  if (!current) {
+    terminate = { ok: false, reason: t("无法确认当前用户，服务端不会结束进程。") };
+  } else if (!p.user) {
+    terminate = { ok: false, reason: t("无法确认进程属主，服务端不会结束进程。") };
+  } else if (p.user !== current) {
+    terminate = {
+      ok: false,
+      reason: t("该进程属于 {user}，只能结束当前用户自己的进程。", { user: p.user }),
+    };
+  } else if (p.agentId) {
+    terminate = { ok: true, reason: t("属于当前用户；AI agent 进程需二次确认，避免中断会话。") };
+  } else {
+    terminate = { ok: true, reason: t("属于当前用户，可直接结束。") };
+  }
+
+  return { cache, terminate };
+}
+
+function FlagBadge({ label, flag }: { label: string; flag: ProcessFlag }) {
+  return (
+    <Hint content={flag.reason}><span
+      className={`inline-flex h-[var(--control-h-sm)] shrink-0 items-center gap-1 rounded-full px-2 text-2xs font-medium ${
+        flag.ok ? "bg-regenerable-soft text-regenerable" : "bg-destructive-soft text-destructive"
+      }`}
+    >
+      {flag.ok ? <Check size={10} /> : <X size={10} />}
+      {label}
+    </span></Hint>
+  );
+}
+
+/** 最忙进程卡：按 CPU 降序取前五，只读；点击行弹出详情抽屉。 */
 function BusiestProcesses() {
   const t = useT();
   const [items, setItems] = useState<ProcessInfo[]>([]);
+  const [current, setCurrent] = useState("");
   const [denied, setDenied] = useState(false);
+  const [detail, setDetail] = useState<ProcessInfo | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -609,6 +682,7 @@ function BusiestProcesses() {
         const next = await fetchProcesses(1, 5, "");
         if (!alive) return;
         setDenied(next.denied);
+        setCurrent(next.current);
         setItems(next.items.slice(0, 5));
       } catch {
         if (alive) setItems([]);
@@ -622,26 +696,116 @@ function BusiestProcesses() {
     };
   }, []);
 
+  const detailFlags = detail ? processFlags(detail, current, t) : null;
+
   return (
-    <section className="card mt-4 min-w-0 rounded-xl border border-border p-5">
-      <div className="text-lg font-medium">{t("最忙进程")}</div>
-      {denied ? (
-        <p className="mt-3 text-sm text-text-secondary">
-          {t("进程模块未开启。可在设置 → 系统维护中开启后在「进程」页查看完整列表。")}
-        </p>
-      ) : items.length > 0 ? (
-        <ul className="mt-3 divide-y divide-border">
-          {items.map((p) => (
-            <li key={p.pid} className="flex items-center justify-between gap-3 py-2 text-sm">
-              <span className="min-w-0 truncate font-medium">{p.name}</span>
-              <span className="tabular shrink-0 text-text-secondary">{p.cpu.toFixed(1)}%</span>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className="mt-3 text-sm text-text-muted">{t("暂无进程数据")}</p>
-      )}
-    </section>
+    <>
+      <section className="card mt-4 min-w-0 rounded-xl border border-border p-5">
+        <div className="text-lg font-medium">{t("最忙进程")}</div>
+        {denied ? (
+          <p className="mt-3 text-sm text-text-secondary">
+            {t("进程模块未开启。可在设置 → 系统维护中开启后在「进程」页查看完整列表。")}
+          </p>
+        ) : items.length > 0 ? (
+          <ul className="mt-3 divide-y divide-border">
+            {items.map((p) => {
+              const flags = processFlags(p, current, t);
+              return (
+                <li key={p.pid}>
+                  <button
+                    type="button"
+                    onClick={() => setDetail(p)}
+                    className="focus-ring interactive flex w-full items-center justify-between gap-3 rounded-lg py-2 text-left text-sm hover:bg-surface-2/60"
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      {p.iconDataUrl ? (
+                        <img src={p.iconDataUrl} alt="" className="size-6 shrink-0 rounded-md" />
+                      ) : (
+                        <span className="grid size-6 shrink-0 place-items-center rounded-md bg-surface-2 text-2xs">{p.name.slice(0, 1).toUpperCase()}</span>
+                      )}
+                      <span className="min-w-0 truncate font-medium">{p.name}</span>
+                      <FlagBadge label={t("缓存")} flag={flags.cache} />
+                      <FlagBadge label={t("结束")} flag={flags.terminate} />
+                    </span>
+                    <span className="tabular shrink-0 text-text-secondary">{p.cpu.toFixed(1)}%</span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          <p className="mt-3 text-sm text-text-muted">{t("暂无进程数据")}</p>
+        )}
+      </section>
+
+      <Drawer open={detail !== null} onClose={() => setDetail(null)} title={t("进程详情")}>
+        {detail && (
+          <div className="space-y-5">
+            <div className="flex items-center gap-3">
+              {detail.iconDataUrl ? (
+                <img src={detail.iconDataUrl} alt="" className="size-12 rounded-xl" />
+              ) : (
+                <span className="grid size-12 place-items-center rounded-xl bg-surface-2 text-lg">{detail.name.slice(0, 1).toUpperCase()}</span>
+              )}
+              <div className="min-w-0">
+                <div className="truncate font-semibold">{detail.appName || detail.name}</div>
+                <div className="text-xs text-text-muted">PID {detail.pid}{detail.agent ? ` · ${detail.agent}` : ""}</div>
+              </div>
+            </div>
+
+            <div className="rounded-lg bg-surface-2 px-3 py-3 text-sm leading-relaxed text-text-secondary">
+              {t("{app} 正在运行。{origin}。由 {user} 启动，当前占用 CPU {cpu}%、内存 {mem}。", {
+                app: detail.appName || detail.name,
+                origin: processOrigin(detail.command, t),
+                user: detail.user || t("未知用户"),
+                cpu: detail.cpu.toFixed(1),
+                mem: formatBytes(detail.rssBytes),
+              })}
+            </div>
+
+            {detailFlags && (
+              <div className="space-y-2">
+                <div className="text-xs text-text-muted">{t("清理与操作")}</div>
+                {([
+                  [t("缓存清理"), detailFlags.cache],
+                  [t("进程结束"), detailFlags.terminate],
+                ] as const).map(([label, flag]) => (
+                  <div key={label} className="flex items-start gap-2 rounded-lg border border-border px-3 py-2.5">
+                    <span className={`mt-0.5 shrink-0 ${flag.ok ? "text-regenerable" : "text-destructive"}`}>
+                      {flag.ok ? <CheckCircle2 size={15} /> : <XCircle size={15} />}
+                    </span>
+                    <div className="min-w-0">
+                      <div className="text-sm font-medium">
+                        {label} · {flag.ok ? t("可") : t("不可")}
+                      </div>
+                      <div className="mt-0.5 text-xs leading-relaxed text-text-muted">{flag.reason}</div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <dl className="grid grid-cols-[88px_1fr] gap-y-2.5 text-sm">
+              <dt className="text-text-muted">{t("进程名")}</dt>
+              <dd className="min-w-0 truncate">{detail.name}</dd>
+              <dt className="text-text-muted">{t("父进程")}</dt>
+              <dd className="font-mono">{detail.ppid > 0 ? detail.ppid : "—"}</dd>
+              <dt className="text-text-muted">{t("监听端口")}</dt>
+              <dd className="font-mono text-xs">{detail.ports?.length ? detail.ports.map((port) => `:${port}`).join("、") : "—"}</dd>
+              <dt className="text-text-muted">{t("启动时间")}</dt>
+              <dd>{detail.startTime || "—"}</dd>
+              <dt className="text-text-muted">{t("运行用户")}</dt>
+              <dd>{detail.user || "—"}</dd>
+            </dl>
+
+            <div>
+              <div className="text-xs text-text-muted">{t("启动命令")}</div>
+              <pre className="mt-1.5 max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-surface-2 p-3 font-mono text-xs">{detail.command || "—"}</pre>
+            </div>
+          </div>
+        )}
+      </Drawer>
+    </>
   );
 }
 

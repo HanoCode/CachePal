@@ -10,6 +10,7 @@ import {
 import type { LucideIcon } from "lucide-react";
 import type { ItemKind, Regenerability } from "@/services/types";
 import { t } from "@/lib/i18n";
+import { Hint } from "@/components/Hint";
 
 /** Pill shell: fixed height (--control-h-sm), uniform type, rounded capsule. */
 function Pill({
@@ -30,13 +31,12 @@ function Pill({
     neutral: "bg-surface-2 text-text-secondary border border-border",
   };
   return (
-    <span
-      title={title}
+    <Hint content={title}><span
       className={`inline-flex h-[var(--control-h-sm)] items-center gap-1 rounded-full px-2 text-2xs font-medium whitespace-nowrap ${tones[tone]}`}
     >
       {Icon && <Icon size={10} />}
       {children}
-    </span>
+    </span></Hint>
   );
 }
 

@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Check, ChevronDown, FolderPlus, HardDrive, ScanSearch, X, type LucideIcon } from "lucide-react";
+import { Hint } from "@/components/Hint";
 
 /** 扫描模式：范围不同，但都走完整遍历管线（对齐 mangodisk 的扫描范围语义）。 */
 export type FileScanMode = "standard" | "volumes" | "custom";
@@ -362,7 +363,7 @@ export function ScanLocationPicker({
             {roots.map((root) => (
               <div key={root} className="flex items-center gap-2 rounded-md px-2 py-1.5 hover:bg-surface-2">
                 <HardDrive size={14} className="shrink-0 text-text-muted" />
-                <span className="min-w-0 flex-1 truncate font-mono text-2xs text-text" title={root}>{root}</span>
+                <Hint content={root}><span className="min-w-0 flex-1 truncate font-mono text-2xs text-text">{root}</span></Hint>
                 <button
                   type="button"
                   aria-label={t("移除")}
