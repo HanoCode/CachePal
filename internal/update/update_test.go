@@ -1,3 +1,8 @@
+//go:build dev
+
+// 这些测试用 CACHEPAL_UPDATE_FEED 把更新源指向 httptest，只有 dev 构建才允许
+// 覆盖更新源（正式构建固定使用编译期常量）。CI 里请用 `go test -tags dev`。
+
 package update
 
 import (

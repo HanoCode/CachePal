@@ -153,14 +153,8 @@ func Save(rep *Report) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	// 规则命中率含本地活跃度信息：0600 + 0700 目录。
+	return state.WritePrivate(path, raw)
 }
 
 func recalculate(rep *Report) {

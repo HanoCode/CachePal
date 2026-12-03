@@ -6,7 +6,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -17,6 +16,8 @@ import (
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
+
+	"github.com/HanoCode/CachePal/internal/core/executil"
 )
 
 const (
@@ -316,7 +317,7 @@ func Delete(reqs []DeleteRequest) DeleteResult {
 	result.BackupReg = backupFile
 
 	for _, req := range reqs {
-		out, err := exec.Command("reg", "delete", req.RegRoot+`\`+req.RegSubpath, "/f").CombinedOutput()
+		out, err := executil.Run(context.Background(), 30*time.Second, "reg", "delete", req.RegRoot+`\`+req.RegSubpath, "/f")
 		if err != nil {
 			result.FailedCount++
 			result.Details = append(result.Details, DeleteDetail{
@@ -374,7 +375,7 @@ func exportBackup(keys []string, dir string) (string, error) {
 		}
 		tmpName := tmp.Name()
 		tmp.Close()
-		out, err := exec.Command("reg", "export", key, tmpName, "/y").CombinedOutput()
+		out, err := executil.Run(context.Background(), 30*time.Second, "reg", "export", key, tmpName, "/y")
 		if err != nil {
 			os.Remove(tmpName)
 			return "", fmt.Errorf("导出 %s 失败: %s: %w", key, strings.TrimSpace(string(out)), err)

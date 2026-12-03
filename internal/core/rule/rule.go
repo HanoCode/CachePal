@@ -82,6 +82,40 @@ func (r Risk) AllowsCommand() bool {
 // SelectedDefault on Candidate) when regeneration is expensive.
 func (r Risk) DefaultSelected() bool { return r == RiskSafe }
 
+// Rank 返回风险等级的「保护强度」，数值越大越不可随意删除。
+//
+// 用于跨来源合并规则时的单调性判定（见 MergeInto）：自定义规则或远程规则包
+// 可以改写内置规则，但绝不能把内置风险「降级」——否则一份外来 TOML 就能把
+// sensitive 的会话历史改成 safe，让 MCP/CLI 在无二次确认的情况下删除它。
+//
+// 顺序依据：protected 永不删除 > sensitive（会话历史、本地模型）> regret >
+// measure_only > confirm > safe。measure_only 排在 confirm 之前：它有独立的
+// 二次确认弹窗，不该被普通 confirm 覆盖而丢掉那次确认。
+func (r Risk) Rank() int {
+	switch r {
+	case RiskProtected:
+		return 6
+	case RiskSensitive:
+		return 5
+	case RiskRegret:
+		return 4
+	case RiskMeasureOnly:
+		return 3
+	case RiskConfirm:
+		return 2
+	case RiskUnknown:
+		// unknown 不可选，保护强度高于所有可清理等级，但低于 protected：
+		// 它表示「看起来是 AI 相关但没命中规则」，仍是可解释项。
+		return 1
+	default:
+		// safe 与任何未知取值都视为最低保护强度。
+		return 0
+	}
+}
+
+// weakerThan 报告 r 是否比 other 更宽松（保护强度更低）。
+func (r Risk) weakerThan(other Risk) bool { return r.Rank() < other.Rank() }
+
 // Kind describes what a piece of data IS, independent of which agent it
 // belongs to. It drives UI grouping, the tag system, and per-kind safety rules
 // (e.g. a credential is protected no matter which agent owns it).

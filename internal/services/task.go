@@ -79,6 +79,10 @@ type TaskService struct {
 	scanCancel context.CancelFunc
 	// scanRunMu 保证同一时刻只有一次扫描，避免旧结果覆盖新计划。
 	scanRunMu sync.Mutex
+	// protocolScanMu 保护最后一次 cachepal://scan 触发的时间，用于冷却期：
+	// 协议链接来自任意网页，不能被连点或脚本变成扫描洪泛。
+	protocolScanMu   sync.Mutex
+	lastProtocolScan time.Time
 }
 
 var _ interface {
@@ -114,6 +118,27 @@ func (t *TaskService) settings() *Settings {
 	return &st
 }
 
+// adaptiveScanConfig 把 core/scan 的自适应决策转成扫描器参数。
+// 这里不重写任何领域逻辑：系统负载、历史与偏好都由 core 推导，
+// services 只负责把设置翻译成 core 的输入形状。
+// 返回 nil 表示「沿用扫描器默认值」。
+//
+// 注意：当前配置层不驱动 DirIndex —— TaskService 的扫描尚未接入目录缓存，
+// 因此 DirIndexEnabled 恒为 false，core 会据此不承诺缓存加速。
+func (t *TaskService) adaptiveScanConfig(st *Settings) *scan.AdaptiveConfig {
+	gen := scan.NewConfigGenerator()
+	gen.DirIndexEnabled = false
+	if st != nil {
+		// 用户显式要求保留最近 N 天缓存时，视为偏向准确性：宁可慢也不复用旧结果。
+		gen.UserPreferences.PreferAccuracy = st.KeepRecentDays > 0
+		gen.UserPreferences.PreferSpeed = st.KeepRecentDays <= 0
+		// 性能门禁开启说明用户在意后台资源占用，按内存敏感处理。
+		gen.UserPreferences.MemorySensitive = st.PerfGate
+	}
+	cfg := gen.GenerateConfig(scan.ScanTypeProject, nil, nil)
+	return &cfg
+}
+
 // loadRegistry 加载内置规则，再合并已启用的远程规则包与 customRulesDir 下的 *.toml。
 // 目录不存在或为空时只用内置规则；解析失败的文件记为错误事件但不中断。
 // 远程包与自定义规则只有在 allowBuiltinRuleEdit 开启时才能覆盖同 ID 内置规则。
@@ -128,7 +153,7 @@ func (t *TaskService) loadRegistry() (*rule.Registry, error) {
 		for _, w := range warnings {
 			t.emit(EventError, w)
 		}
-		mergeRegistryWithOverride(reg, packs, allowOverride)
+		t.mergeWithWarnings(reg, packs, allowOverride)
 	}
 	if st == nil || st.CustomRulesDir == "" {
 		return filterOptInRules(reg, st), nil
@@ -150,7 +175,7 @@ func (t *TaskService) loadRegistry() (*rule.Registry, error) {
 			t.emit(EventError, trText(langOf(st), "err.customRule", e.Name(), err))
 			continue
 		}
-		mergeRegistryWithOverride(reg, partial, allowOverride)
+		t.mergeWithWarnings(reg, partial, allowOverride)
 	}
 	return filterOptInRules(reg, st), nil
 }
@@ -171,34 +196,25 @@ func filterOptInRules(reg *rule.Registry, st *Settings) *rule.Registry {
 	return reg
 }
 
+// mergeWithWarnings 合并规则来源，并把被安全规则拒绝的降级尝试展示给用户。
+// 降级（例如自定义规则把内置 sensitive 改成 safe）不会生效，只产生一条错误事件，
+// 让用户知道自己的覆盖为什么没起作用，而不是静默忽略。
+func (t *TaskService) mergeWithWarnings(dst, src *rule.Registry, allowOverride bool) {
+	for _, w := range rule.MergeInto(dst, src, rule.MergeOptions{AllowOverride: allowOverride}) {
+		t.emit(EventError, w.Msg)
+	}
+}
+
 // mergeRegistry 把 src 的规则与保护路径并入 dst（按 ID 去重，内置规则优先）。
 func mergeRegistry(dst, src *rule.Registry) {
-	mergeRegistryWithOverride(dst, src, false)
+	rule.MergeInto(dst, src, rule.MergeOptions{})
 }
 
 // mergeRegistryWithOverride 在 allowOverride 时允许同 ID 的自定义规则替换内置规则。
 // 关闭时保持原有语义：内置优先，自定义同 ID 被忽略。保护路径始终合并。
+// 风险等级单调性由 rule.MergeInto 强制执行：覆盖可以更保守，不能更宽松。
 func mergeRegistryWithOverride(dst, src *rule.Registry, allowOverride bool) {
-	pos := make(map[string]int, len(dst.Rules))
-	for i, r := range dst.Rules {
-		pos[r.ID] = i
-	}
-	for _, r := range src.Rules {
-		if i, ok := pos[r.ID]; ok {
-			if allowOverride {
-				dst.Rules[i] = r
-			}
-			continue
-		}
-		pos[r.ID] = len(dst.Rules)
-		dst.Rules = append(dst.Rules, r)
-	}
-	for _, p := range src.Protected {
-		dst.Protected = append(dst.Protected, p)
-	}
-	for _, p := range src.ProtectedPaths {
-		dst.ProtectedPaths = append(dst.ProtectedPaths, p)
-	}
+	rule.MergeInto(dst, src, rule.MergeOptions{AllowOverride: allowOverride})
 }
 
 // newPolicy builds the safety policy from the builtin registry's protected
@@ -380,10 +396,36 @@ func (t *TaskService) CancelScan() bool {
 // scanner runs rules 8-at-a-time; done/total is an atomic counter), then
 // returns the dashboard summary.
 func (t *TaskService) Scan() (SummaryDTO, error) {
+	return t.scan(false)
+}
+
+// ScanFromProtocol 执行由 cachepal://scan 链接触发的扫描。
+//
+// 协议链接来自任意网页，可以被反复点击或脚本批量触发。扫描本身只读，但全盘
+// 遍历会占满 CPU 与磁盘 IO，因此这条入口额外加一个冷却期：与上一次协议触发
+// 的扫描间隔小于 protocolScanCooldown 时直接返回取消结果，只刷新窗口。
+// GUI 按钮、托盘与自动扫描走 Scan()，不受冷却影响。
+func (t *TaskService) ScanFromProtocol() (SummaryDTO, error) {
+	return t.scan(true)
+}
+
+// protocolScanCooldown 是协议触发扫描的最小间隔。
+const protocolScanCooldown = 60 * time.Second
+
+func (t *TaskService) scan(fromProtocol bool) (SummaryDTO, error) {
 	if !t.scanRunMu.TryLock() {
 		return SummaryDTO{Cancelled: true}, nil
 	}
 	defer t.scanRunMu.Unlock()
+	if fromProtocol {
+		t.protocolScanMu.Lock()
+		last := t.lastProtocolScan
+		t.lastProtocolScan = timeNow()
+		t.protocolScanMu.Unlock()
+		if !last.IsZero() && timeNow().Sub(last) < protocolScanCooldown {
+			return SummaryDTO{Cancelled: true}, nil
+		}
+	}
 	// Per-run context so CancelScan can abort this run only (not the app ctx).
 	base := t.ctx
 	if base == nil {
@@ -430,6 +472,11 @@ func (t *TaskService) Scan() (SummaryDTO, error) {
 		t.updateScanProgress(run, p.Done, p.Total)
 		t.emit(EventScanProgress, ScanProgressDTO{Current: p.Current, Done: p.Done, Total: p.Total, FilesChecked: p.FilesChecked, BytesScanned: p.BytesScanned})
 	})
+	// 自适应参数（core/scan.ConfigGenerator）：按系统负载、历史耗时与用户偏好
+	// 推导本次扫描的资源档位。services 只做参数透传，领域决策留在 core。
+	if cfg := t.adaptiveScanConfig(t.settings()); cfg != nil {
+		scanner = scanner.WithWorkerLimit(cfg.WorkerCount)
+	}
 	// keepRecentDays：最近 N 天内使用过的缓存不推荐清理（0 = 不过滤）。
 	// minItemMB / maxItemMB：候选大小筛选（0 = 不限）。
 	if st := t.settings(); st != nil {

@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/HanoCode/CachePal/internal/core/executil"
 )
 
 // commandTimeout 是单条 git 命令的上限。仓库损坏或网络文件系统上
@@ -73,8 +75,11 @@ func (i *Inspector) Inspect(dir string) State {
 func Inspect(dir string) State {
 	top, err := runGit(dir, "rev-parse", "--show-toplevel")
 	if err != nil {
-		if errors.Is(err, exec.ErrNotFound) {
-			return State{IdleDays: -1, Err: "git not found in PATH"}
+		// 找不到 git（系统目录里没有）时按「不可判定」处理，上层据此拒绝
+		// 静默清理；错误文案不再声称读的是 PATH。
+		var pathErr *exec.Error
+		if errors.Is(err, exec.ErrNotFound) || errors.As(err, &pathErr) {
+			return State{IdleDays: -1, Err: "git not found in system directories"}
 		}
 		// 不是仓库，或目录不存在：两者都归为「不是仓库」，但目录不存在要报错。
 		if _, statErr := os.Stat(dir); statErr != nil {
@@ -163,7 +168,12 @@ func runGit(dir string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	defer cancel()
 	full := append([]string{"-C", dir, "--no-pager"}, args...)
-	cmd := exec.CommandContext(ctx, "git", full...)
+	// 固定系统目录解析 git：不读 PATH，避免用户可写目录里的同名程序被选中。
+	cmd, cancelCmd, err := executil.Command(ctx, commandTimeout, "git", full...)
+	if err != nil {
+		return "", err
+	}
+	defer cancelCmd()
 	// 不取 index 锁、不弹凭据、不读用户全局 hooks。
 	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0")
 	cmd.Dir = dir

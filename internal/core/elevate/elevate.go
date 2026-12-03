@@ -9,6 +9,7 @@ package elevate
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 )
@@ -26,6 +27,39 @@ type Result struct {
 	OK     bool
 	Output string
 	Error  string
+}
+
+// absoluteTrustedDirs 是提权执行时唯一允许的 argv[0] 所在目录。
+// 原因是 LookPath 语义：exec.Command("apt-get") 会按 PATH 查找，而 PATH 可能
+// 含用户可写目录；pkexec 会把该可执行文件以 root 身份运行。因此提权前先
+// 把 argv[0] 归一成系统目录里的绝对路径，找不到就直接拒绝。
+var absoluteTrustedDirs = []string{"/usr/bin", "/bin", "/usr/sbin", "/sbin"}
+
+// resolveTrusted 返回 argv[0] 在系统目录中的绝对路径。
+func resolveTrusted(name string) (string, bool) {
+	for _, dir := range absoluteTrustedDirs {
+		p := filepath.Join(dir, name)
+		if fi, err := os.Stat(p); err == nil && !fi.IsDir() && fi.Mode().Perm()&0o111 != 0 {
+			return p, true
+		}
+	}
+	return "", false
+}
+
+// Normalize 把 argv[0] 替换为系统目录中的绝对路径（不修改入参）。
+// 调用方应使用返回值执行，这样即使 PATH 被污染，提权运行的仍是系统程序。
+func Normalize(argv []string) ([]string, error) {
+	if err := Validate(argv); err != nil {
+		return nil, err
+	}
+	p, ok := resolveTrusted(filepath.Base(argv[0]))
+	if !ok {
+		return nil, fmt.Errorf("提权命令 %s 不在系统目录中，拒绝以管理员身份运行", argv[0])
+	}
+	out := make([]string, len(argv))
+	copy(out, argv)
+	out[0] = p
+	return out, nil
 }
 
 // Validate 检查 argv 是否可提权执行。

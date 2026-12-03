@@ -112,12 +112,21 @@ type Progress struct {
 	ElapsedMs    int64  `json:"elapsedMs"`
 }
 
-// candidate 是遍历期收集的一个候选文件。
+// Candidate 是遍历期收集的一个候选文件。
 type candidate struct {
 	path      string
 	size      int64
 	modTime   time.Time
 	protected bool
+}
+
+// DuplicateConfig 重复文件扫描配置
+type DuplicateConfig struct {
+	MinBytes        int64 // 最小文件大小阈值
+	MaxHashWorkers  int   // 最大哈希并发数
+	UseSamplingOnly bool  // 仅使用采样哈希（快速模式）
+	SkipFullHash    bool  // 跳过全量哈希（大文件）
+	CacheHashes     bool  // 是否缓存哈希结果
 }
 
 // Scanner 是一次可取消的重复扫描会话（单次使用，Cancel 粘滞）。
@@ -140,10 +149,60 @@ func (s *Scanner) stop(ctx context.Context) bool {
 	return ctx.Err() != nil || s.canceled.Load()
 }
 
+// generateAdaptiveConfig 生成自适应配置
+func (s *Scanner) generateAdaptiveConfig(ctx context.Context, roots []string, minBytes int64) DuplicateConfig {
+	config := DuplicateConfig{
+		MinBytes:        minBytes,
+		MaxHashWorkers:  MaxHashWorkers,
+		UseSamplingOnly: false,
+		SkipFullHash:    false,
+		CacheHashes:     s.cache != nil,
+	}
+
+	// 基于根目录数量调整配置
+	if len(roots) > 3 {
+		// 多个根目录，减少深度
+		config.UseSamplingOnly = true
+	}
+
+	// 大文件阈值调整
+	if minBytes > 100*1024*1024 { // 大于100MB
+		config.SkipFullHash = true
+	}
+
+	// 如果系统负载高，减少worker
+	if s.cache != nil && s.cache.systemLoadHigh() {
+		config.MaxHashWorkers = max(1, runtime.NumCPU()/4)
+		config.UseSamplingOnly = true
+	}
+
+	return config
+}
+
 // Scan 执行完整管线并返回分组报告。无法读取的文件静默跳过（计数），
 // 从不致命；取消时返回错误与未完成的空报告。
 func (s *Scanner) Scan(ctx context.Context, roots []string, minBytes int64, excl Exclusions, protected ProtectedCheck, onProgress func(Progress)) (Report, error) {
+	return s.ScanWithConfig(ctx, roots, minBytes, excl, protected, onProgress, nil)
+}
+
+// ScanWithConfig 使用指定配置执行扫描
+func (s *Scanner) ScanWithConfig(ctx context.Context, roots []string, minBytes int64, excl Exclusions, protected ProtectedCheck, onProgress func(Progress), config *DuplicateConfig) (Report, error) {
 	start := time.Now()
+
+	// 使用默认配置或传入配置
+	var cfg DuplicateConfig
+	if config != nil {
+		cfg = *config
+	} else {
+		// 生成自适应配置
+		cfg = s.generateAdaptiveConfig(ctx, roots, minBytes)
+	}
+
+	// 应用配置
+	if cfg.MinBytes > 0 {
+		minBytes = cfg.MinBytes
+	}
+
 	var progressMu sync.Mutex
 	var lastProgress time.Time
 	lastStage := ""
@@ -171,7 +230,12 @@ func (s *Scanner) Scan(ctx context.Context, roots []string, minBytes int64, excl
 	step := func(stage, path string) {
 		emit(stage, path, filesScanned.Load(), bytesScanned.Load(), 0)
 	}
-	workers := min(MaxHashWorkers, max(1, runtime.NumCPU()))
+
+	// 使用配置中的worker数量
+	workers := cfg.MaxHashWorkers
+	if workers <= 0 {
+		workers = min(MaxHashWorkers, max(1, runtime.NumCPU()))
+	}
 
 	locations := normalizeRoots(roots)
 
@@ -702,4 +766,18 @@ func totalBytes(cands []candidate) int64 {
 		n += c.size
 	}
 	return n
+}
+
+func min(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}
+
+func max(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
 }

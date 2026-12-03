@@ -27,7 +27,7 @@ import { PageShell } from "@/components/PageShell";
 import { formatBytes } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { layoutHierarchical, type HierarchicalTreemapTile, type RemainderSelection } from "@/lib/diskanalysis/treemap";
-import { useDiskAnalysisStore, subscribeDiskEvents } from "@/stores/diskAnalysisStore";
+import { useDiskAnalysisStore } from "@/stores/diskAnalysisStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useToastStore } from "@/stores/toastStore";
 import {
@@ -49,6 +49,17 @@ const RENDER_BATCH = 200;
 
 // treemap 配色：围绕品牌暖琥珀的低饱和阶梯（禁彩虹、禁红——DESIGN §8）。
 const TILE_TINTS = ["18%", "12%", "8%", "5%", "3%"];
+
+/**
+ * 把百分比坐标吸附到设备像素并夹在画布内（移植自 mangodisk）。
+ * 相邻块共用边不会因浮点误差产生缝隙，最外侧色块也不会越界被裁切。
+ */
+function pixelCoordinate(value: number, limit: number, origin: number): number {
+  if (value <= 0) return 0;
+  if (value >= limit) return limit;
+  const ratio = typeof window === "undefined" ? 1 : window.devicePixelRatio || 1;
+  return Math.max(0, Math.min(limit, Math.round((origin + value) * ratio + 1e-7) / ratio - origin));
+}
 
 /** 把绝对路径按分隔符拆成 {name, path} 面包屑段。 */
 function crumbsOf(root: string, current: string): { name: string; path: string }[] {
@@ -74,7 +85,7 @@ function crumbsOf(root: string, current: string): { name: string; path: string }
 export function DiskAnalysisView() {
   const t = useT();
   const showToast = useToastStore((s) => s.show);
-  const store = useDiskAnalysisStore(useShallow((s) => ({ canGoBack: s.canGoBack, canGoForward: s.canGoForward, deleteEntries: s.deleteEntries, drillDown: s.drillDown, error: s.error, goBack: s.goBack, goForward: s.goForward, goHome: s.goHome, lastDeleteTaskId: s.lastDeleteTaskId, loadSnapshots: s.loadSnapshots, navigate: s.navigate, phase: s.phase, result: s.result, root: s.root, scope: s.scope, setScope: s.setScope, setTab: s.setTab, startScan: s.startScan, tab: s.tab, undoDelete: s.undoDelete })));
+  const store = useDiskAnalysisStore(useShallow((s) => ({ canGoBack: s.canGoBack, canGoForward: s.canGoForward, deleteEntries: s.deleteEntries, drillDown: s.drillDown, drillDownQuick: s.drillDownQuick, error: s.error, goBack: s.goBack, goForward: s.goForward, goHome: s.goHome, lastDeleteTaskId: s.lastDeleteTaskId, loadSnapshots: s.loadSnapshots, navigate: s.navigate, phase: s.phase, result: s.result, root: s.root, scope: s.scope, setScope: s.setScope, setTab: s.setTab, startScan: s.startScan, tab: s.tab, undoDelete: s.undoDelete })));
   const settingsDiskEnabled = useSettingsStore((s) => s.settings.sysmaintDisk === true);
 
   const [volumes, setVolumes] = useState<DiskVolume[]>([]);
@@ -142,8 +153,7 @@ export function DiskAnalysisView() {
     };
   }, [scopeOpen]);
 
-  // 订阅后端扫描事件（一次）。
-  useEffect(() => subscribeDiskEvents(), []);
+  // 扫描事件订阅在 App 层常驻：切菜单后本视图卸载，进度与结果仍需继续更新。
 
   // 范围选择数据源：卷 + 标准文件夹 + 最近分析。
   useEffect(() => {
@@ -256,6 +266,24 @@ export function DiskAnalysisView() {
       if (err) showToast(err, "error");
     },
     [showToast],
+  );
+
+  // 快速下钻提示：为 true 表示当前视图来自系统索引，只覆盖已索引文件。
+  const [quickHint, setQuickHint] = useState(false);
+
+  /**
+   * 下钻统一入口。默认走快速路径（只展开直接子项），索引不可用时
+   * store 会自动回退完整逐层测量；随后用一个明确提示告知用户
+   * 「这是快速结果，可能不完整」，不把估计当事实。
+   */
+  const drill = useCallback(
+    async (path: string) => {
+      setRemainder(null);
+      setRenderCount(RENDER_BATCH);
+      const quick = await store.drillDownQuick(path);
+      setQuickHint(quick);
+    },
+    [store],
   );
 
   // ── 开关兜底（侧栏入口本身已随 sysmaintDisk 隐藏）──────────────────────────
@@ -457,22 +485,10 @@ export function DiskAnalysisView() {
                 </span>
               ))}
             </nav>
-            <div className="flex shrink-0 items-center gap-1" role="group" aria-label={t("图表层数")}>
-              {[2, 3, 4, 5, 6].map((d) => (
-                <button
-                  key={d}
-                  type="button"
-                  onClick={() => setDepth(d)}
-                  className={`focus-ring interactive rounded px-2 py-0.5 text-xs tabular ${depth === d ? "bg-accent-soft font-medium text-accent" : "text-text-secondary hover:bg-surface-2"}`}
-                >
-                  {d}
-                </button>
-              ))}
-            </div>
           </div>
 
-          {/* 双栏：左条目列表 + 右 treemap。 */}
-          <div className="grid min-h-0 flex-1 grid-cols-[minmax(340px,2fr)_minmax(280px,3fr)] gap-3">
+          {/* 双栏：左条目列表 + 右 treemap。比例对齐 mangodisk（列表 32%，图表占余量）。 */}
+          <div className="grid min-h-0 flex-1 grid-cols-[minmax(300px,32%)_minmax(0,1fr)] gap-3">
             <section className="flex min-h-0 flex-col overflow-hidden rounded-xl border border-border bg-surface" aria-label={t("条目列表")}>
               <header className="flex items-center gap-2 border-b border-border px-3 py-2 text-xs text-text-muted">
                 <span className="flex-1">{t("名称")}</span>
@@ -487,7 +503,7 @@ export function DiskAnalysisView() {
                     key={e.path}
                     entry={e}
                     total={result.totalBytes}
-                    onOpen={() => (e.isDir ? void store.drillDown(e.path) : void reveal(e.path))}
+                    onOpen={() => (e.isDir ? void drill(e.path) : void reveal(e.path))}
                     onReveal={() => void reveal(e.path)}
                     onTrash={() => setConfirmTrash(e)}
                   />
@@ -516,14 +532,47 @@ export function DiskAnalysisView() {
               </div>
             </section>
 
-            <section ref={treemapRef} className="relative min-h-0 overflow-hidden rounded-xl border border-border bg-surface" aria-label={t("空间分布图")}>
-              {tiles.length === 0 && <div className="flex h-full items-center justify-center text-sm text-text-muted">{t("暂无可显示的数据")}</div>}
-              {tiles.map((tile) => (
-                <TreemapTileView key={tile.key} tile={tile} onDrill={(p) => void store.drillDown(p)} onRemainder={(sel) => void openRemainder(sel)} />
-              ))}
+            <section className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border border-border bg-surface" aria-label={t("空间分布图")}>
+              {/* 摘要栏：对齐 mangodisk visual pane，把量级放在图表上方而非广告位。 */}
+              <header className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-3 py-2">
+                <div className="flex min-w-0 items-baseline gap-2 text-xs text-text-secondary">
+                  <strong className="truncate text-sm font-semibold tabular text-text">{formatBytes(result.totalBytes)}</strong>
+                  <span className="truncate">{t("磁盘占用")}</span>
+                  <span className="hidden text-text-muted sm:inline">·</span>
+                  <span className="hidden truncate text-text-muted sm:inline">
+                    {result.entries.filter((e) => e.isDir).length} {t("个目录")}
+                  </span>
+                </div>
+                <div className="flex shrink-0 items-center gap-1" role="group" aria-label={t("图表层数")}>
+                  <span className="mr-1 hidden text-2xs text-text-muted sm:inline">{t("层数")}</span>
+                  {[2, 3, 4, 5, 6].map((d) => (
+                    <button
+                      key={d}
+                      type="button"
+                      onClick={() => setDepth(d)}
+                      className={`focus-ring interactive rounded px-2 py-0.5 text-xs tabular ${depth === d ? "bg-accent-soft font-medium text-accent" : "text-text-secondary hover:bg-surface-2"}`}
+                      aria-label={`${d} ${t("层")}`}
+                    >
+                      {d}
+                    </button>
+                  ))}
+                </div>
+              </header>
+              {/* 画布：ResizeObserver 量的是这里，tile 百分比以此为准，避免 header 高度挤占导致越界。 */}
+              <div ref={treemapRef} className="relative min-h-0 flex-1 overflow-hidden bg-surface">
+                {tiles.length === 0 && <div className="flex h-full items-center justify-center text-sm text-text-muted">{t("暂无可显示的数据")}</div>}
+                {tiles.map((tile) => (
+                  <TreemapTileView key={tile.key} tile={tile} viewport={viewport} onDrill={(p) => void drill(p)} onRemainder={(sel) => void openRemainder(sel)} />
+                ))}
+              </div>
             </section>
           </div>
 
+          {quickHint && (
+            <p className="text-xs text-redownload">
+              {t("快速结果：只统计系统索引已收录的文件，未索引的位置可能偏小。需要精确大小时请用「重新扫描」。")}
+            </p>
+          )}
           {result.coverage.permissionDenied + result.coverage.readErrors + result.coverage.linkOrMount > 0 && (
             <p className="text-xs text-text-muted">
               {t("部分内容未能扫描：拒绝访问 {a}，读取失败 {b}，链接或挂载点 {c}", {
@@ -568,7 +617,7 @@ export function DiskAnalysisView() {
                 total={result?.totalBytes ?? 0}
                 onOpen={() => {
                   setRemainder(null);
-                  if (e.isDir) void store.drillDown(e.path);
+                  if (e.isDir) void drill(e.path);
                   else void reveal(e.path);
                 }}
                 onReveal={() => void reveal(e.path)}
@@ -621,6 +670,14 @@ function ScanOverlay({ onCancel }: { onCancel: () => void }) {
   const t = useT();
   const progress = useDiskAnalysisStore((s) => s.progress);
   const seconds = Math.max(1, Math.round((progress?.elapsedMs ?? 0) / 1000));
+
+  // 速度只由后端真实字段算出。全盘扫描在遍历完之前无法知道总条目数，
+  // 因此这里不显示「预计剩余时间」——编出来的数字只会误导用户。
+  const scanSpeed = useMemo(() => {
+    if (!progress || !progress.filesScanned) return null;
+    return Math.round(progress.filesScanned / seconds);
+  }, [progress, seconds]);
+  
   return (
     <div className="absolute inset-0 z-20 flex items-center justify-center bg-surface/80 backdrop-blur-sm">
       <div className="flex w-full max-w-xl flex-col items-center gap-5 px-8 text-center">
@@ -637,7 +694,7 @@ function ScanOverlay({ onCancel }: { onCancel: () => void }) {
         <div className="h-1 w-full overflow-hidden rounded-full bg-surface-2">
           <div className="h-full w-1/3 animate-pulse rounded-full bg-accent" />
         </div>
-        <dl className="flex items-center gap-6 text-sm">
+        <dl className="flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-sm">
           <div className="flex items-center gap-1.5">
             <dt className="text-text-secondary">{t("已检查文件")}</dt>
             <dd className="font-semibold tabular">{(progress?.filesScanned ?? 0).toLocaleString()}</dd>
@@ -650,6 +707,12 @@ function ScanOverlay({ onCancel }: { onCancel: () => void }) {
             <dt className="text-text-secondary">{t("已用时间")}</dt>
             <dd className="font-semibold tabular">{seconds} {t("秒")}</dd>
           </div>
+          {scanSpeed && (
+            <div className="flex items-center gap-1.5">
+              <dt className="text-text-secondary">{t("速度")}</dt>
+              <dd className="font-semibold tabular">{scanSpeed.toLocaleString()} {t("文件/秒")}</dd>
+            </div>
+          )}
         </dl>
         <p className="text-xs text-text-muted">{t("扫描只读取文件信息，取消不会删除或修改任何内容")}</p>
         <Button variant="secondary" onClick={onCancel}>
@@ -884,10 +947,12 @@ function EntryRow({
 
 function TreemapTileView({
   tile,
+  viewport,
   onDrill,
   onRemainder,
 }: {
   tile: HierarchicalTreemapTile;
+  viewport: { width: number; height: number };
   onDrill: (path: string) => void;
   onRemainder: (sel: RemainderSelection) => void;
 }) {
@@ -899,17 +964,32 @@ function TreemapTileView({
     if (isRemainder && tile.remainder) onRemainder(tile.remainder);
     else if (tile.entry?.path) onDrill(tile.entry.path);
   };
+
+  // 像素边界夹取：相邻块共享边、最外块贴合画布，不会被 overflow 裁掉文字边缘。
+  const left = pixelCoordinate((tile.left / 100) * viewport.width, viewport.width, 0);
+  const right = pixelCoordinate(((tile.left + tile.width) / 100) * viewport.width, viewport.width, 0);
+  const top = pixelCoordinate((tile.top / 100) * viewport.height, viewport.height, 0);
+  const bottom = pixelCoordinate(((tile.top + tile.height) / 100) * viewport.height, viewport.height, 0);
+  const boxWidth = Math.max(0, right - left);
+  const boxHeight = Math.max(0, bottom - top);
+
+  // 标签分级：小色块不堆文字，的信息交给 hover 提示（对齐 mangodisk 的 compact/tiny/unlabeled）。
+  const compact = boxWidth < 160 || boxHeight < 88;
+  const tiny = boxWidth < 72 || boxHeight < 52;
+  const unlabeled = boxWidth < 40 || boxHeight < 28;
+  const hideMetrics = compact && (boxWidth < 48 || boxHeight < 56);
+
   return (
     <Hint content={`${tile.entry?.name ?? t("其他")} · ${formatBytes(tile.bytes)}${tile.entryCount != null ? ` · ${tile.entryCount}` : ""}`}><button
       type="button"
       onClick={onClick}
       disabled={!clickable}
-      className="focus-ring interactive absolute overflow-hidden rounded-md border border-surface text-left"
+      className={`focus-ring interactive treemap-tile absolute overflow-hidden border text-left ${compact ? "treemap-tile-compact" : ""} ${tiny ? "treemap-tile-tiny" : ""} ${unlabeled ? "treemap-tile-unlabeled" : ""}`}
       style={{
-        left: `${tile.left}%`,
-        top: `${tile.top}%`,
-        width: `${tile.width}%`,
-        height: `${tile.height}%`,
+        left: `${left}px`,
+        top: `${top}px`,
+        width: `${boxWidth}px`,
+        height: `${boxHeight}px`,
         background: `color-mix(in srgb, var(--accent) ${tint}, var(--surface))`,
         zIndex: tile.depth,
       }}
@@ -921,10 +1001,10 @@ function TreemapTileView({
           <span className="ml-auto shrink-0 text-2xs tabular opacity-70">{formatBytes(tile.bytes)}</span>
         </span>
       )}
-      {tile.headerHeight === 0 && (
-        <span className="flex h-full flex-col justify-end p-1.5">
-          <span className="truncate text-xs font-medium">{isRemainder ? t("其他") : tile.entry?.name}</span>
-          <span className="truncate text-2xs tabular opacity-70">{formatBytes(tile.bytes)}</span>
+      {tile.headerHeight === 0 && !unlabeled && (
+        <span className={`flex h-full flex-col justify-end ${tiny ? "p-1" : "p-1.5"}`}>
+          <span className={`truncate font-medium ${tiny ? "text-2xs" : "text-xs"}`}>{isRemainder ? t("其他") : tile.entry?.name}</span>
+          {!hideMetrics && <span className="truncate text-2xs tabular opacity-70">{formatBytes(tile.bytes)}</span>}
         </span>
       )}
     </button></Hint>

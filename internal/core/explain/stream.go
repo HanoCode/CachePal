@@ -260,6 +260,10 @@ func (c *Client) ExplainStream(ctx context.Context, m Meta, onDelta func(Delta))
 		req.Header.Set(name, expandHeaderValue(h.Value, time.Now(), requestUUID()))
 	}
 
+	// 统一端点校验：公网 http 会把 API Key 明文发出去，必须在发请求前拒绝。
+	if err := ValidateEndpoint(c.Endpoint); err != nil {
+		return Explanation{}, Usage{}, Result{Status: StatusConnection, Err: "AI 端点不安全：" + err.Error()}
+	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {

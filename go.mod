@@ -1,11 +1,13 @@
 module github.com/HanoCode/CachePal
 
-go 1.25.0
+go 1.26.0
+
+toolchain go1.27.4
 
 require (
 	github.com/pelletier/go-toml/v2 v2.2.4
 	github.com/wailsapp/wails/v3 v3.0.0-beta.27
-	golang.org/x/sys v0.46.0
+	golang.org/x/sys v0.50.0
 )
 
 require github.com/ebitengine/purego v0.11.1

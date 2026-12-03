@@ -23,6 +23,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/HanoCode/CachePal/internal/core/executil"
 	"github.com/HanoCode/CachePal/internal/core/identity"
 	"github.com/HanoCode/CachePal/internal/core/sysmaint/uninstall"
 )
@@ -509,16 +510,13 @@ func auFindTool(name string) string {
 	if name == "" || filepath.Base(name) != name {
 		return ""
 	}
-	for _, dir := range []string{"/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"} {
-		path := filepath.Join(dir, name)
-		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0 {
-			return path
-		}
+	// 只在固定系统目录中查找，不回退到 PATH：brew / mas / open 等工具会被
+	// 用户直接触发执行或升级应用，不能允许同名程序劫持。
+	path, err := executil.Lookup(name)
+	if err != nil {
+		return ""
 	}
-	if path, err := exec.LookPath(name); err == nil {
-		return path
-	}
-	return ""
+	return path
 }
 
 func auRunTool(ctx context.Context, tool string, args []string, timeout time.Duration) (string, error) {
@@ -550,7 +548,7 @@ func auInstalledCasks(ctx context.Context) []auBrewCask {
 }
 
 func auStoreRegion() string {
-	out, err := exec.Command("/usr/bin/defaults", "read", "-g", "AppleLocale").Output()
+	out, err := executil.Run(context.Background(), 5*time.Second, "defaults", "read", "-g", "AppleLocale")
 	if err == nil {
 		loc := strings.TrimSpace(string(out))
 		if i := strings.IndexAny(loc, "@"); i >= 0 {
@@ -564,7 +562,7 @@ func auStoreRegion() string {
 }
 
 func auOSVersion() string {
-	out, err := exec.Command("/usr/sbin/sysctl", "-n", "kern.osproductversion").Output()
+	out, err := executil.Run(context.Background(), 5*time.Second, "sysctl", "-n", "kern.osproductversion")
 	if err != nil {
 		return ""
 	}

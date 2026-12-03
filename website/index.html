@@ -1,298 +1,273 @@
 <!DOCTYPE html>
-<html lang="zh">
+<html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>CachePal - AI 缓存清理专家</title>
-  <link rel="stylesheet" href="style.css">
+  <meta name="theme-color" content="#07080a">
+  <meta name="description" content="CachePal — 看清 AI agent、包管理器与浏览器留下的缓存。什么能安全删除、删了会发生什么，一眼就知道。支持 macOS / Windows。">
+  <title>CachePal — 看得见的缓存清理</title>
+  <link rel="icon" href="assets/cachepal-mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <header class="navbar">
-    <div class="logo">CachePal</div>
-    <nav>
-      <ul class="nav-links">
-        <li><a href="#hero">首页</a></li>
-        <li><a href="#features">功能</a></li>
-        <li><a href="#risk">风险</a></li>
-        <li><a href="#download">下载</a></li>
-        <li><a href="#about">关于</a></li>
-      </ul>
+  <div class="ambient ambient-warm" aria-hidden="true"></div>
+  <div class="ambient ambient-cool" aria-hidden="true"></div>
+
+  <header class="nav-wrap">
+    <nav class="nav" aria-label="主导航">
+      <a class="brand" href="#top" aria-label="CachePal 首页">
+        <img src="assets/cachepal-mark.svg" alt="" width="30" height="30">
+        <span>CachePal</span>
+      </a>
+      <div class="nav-links" id="navLinks">
+        <a href="#features">功能</a>
+        <a href="#story">工作流</a>
+        <a href="#tools">支持工具</a>
+        <a href="#advanced">进阶</a>
+      </div>
+      <a class="nav-cta" href="#download">下载 <span aria-hidden="true">↗</span></a>
+      <button class="nav-toggle" id="navToggle" type="button" aria-label="打开菜单" aria-expanded="false" aria-controls="navLinks">
+        <span></span><span></span>
+      </button>
     </nav>
   </header>
 
-  <section id="hero" class="hero">
-    <div class="hero-container">
-      <div class="hero-badge">AI 缓存清理专家</div>
-      <h1>让您的空间<b>三秒</b>看得清</h1>
-      <p>CachePal 扫描 AI Agent 与开发工具产生的可再生缓存，精准定位哪些可以安全清理，哪些删除会产生后果。<br>所有删除经系统回收站，一键撤销，安全无忧。</p>
-      <div class="hero-cta">
-        <a href="#download" class="btn btn-primary">立即下载</a>
-        <a href="https://github.com/bws/CachePal" class="btn btn-secondary">GitHub 项目</a>
-      </div>
-    </div>
-    <div class="hero-visual">
-      <svg viewBox="0 0 500 400" class="hero-svg">
-        <defs>
-          <linearGradient id="grad1" x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" style="stop-color:#6366f1;stop-opacity:0.9"/>
-            <stop offset="50%" style="stop-color:#8b5cf6;stop-opacity:0.7"/>
-            <stop offset="100%" style="stop-color:#a78bfa;stop-opacity:0.5"/>
-          </linearGradient>
-          <linearGradient id="grad2" x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" style="stop-color:#ec4899;stop-opacity:0.4"/>
-            <stop offset="100%" style="stop-color:#f472b6;stop-opacity:0.3"/>
-          </linearGradient>
-          <radialGradient id="grad3" cx="50%" cy="50%" r="50%">
-            <stop offset="0%" style="stop-color:#6366f1;stop-opacity:0.3"/>
-            <stop offset="100%" style="stop-color:transparent"/>
-          </radialGradient>
-          <filter id="glow">
-            <feGaussianBlur stdDeviation="8" result="coloredBlur"/>
-            <feMerge>
-              <feMergeNode in="coloredBlur"/>
-              <feMergeNode in="SourceGraphic"/>
-            </feMerge>
-          </filter>
-        </defs>
-
-        <!-- 背景光斑 -->
-        <circle cx="100" cy="100" r="300" fill="url(#grad3)"/>
-
-        <!-- 磁盘图标 - 纯CSS绘制 -->
-        <g transform="translate(250, 200)" class="disk-icon">
-          <!-- 外层圆环 -->
-          <circle cx="0" cy="0" r="85" fill="none" stroke="rgba(255,255,255,0.2)" stroke-width="1"/>
-          <!-- 中间渐变圆 -->
-          <circle cx="0" cy="0" r="60" fill="url(#grad1)"/>
-          <!-- 圆心光点 -->
-          <circle cx="0" cy="0" r="15" fill="url(#grad2)"/>
-          <!-- 扇形片 -->
-          <g>
-            <path d="M0,-55 L30,-30 L30,-20 Z" fill="rgba(255,255,255,0.1)"/>
-            <path d="M0,-55 L-30,-30 L-30,-20 Z" fill="rgba(255,255,255,0.1)"/>
-          </g>
-          <!-- 磁盘轨迹线 -->
-          <g stroke="rgba(255,255,255,0.1)" stroke-width="0.5">
-            <line x1="0" y1="-40" x2="0" y40"/>
-            <line x1="30" y1="-30" x2="30" y30"/>
-            <line x1="-30" y1="-30" x2="-30" y30"/>
-          </g>
-        </g>
-
-        <!-- 扫描光束 -->
-        <g transform="rotate(45) translate(100, -50)">
-          <line x1="0" y1="-120" x2="0" y2="120" stroke="var(--accent)" stroke-width="2" stroke-opacity="0.5">
-            <animate attributeName="stroke-opacity" values="0.3;0.5;0.3" dur="2s" repeatCount="indefinite"/>
-          </line>
-        </g>
-
-        <!-- 标签文字 -->
-        <text x="250" y="360" text-anchor="middle" fill="rgba(255,255,255,0.5)" font-size="14">扫描 · 分析 · 清理</text>
-      </svg>
-    </div>
-  </section>
-
   <main>
-    <section id="features" class="features-section">
-      <div class="section-header">
-        <span class="section-tag">核心功能</span>
-        <h2>三秒建立信任，一目了然</h2>
-        <p>直观展示空间去向，风险等级一目了然</p>
+    <section class="hero" id="top">
+      <div class="hero-visual">
+        <a class="announce" href="#download">
+          <span class="announce-tag">v0.1.0</span>
+          <span>CachePal 已发布 · 安全清理，随时可撤销</span>
+          <span aria-hidden="true">→</span>
+        </a>
+
+        <div class="hero-copy">
+          <div class="hero-eyebrow"><img src="assets/cachepal-mark.svg" alt="" width="22" height="22"><span>AI 缓存管家</span><i></i><span>看得见的清理</span></div>
+
+          <h1>把空间还给<br><em>真正重要的事</em></h1>
+          <p class="hero-sub">看清 AI agent、包管理器与浏览器留下的缓存。<br class="desktop-only">什么能安全删除、删了会发生什么，一眼就知道。</p>
+
+          <div class="hero-actions">
+            <a class="btn btn-primary" href="#download">
+              <svg class="platform-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M16.4 12.7c0-2.2 1.8-3.3 1.9-3.4-1-1.5-2.6-1.7-3.2-1.7-1.4-.1-2.7.8-3.4.8s-1.8-.8-2.9-.8c-1.5 0-2.9.9-3.6 2.2-1.6 2.7-.4 6.8 1.1 9 .7 1.1 1.6 2.3 2.7 2.2 1.1 0 1.5-.7 2.8-.7s1.7.7 2.9.7c1.2 0 2-1.1 2.7-2.2.8-1.2 1.2-2.4 1.2-2.5-.1 0-2.2-.9-2.2-3.6ZM14.2 5.9c.6-.7 1-1.7.9-2.7-.9 0-2 .6-2.6 1.3-.6.6-1.1 1.7-.9 2.6 1 .1 2-.5 2.6-1.2Z"/></svg>
+              下载 for macOS
+            </a>
+            <a class="btn btn-ghost" href="#download">
+              <svg class="platform-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5.5 10.5 4.6V11H3V5.5Zm8.5-1L21 3v8h-9.5V4.5ZM3 12h7.5v6.5L3 17.6V12Zm8.5 0H21v9l-9.5-1.4V12Z"/></svg>
+              下载 for Windows
+            </a>
+          </div>
+          <p class="hero-meta">v0.1.0 · macOS / Windows · 免费使用</p>
+        </div>
+
+        <!-- Card stack / fan stack -->
+        <div class="hero-stage" id="heroStage" aria-label="CachePal 界面预览">
+          <div class="stack" id="stack">
+          <div class="stack-card" style="--i:4"><img src="assets/shots/skills.webp" alt="技能管理" loading="lazy"></div>
+          <div class="stack-card" style="--i:3"><img src="assets/shots/rules.webp" alt="规则商店" loading="lazy"></div>
+          <div class="stack-card" style="--i:2"><img src="assets/shots/clean.webp" alt="清理页" loading="lazy"></div>
+          <div class="stack-card" style="--i:1"><img src="assets/shots/ai-tools.webp" alt="AI 工具页" loading="lazy"></div>
+          <div class="stack-card stack-front" style="--i:0"><img src="assets/shots/overview.webp" alt="CachePal 概览界面"></div>
+        </div>
+
+        <div class="orbits" aria-hidden="true">
+          <div class="orbit orbit-1" data-depth="1.4"><img src="assets/agents/claude.svg" alt=""><span>Claude</span></div>
+          <div class="orbit orbit-2" data-depth="0.9"><img src="assets/agents/codex.svg" alt=""><span>Codex</span></div>
+          <div class="orbit orbit-3" data-depth="1.2"><img src="assets/agents/cursor.svg" alt=""><span>Cursor</span></div>
+          <div class="orbit orbit-4" data-depth="0.7"><img src="assets/agents/gemini.svg" alt=""><span>Gemini</span></div>
+          <div class="orbit orbit-5" data-depth="1.5"><img src="assets/agents/workbuddy.svg" alt=""><span>WorkBuddy</span></div>
+          <div class="orbit orbit-6" data-depth="0.8"><img src="assets/agents/vscode.svg" alt=""><span>VS Code</span></div>
+          <div class="orbit orbit-7" data-depth="1.1"><img src="assets/agents/qoder.svg" alt=""><span>Qoder</span></div>
+          <div class="orbit orbit-8" data-depth="0.6"><img src="assets/agents/windsurf.svg" alt=""><span>Windsurf</span></div>
+          <div class="orbit orbit-9" data-depth="1.3"><img src="assets/agents/antigravity.svg" alt=""><span>Antigravity</span></div>
+          <div class="orbit orbit-10" data-depth="0.8"><img src="assets/agents/goose.svg" alt=""><span>Goose</span></div>
+          <div class="orbit orbit-11" data-depth="1.1"><img src="assets/agents/jcode.svg" alt=""><span>JCode</span></div>
+          <div class="orbit orbit-12" data-depth="0.7"><img src="assets/agents/codebuddy.svg" alt=""><span>CodeBuddy</span></div>
+          <div class="orbit orbit-13" data-depth="1.4"><img src="assets/agents/droid.svg" alt=""><span>Droid</span></div>
+          <div class="orbit orbit-14" data-depth="0.9"><img src="assets/agents/minimax.svg" alt=""><span>MiniMax</span></div>
+          <div class="orbit orbit-15" data-depth="1.2"><img src="assets/agents/trae.svg" alt=""><span>Trae</span></div>
+          <div class="orbit orbit-16" data-depth="0.65"><img src="assets/agents/opencode.svg" alt=""><span>OpenCode</span></div>
+        </div>
       </div>
-      <div class="features-grid">
-        <div class="feature-card">
-          <svg class="card-icon" viewBox="0 0 24 24" width="48" height="48">
-            <path fill="none" stroke="var(--accent-primary)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-              <rect x="3" y="3" width="18" height="18" rx="2"/>
-              <line x1="3" y1="9" x2="21" y2="9"/>
-              <line x1="9" y1="21" x2="9" y2="3" />
-            </path>
-          </svg>
-          <h3>智能扫描</h3>
-          <p>深度扫描 AI Agent 缓存、开发工具缓存、模型权重与日志文件，全面掌握磁盘空间去向。</p>
-        </div>
-        <div class="feature-card">
-          <svg class="card-icon" viewBox="0 0 24 24" width="48" height="48">
-            <path fill="none" stroke="var(--accent-primary)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-              <rect x="3" y="3" width="18" height="18" rx="2"/>
-              <path d="M3 9h9l-3 3h9l-3-3"/>
-              <path d="M3 15h6"/>
-              <path d="M9 21h6"/>
-            </path>
-          </svg>
-          <h3>可视化报告</h3>
-          <p>直观展示空间占用大小、文件数量和风险等级，使用 tabular-nums 等宽数字精确展示。</p>
-        </div>
-        <div class="feature-card">
-          <svg class="card-icon" viewBox="0 0 24 24" width="48" height="48">
-            <path fill="var(--risk-safe)" d="M12 2L4 6l8 4-8 4 2-6L12 2zm-7 18l7-4 3 8L19 22l-7 4-3-8L7 7l3-4z"/>
-          </svg>
-          <h3>安全清理</h3>
-          <p>经系统回收站删除，所有操作可撤销。受保护路径自动锁定，永不误删配置与凭证。</p>
-        </div>
-        <div class="feature-card">
-          <svg class="card-icon" viewBox="0 0 24 24" width="48" height="48">
-            <path fill="none" stroke="var(--accent-primary)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-              <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
-              <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
-              <circle cx="12" cy="7" r="3"/>
-            </path>
-          </svg>
-          <h3>风险守护</h3>
-          <p>七级风险模型（protected/sensitive/regret/confirm/safe/unknown/measure_only），预选安全项，锁定高风险项。</p>
+      <p class="stage-hint">移动鼠标探索 · 点击卡片查看大图</p>
+      </div>
+    </section>
+
+    <section class="section" id="tools">
+      <div class="section-head reveal">
+        <img class="section-icon" src="assets/cachepal-mark.svg" alt="" width="56" height="56">
+        <h2>你常用的工具，<em>都认识</em></h2>
+        <p>内置规则覆盖主流 AI agent、包管理器与浏览器缓存，也会读取你自己的 TOML 规则。</p>
+      </div>
+
+      <div class="tool-cloud reveal" aria-label="支持的工具">
+        <div class="tool"><img src="assets/agents/claude.svg" alt=""><span>Claude</span></div>
+        <div class="tool"><img src="assets/agents/codex.svg" alt=""><span>Codex</span></div>
+        <div class="tool"><img src="assets/agents/cursor.svg" alt=""><span>Cursor</span></div>
+        <div class="tool"><img src="assets/agents/gemini.svg" alt=""><span>Gemini</span></div>
+        <div class="tool"><img src="assets/agents/workbuddy.svg" alt=""><span>WorkBuddy</span></div>
+        <div class="tool"><img src="assets/agents/vscode.svg" alt=""><span>VS Code</span></div>
+        <div class="tool"><img src="assets/agents/qoder.svg" alt=""><span>Qoder</span></div>
+        <div class="tool"><img src="assets/agents/windsurf.svg" alt=""><span>Windsurf</span></div>
+      </div>
+
+      <div class="risk-strip reveal">
+        <div><span class="dot dot-green"></span><strong>绿色 · 可再生</strong><small>纯缓存，默认勾选</small></div>
+        <div><span class="dot dot-amber"></span><strong>琥珀 · 需重新生成</strong><small>会话、提示词历史</small></div>
+        <div><span class="dot dot-red"></span><strong>红色 · 需谨慎</strong><small>永远二次确认</small></div>
+        <div><span class="dot dot-lock"></span><strong>锁定 · 永不清理</strong><small>凭证、密钥、配置</small></div>
+      </div>
+    </section>
+
+    <section class="section" id="features">
+      <div class="feature-row">
+        <article class="feature-card reveal">
+          <div class="feature-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/><path d="M11 8v6M8 11h6"/></svg>
+          </div>
+          <h3>一眼看清</h3>
+          <p>设备状态、磁盘占用与可回收空间同屏呈现。按来源汇总，不用在一堆路径里翻找。</p>
+        </article>
+        <article class="feature-card reveal">
+          <div class="feature-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 4.5 6v5.5c0 4.4 3.1 8.2 7.5 9.5 4.4-1.3 7.5-5.1 7.5-9.5V6L12 3Z"/><path d="m9 12 2 2 4-4"/></svg>
+          </div>
+          <h3>删得明白</h3>
+          <p>绿色可再生、琥珀需重新生成、红色需谨慎。默认只勾选安全项，每项都可下钻到路径。</p>
+        </article>
+        <article class="feature-card reveal">
+          <div class="feature-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/><path d="M12 8v4l3 2"/></svg>
+          </div>
+          <h3>随时反悔</h3>
+          <p>所有清理经系统回收站。完成后一键撤销，把文件放回原处；历史记录逐项可查。</p>
+        </article>
+      </div>
+    </section>
+
+    <!-- Scroll-synced storytelling -->
+    <section class="story" id="story" style="--steps:8">
+      <div class="story-sticky">
+        <div class="story-inner">
+          <div class="story-copy">
+            <div class="story-kicker">它是怎么工作的 <span id="storyCount">01 / 08</span></div>
+            <div class="story-steps" id="storySteps">
+              <article class="story-step is-active" data-step="0">
+                <h2>三秒内，<em>看清空间去哪了</em></h2>
+                <p>设备状态、硬件信息、可回收空间同屏呈现。概览告诉你「788 MB 可回收、来自 4 个来源」，点一下就能进入详情。</p>
+              </article>
+              <article class="story-step" data-step="1">
+                <h2>扫描范围，<em>由你决定</em></h2>
+                <p>AI Agent、开发工具、浏览器、游戏、诊断修复等 9 类来源可单独开关。只勾选可再生项，所有删除都经回收站，可撤销。</p>
+              </article>
+              <article class="story-step" data-step="2">
+                <h2>每项风险，<em>都写在脸上</em></h2>
+                <p>以 Claude Code 为例：会话记录标「敏感」、配置备份标「需看」、缓存与遥测数据标「可安全清理」。路径、大小、后果一并列出。</p>
+              </article>
+              <article class="story-step" data-step="3">
+                <h2>按 agent 汇总，<em>不看路径</em></h2>
+                <p>27 个已安装 agent、共 11.8 GB，按会话 / 缓存 / 模型拆开看。对应 agent 正在运行时，CachePal 会拒绝清理它的缓存。</p>
+              </article>
+              <article class="story-step" data-step="4">
+                <h2>102 条规则，<em>还能装自己的</em></h2>
+                <p>内置规则覆盖常见工具；远程规则包安装前先预览本机命中目录与实际占用。第三方包默认停用，手动启用后才参与扫描。</p>
+              </article>
+              <article class="story-step" data-step="5">
+                <h2>技能与会话，<em>也有自己的位置</em></h2>
+                <p>108 个技能集中管理，软链只移链接不动目标。6637 个会话按 30 天归档保留，数据只在本机移动和保存。</p>
+              </article>
+              <article class="story-step" data-step="6">
+                <h2>安装包清理，<em>删了也能找回</em></h2>
+                <p>扫描下载目录中的安装包：11 个、2.44 GB。勾选后经系统回收站删除，清理完成即可一键撤销。</p>
+              </article>
+              <article class="story-step" data-step="7">
+                <h2>系统维护，<em>独立且克制</em></h2>
+                <p>应用管理、启动项、进程与系统优化是独立入口，默认关闭、不进主清理链路。引导类操作只复制官方指引。</p>
+              </article>
+            </div>
+            <div class="story-progress" aria-hidden="true"><span id="storyBar"></span></div>
+          </div>
+
+          <div class="story-visual">
+            <div class="story-frame is-active" data-frame="0"><img src="assets/shots/overview.webp" alt="概览页" data-zoom></div>
+            <div class="story-frame" data-frame="1"><img src="assets/shots/clean.webp" alt="清理页" data-zoom></div>
+            <div class="story-frame" data-frame="2"><img src="assets/shots/agent-detail.webp" alt="Claude Code 详情" data-zoom></div>
+            <div class="story-frame" data-frame="3"><img src="assets/shots/ai-tools.webp" alt="AI 工具页" data-zoom></div>
+            <div class="story-frame" data-frame="4"><img src="assets/shots/rules.webp" alt="规则商店" data-zoom></div>
+            <div class="story-frame" data-frame="5"><img src="assets/shots/skills.webp" alt="技能管理" data-zoom></div>
+            <div class="story-frame" data-frame="6"><img src="assets/shots/installers.webp" alt="安装包清理" data-zoom></div>
+            <div class="story-frame" data-frame="7"><img src="assets/shots/apps.webp" alt="应用管理" data-zoom></div>
+            <div class="story-frame-glow" aria-hidden="true"></div>
+          </div>
         </div>
       </div>
     </section>
 
-    <section id="risk" class="risk-section">
-      <div class="section-header">
-        <span class="section-tag">七级风险模型</span>
-        <h2>每个风险级别决定可选性与默认选择</h2>
-        <p>基于 core/rule/rule.go 的唯一权威标准</p>
+    <section class="section" id="advanced">
+      <div class="section-head reveal">
+        <img class="section-icon" src="assets/cachepal-mark.svg" alt="" width="56" height="56">
+        <h2>懂得分寸，<em>也足够开放</em></h2>
+        <p>AI 解释、规则商店与命令行，按你的方式工作。</p>
       </div>
-      <div class="risk-grid">
-        <div class="risk-card protect">
-          <div class="risk-level">
-            <svg viewBox="0 0 24 24" width="32" height="32">
-              <path fill="var(--risk-protect)" d="M13 2L3 14h9l-1 8 9-4h-9l5 5 5-5h-9l-1-8z"/>
-            </svg>
-          </div>
-          <h3>protected</h3>
-          <p>配置/凭证/密钥/plugin 本体/正在使用版本</p>
-          <span>锁定 | 禁止清理</span>
-        </div>
-        <div class="risk-card sensitive">
-          <div class="risk-level">
-            <svg viewBox="0 0 24 24" width="32" height="32">
-              <path fill="var(--risk-sensitive)" d="M12 2c5.52 0 10 4.48 10 10s-4.48 10-10 10S2 17.52 2 12 6.48 2 12 2zM12 20c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8z"/>
-            </svg>
-          </div>
-          <h3>sensitive</h3>
-          <p>会话历史/本地模型/VM 镜像</p>
-          <span>可勾选 | 近 24h 受保护</span>
-        </div>
-        <div class="risk-card regret">
-          <div class="risk-level">
-            <svg viewBox="0 0 24 24" width="32" height="32">
-              <path fill="var(--risk-regret)" d="M9 3v2h12v2H9v2H7v2H5v-2H3v2H1v2H0v-2H3v-2h2v-2h10v-2h2v2h10v-2h2v2zM7 10l5 5L15 7"/>
-            </svg>
-          </div>
-          <h3>regret</h3>
-          <p>廉价重生成（提示词历史/文件快照/生成图片</p>
-          <span>可勾选 | 不预选</span>
-        </div>
-        <div class="risk-card confirm">
-          <div class="risk-level">
-            <svg viewBox="0 0 24 24" width="32" height="32">
-              <path fill="var(--risk-confirm)" d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 13l-5-5 5-5"/>
-            </svg>
-          </div>
-          <h3>confirm</h3>
-          <p>日志/旧版本/临时文件</p>
-          <span>可勾选 | 不预选</span>
-        </div>
-        <div class="risk-card safe">
-          <div class="risk-level">
-            <svg viewBox="0 0 24 24" width="32" height="32">
-              <path fill="var(--risk-safe)" d="M12 2L4 6l8 4-8 4 2-6L12 2zm-7 18l7-4 3 8L19 22l-7 4-3-8L7 7l3-4z"/>
-            </svg>
-          </div>
-          <h3>safe</h3>
-          <p>纯缓存，自动重生成</p>
-          <span>可勾选 | **默认预选**</span>
-        </div>
-        <div class="risk-card unknown">
-          <div class="risk-level">
-            <svg viewBox="0 0 24 24" width="32" height="32">
-              <path fill="var(--risk-unknown)" d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-3.87 0-7-3.13-7-7h2c0 2.48 1.51 4.85 3.93 6.19L9 20v-2h6v2l5.07-1.53c2.42-1.34 3.93-3.71 3.93-6.19 0-3.87-3.13-7-7-7z"/>
-            </svg>
-          </div>
-          <h3>unknown</h3>
-          <p>AI 相关但无匹配规则</p>
-          <span>只列大小 | 锁定</span>
-        </div>
-        <div class="risk-card measure_only">
-          <div class="risk-level">
-            <svg viewBox="0 0 24 24" width="32" height="32">
-              <path fill="var(--risk-measure)" d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-2.21 0-4-1.79-4-4h2c0 2.5 1.85 4.85 4 4s4-2.5 4-4h-2c0 3.31-2.69 6-6 6z"/>
-            </svg>
-          </div>
-          <h3>measure_only</h3>
-          <p>模型权重/共享 blob 层（Ollama/HF</p>
-          <span>只测量 | 引导官方命令</span>
-        </div>
+
+      <div class="duo">
+        <article class="duo-card duo-warm reveal">
+          <span class="duo-label">AI 解释</span>
+          <h3>只解释，不决策</h3>
+          <p>AI 只生成「是什么、干什么用、有什么风险、不删的影响」。风险判定、勾选与执行完全由本地规则决定，默认关闭。</p>
+        </article>
+        <article class="duo-card duo-cool reveal">
+          <span class="duo-label">扩展与自动化</span>
+          <h3>规则可装，命令可跑</h3>
+          <p>规则商店支持内置与远程 TOML 规则包，安装前预览命中目录。也可以直接用无头 CLI 接入自己的脚本。</p>
+        </article>
+      </div>
+
+      <div class="terminal reveal">
+        <div class="terminal-bar"><span></span><span></span><span></span><em>cachepal</em></div>
+        <pre><code><span class="c-dim"># 只读扫描，输出候选 JSON</span>
+$ <span class="c-key">cachepal</span> scan
+
+<span class="c-dim"># 清理指定规则（不带 --yes 不会真正执行）</span>
+$ <span class="c-key">cachepal</span> clean --ids a,b --yes
+
+<span class="c-dim"># 查看命令面 schema / 版本</span>
+$ <span class="c-key">cachepal</span> schema
+$ <span class="c-key">cachepal</span> version</code></pre>
       </div>
     </section>
 
-    <section id="download" class="download-section">
-      <div class="section-header">
-        <span class="section-tag">立即下载</span>
-        <p>macOS · Windows · Linux</p>
+    <section class="download" id="download">
+      <div class="download-glow" aria-hidden="true"></div>
+      <img class="section-icon" src="assets/cachepal-mark.svg" alt="" width="64" height="64">
+      <h2>为<em>开发者</em>而做</h2>
+      <p>一个安静、克制、把决定权留给你的缓存管家。<br class="desktop-only">不清理会话历史，不碰凭证与模型权重，不做系统优化。</p>
+      <div class="hero-actions download-actions">
+        <a class="btn btn-primary btn-large" href="#" data-platform="macOS">
+          <svg class="platform-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M16.4 12.7c0-2.2 1.8-3.3 1.9-3.4-1-1.5-2.6-1.7-3.2-1.7-1.4-.1-2.7.8-3.4.8s-1.8-.8-2.9-.8c-1.5 0-2.9.9-3.6 2.2-1.6 2.7-.4 6.8 1.1 9 .7 1.1 1.6 2.3 2.7 2.2 1.1 0 1.5-.7 2.8-.7s1.7.7 2.9.7c1.2 0 2-1.1 2.7-2.2.8-1.2 1.2-2.4 1.2-2.5-.1 0-2.2-.9-2.2-3.6ZM14.2 5.9c.6-.7 1-1.7.9-2.7-.9 0-2 .6-2.6 1.3-.6.6-1.1 1.7-.9 2.6 1 .1 2-.5 2.6-1.2Z"/></svg>
+          macOS · 下载
+        </a>
+        <a class="btn btn-ghost btn-large" href="#" data-platform="Windows">
+          <svg class="platform-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5.5 10.5 4.6V11H3V5.5Zm8.5-1L21 3v8h-9.5V4.5ZM3 12h7.5v6.5L3 17.6V12Zm8.5 0H21v9l-9.5-1.4V12Z"/></svg>
+          Windows · 下载
+        </a>
       </div>
-      <div class="download-grid">
-        <div class="download-card mac">
-          <div class="card-header">
-            <svg width="56" height="56" viewBox="0 0 56 56" fill="currentColor">
-              <path d="M32 2a6 6 0 0 0-6 6v12l8 4-4 8 8-4v-6l-8-4-8 4v-14a6 6 0 0 0-6-6zM16 30a4 4 0 1 1 0-8 4 4 0 0 1 0 8zM30 16a6 6 0 0 0-6 6v8l-4-8 8-4v14a6 6 0 0 0 6-6z"/>
-            </svg>
-            <h3>macOS 下载</h3>
-          </div>
-          <p>知识工作专用，体积轻量，集成系统回收站</p>
-          <a href="#" class="download-btn">立即获取</a>
-        </div>
-        <div class="download-card windows">
-          <div class="card-header">
-            <svg width="56" height="56" viewBox="0 0 56 56" fill="currentColor">
-              <rect x="6" y="6" width="36" height="36" rx="6" ry="6"/>
-              <path d="M22 6l-8 4 8 4v14a4 4 0 0 0 8 0v-6l8-4-8-4v-14a4 4 0 0 0-8 0z"/>
-            </svg>
-            <h3>Windows 下载</h3>
-          </div>
-          <p>集成系统回收站，amd64 架构发布</p>
-          <a href="#" class="download-btn">立即获取</a>
-        </div>
-        <div class="download-card linux">
-          <div class="card-header">
-            <svg width="56" height="56" viewBox="0 0 56 56" fill="currentColor">
-              <path d="M31 2v2h14v14a2 2 0 0 1-2 2H15a2 2 0 0 1-2-2V5h14zm-9-1h2v2h2v14a2 2 0 0 1-2 2H13a2 2 0 0 1-2-2V5h2zm-7 10v2H5v2h2v10zm7-4h2v2h2v2h2v2h2v-2h2v-2h2v-2h2v-2h2v-2h2v-2h2v-2h2v-2h2v2h2zM23 17h2v2h2V17h-2zm-5 3h2v2h2v2H18zm2 3h2v2h2v2h2v2h2V23z"/>
-            </svg>
-            <h3>Linux 版本</h3>
-          </div>
-          <p>CLI 与 GUI 双模式，源码完全开放</p>
-          <a href="#" class="download-btn">立即获取</a>
-        </div>
-      </div>
+      <p class="hero-meta">v0.1.0 · macOS / Windows · Linux 清理暂不可用</p>
     </section>
   </main>
 
-  <footer>
-    <div class="footer-content">
-      <div class="footer-links">
-        <div class="footer-section">
-          <h4>产品</h4>
-          <a href="#hero">首页</a>
-          <a href="#features">功能</a>
-          <a href="#risk">风险</a>
-        </div>
-        <div class="footer-section">
-          <h4>资源</h4>
-          <a href="#download">下载</a>
-          <a href="https://github.com/bws/CachePal">GitHub</a>
-          <a href="#">文档</a>
-        </div>
-        <div class="footer-section">
-          <h4>支持</h4>
-          <a href="#">提问</a>
-          <a href="#">反馈</a>
-          <a href="#">许可证</a>
-        </div>
-      </div>
-      <div class="footer-bottom">
-        <p>© 2026 CachePal. All rights reserved.</p>
-        <p>基于 Wails3 + React + TypeScript</p>
-      </div>
+  <footer class="footer">
+    <div class="footer-inner">
+      <a class="brand" href="#top"><img src="assets/cachepal-mark.svg" alt="" width="24" height="24"><span>CachePal</span></a>
+      <p>看清缓存，放心清理。</p>
+      <span class="footer-meta">© 2026 CachePal</span>
     </div>
   </footer>
+
+  <div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="查看大图" hidden>
+    <button class="lightbox-close" type="button" aria-label="关闭">×</button>
+    <img id="lightboxImg" src="" alt="">
+  </div>
 
   <script src="script.js"></script>
 </body>

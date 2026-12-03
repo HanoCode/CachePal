@@ -235,6 +235,11 @@ func Run(assets embed.FS) {
 		runProtocolAction(act, mainWin, taskSvc)
 	}
 
+	// 导航守门：两个窗口都不允许离开本地 origin（见 navigation.go）。
+	// 必须在 Run 之前注册，钩子在窗口创建后即可用。
+	installNavigationGuard(mainWin)
+	installNavigationGuard(panelWin)
+
 	// 关闭按钮行为由设置 closeAction 决定：tray 隐藏到托盘，quit 直接退出。
 	// 每次关闭时读取最新设置，设置页改动即时生效。
 	mainWin.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
@@ -347,6 +352,8 @@ func runProtocolAction(a services.ProtocolAction, win *application.WebviewWindow
 		win.Focus()
 	}
 	if a == services.ActionScan {
-		go task.Scan()
+		// 协议触发的扫描有 60s 冷却：网页可以反复调用 cachepal://scan，
+		// 不能让它变成全盘扫描洪泛。只读操作，不涉及删除。
+		go func() { _, _ = task.ScanFromProtocol() }()
 	}
 }

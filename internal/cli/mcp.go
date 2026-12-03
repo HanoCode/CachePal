@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
@@ -58,17 +57,11 @@ func cmdMCPConfig(args []string) int {
 		exe = resolved
 	}
 
-	jsonSnippet := map[string]any{
-		"mcpServers": map[string]any{
-			"cachepal": map[string]any{
-				"command": exe,
-				"args":    []string{"mcp"},
-			},
-		},
-	}
-	jsonBody, _ := json.MarshalIndent(jsonSnippet, "", "  ")
-
-	codexBody := fmt.Sprintf("[mcp_servers.cachepal]\ncommand = %q\nargs = [\"mcp\"]\n", exe)
+	// 配置片段与 GUI「AI 接入」面板共用同一份生成逻辑：已授权时带上会话
+	// nonce，未授权时删除工具保持禁用。
+	status := mcp.GrantStatus()
+	jsonBody := mcp.ClientConfig("claude", exe, status.Nonce)
+	codexBody := mcp.ClientConfig("codex", exe, status.Nonce)
 
 	which := *client
 	if which == "" {

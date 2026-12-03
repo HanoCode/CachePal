@@ -4,13 +4,18 @@ package guard
 
 import (
 	"context"
-	"os/exec"
+	"github.com/HanoCode/CachePal/internal/core/executil"
 	"strings"
 )
 
 // listProcesses 用 ps 枚举进程，macOS 与 Linux 通用。
 func listProcesses(ctx context.Context) ([]string, error) {
-	out, err := exec.CommandContext(ctx, "ps", "-axo", "comm=").Output()
+	cmd, cancel, err := executil.Command(ctx, executil.DefaultTimeout, "ps", "-axo", "comm=")
+	if err != nil {
+		return nil, err
+	}
+	defer cancel()
+	out, err := cmd.Output()
 	if err != nil {
 		return nil, err
 	}
@@ -19,7 +24,12 @@ func listProcesses(ctx context.Context) ([]string, error) {
 
 // listProcessCommandLines 用 ps 获取完整命令行，用于识别 Node 包装启动的 agent。
 func listProcessCommandLines(ctx context.Context) (map[string]string, error) {
-	out, err := exec.CommandContext(ctx, "ps", "-axo", "args=").Output()
+	cmd, cancel, err := executil.Command(ctx, executil.DefaultTimeout, "ps", "-axo", "args=")
+	if err != nil {
+		return nil, err
+	}
+	defer cancel()
+	out, err := cmd.Output()
 	if err != nil {
 		return nil, err
 	}

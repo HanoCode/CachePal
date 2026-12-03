@@ -676,7 +676,7 @@ export interface Settings {
 
   // AI analysis（默认关；启用后 provider 默认 ollama，不是 rule）
   aiExplain: boolean;
-  aiProvider: "ollama" | "openai-compatible";
+  aiProvider: "ollama" | "openai-compatible" | "openai" | "anthropic" | "google" | "azure-openai" | "cohere" | "deepseek" | "qwen" | "localai" | "custom";
   aiEndpoint: string;
   aiModel: string;
   aiAPIKey: string; // 用户提供的 API Key，仅发送到配置的 endpoint
@@ -690,6 +690,26 @@ export interface Settings {
   modelPrices: ModelPrice[];
   /** 30 天用量预算上限（USD）；0 表示不设预算。 */
   modelBudgetUSD: number;
+  
+  // AI Analysis扩展功能
+  /** AI分析功能开关 */
+  aiAnalysisEnabled: boolean;
+  /** 支持的分析类型 */
+  aiAnalysisTypes: string[];
+  /** 默认分析提供商 */
+  aiDefaultProvider: string;
+  /** 个性化学习开关 */
+  aiPersonalization: boolean;
+  /** 反馈收集开关 */
+  aiFeedbackEnabled: boolean;
+  /** 分析结果缓存时间（分钟） */
+  aiCacheTTL: number;
+  /** 性能优化：并发分析数量 */
+  aiConcurrentAnalyses: number;
+  /** 隐私设置：发送系统信息 */
+  aiSendSystemInfo: boolean;
+  /** 隐私设置：发送使用历史 */
+  aiSendUsageHistory: boolean;
 
   // Safety
   refCheckEnabled: boolean;
@@ -725,4 +745,256 @@ export interface Settings {
   policyMaxItems: number;
   policyMaxBytesMB: number;
   policyMaxSensitive: number;
+}
+
+// AI Analysis Types
+export interface SystemAnalysisRequest {
+  /** 分析类型：startup/slow, process/busy, cleanup/safe, storage/low, optimization/performance, privacy/security, apps/uninstall */
+  analysisType: string;
+  /** 用户描述的问题或上下文 */
+  context: string;
+}
+
+export interface SystemSuggestion {
+  title: string;
+  description: string;
+  /** 建议操作：navigate_to/run_scan/show_details/apply_optimization */
+  action: string;
+  /** 操作目标：页面路径或功能标识 */
+  target: string;
+  /** 置信度 0-100 */
+  confidence: number;
+}
+
+export interface SystemMetrics {
+  [key: string]: string | number;
+}
+
+export interface SystemAnalysisResult {
+  requestId: string;
+  /** AI分析文本 */
+  analysis: string;
+  /** 具体建议 */
+  suggestions: SystemSuggestion[];
+  /** 相关指标 */
+  metrics: SystemMetrics;
+}
+
+export interface AiHeader {
+  name: string;
+  value: string;
+}
+
+// AI Analysis相关类型
+export interface AIProviderInfo {
+  id: string;
+  name: string;
+  description: string;
+  supportedAnalysis: string[];
+  requiresAPIKey: boolean;
+  costPerToken?: number;
+  maxConcurrent: number;
+  defaultEndpoint: string;
+  defaultModel: string;
+}
+
+export interface AnalysisTypeInfo {
+  id: string;
+  name: string;
+  description: string;
+  icon: string;
+  enabled: boolean;
+  defaultProvider?: string;
+  requiresSystemInfo: boolean;
+  privacyLevel: "low" | "medium" | "high";
+}
+
+export interface AIAnalysisRequest {
+  type: string;
+  targets: AnalysisTarget[];
+  systemInfo?: SystemInfoDTO;
+  preferences?: UserPreferencesDTO;
+  provider?: string;
+  priority: "realtime" | "background";
+}
+
+export interface AnalysisTarget {
+  id: string;
+  type: string;
+  path?: string;
+  name: string;
+  size?: number;
+  metrics?: Record<string, string>;
+}
+
+export interface AIAnalysisResponse {
+  requestId: string;
+  type: string;
+  summary: string;
+  insights: Insight[];
+  actions: Action[];
+  confidence: number;
+  provider: string;
+  cost?: CostEstimate;
+  metadata?: Record<string, any>;
+  timestamp: string;
+}
+
+export interface Insight {
+  title: string;
+  description: string;
+  severity: "info" | "warning" | "error" | "critical";
+  category: string;
+  evidence?: Evidence[];
+  confidence: number;
+  tags?: string[];
+}
+
+export interface Evidence {
+  source: string;
+  value: string;
+  confidence: number;
+}
+
+export interface Action {
+  id: string;
+  title: string;
+  description: string;
+  steps?: Step[];
+  benefits?: Benefit[];
+  risks?: Risk[];
+  confidence: number;
+  effort: "low" | "medium" | "high";
+  priority: "immediate" | "soon" | "later";
+  autoApply?: boolean;
+}
+
+export interface Step {
+  order: number;
+  description: string;
+  command?: string;
+  requires?: string[];
+}
+
+export interface Benefit {
+  type: "storage" | "battery" | "performance" | "privacy" | "security";
+  description: string;
+  estimated?: string;
+  confidence: number;
+}
+
+export interface Risk {
+  type: "data-loss" | "stability" | "privacy" | "performance";
+  description: string;
+  severity: "low" | "medium" | "high" | "critical";
+  probability: number;
+  mitigation?: string;
+}
+
+export interface CostEstimate {
+  inputTokens: number;
+  outputTokens: number;
+  costUSD: number;
+  latencyMS: number;
+}
+
+export interface UserFeedback {
+  analysisId: string;
+  actionId?: string;
+  helpfulness: number;
+  comments?: string;
+  applied?: boolean;
+}
+
+export interface PersonalizationProfile {
+  userId: string;
+  preferences: {
+    language: string;
+    riskTolerance: "conservative" | "balanced" | "aggressive";
+    technicalLevel: "beginner" | "intermediate" | "expert";
+    privacyLevel: "strict" | "balanced" | "permissive";
+  };
+  behavior: {
+    cleaningFrequency: "daily" | "weekly" | "monthly" | "rarely";
+    commonActions: string[];
+    ignoredItems: string[];
+    favoriteFeatures: string[];
+  };
+  riskProfile: {
+    deletionMistakes: number;
+    regretRate: number;
+    recoveryUsage: number;
+  };
+  recommendations: PersonalizedRecommendation[];
+}
+
+export interface PersonalizedRecommendation {
+  id: string;
+  type: string;
+  target: string;
+  reason: string;
+  confidence: number;
+  priority: "high" | "medium" | "low";
+  shownCount: number;
+  accepted: boolean;
+  acceptedAt?: string;
+  effectiveness?: number;
+}
+
+// AI扩展功能类型定义（不修改现有Settings接口）
+export interface AIExtendedConfig {
+  /** AI分析功能开关 */
+  aiAnalysisEnabled?: boolean;
+  /** 支持的分析类型 */
+  aiAnalysisTypes?: string[];
+  /** 默认分析提供商 */
+  aiDefaultProvider?: string;
+  /** 个性化学习开关 */
+  aiPersonalization?: boolean;
+  /** 反馈收集开关 */
+  aiFeedbackEnabled?: boolean;
+  /** 分析结果缓存时间（分钟） */
+  aiCacheTTL?: number;
+  /** 性能优化：并发分析数量 */
+  aiConcurrentAnalyses?: number;
+  /** 隐私设置：发送系统信息 */
+  aiSendSystemInfo?: boolean;
+  /** 隐私设置：发送使用历史 */
+  aiSendUsageHistory?: boolean;
+}
+
+export interface AIAnalysisRequestDTO {
+  type: string;
+  targets: AnalysisTargetDTO[];
+  systemInfo?: SystemInfoDTO;
+  preferences?: UserPreferencesDTO;
+  provider?: string;
+  priority: "realtime" | "background";
+}
+
+export interface AnalysisTargetDTO {
+  id: string;
+  type: string;
+  path?: string;
+  name: string;
+  size?: number;
+  metrics?: Record<string, string>;
+}
+
+export interface SystemInfoDTO {
+  os: string;
+  totalMemory: number;
+  freeMemory: number;
+  totalDisk: number;
+  freeDisk: number;
+  batteryLevel: number;
+  cpuUsage: number;
+  processCount: number;
+}
+
+export interface UserPreferencesDTO {
+  language: string;
+  riskTolerance: "conservative" | "balanced" | "aggressive";
+  technicalLevel: "beginner" | "intermediate" | "expert";
+  privacyLevel: "strict" | "balanced" | "permissive";
 }

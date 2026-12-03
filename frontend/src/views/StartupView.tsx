@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ChevronRight, RefreshCw, Search, ShieldAlert, Terminal } from "lucide-react";
+import { ChevronRight, RefreshCw, Search, ShieldAlert, Sparkles, Terminal } from "lucide-react";
 import { Button } from "@/components/Button";
 import { EmptyState } from "@/components/EmptyState";
 import { Drawer } from "@/components/Drawer";
@@ -10,7 +10,7 @@ import { ScanState } from "@/components/ScanState";
 import { useT } from "@/lib/i18n";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useToastStore } from "@/stores/toastStore";
-import { fetchStartupItems, toggleStartupItem, type StartupItem } from "@/services/api";
+import { fetchStartupItems, toggleStartupItem, explainStartupItem, explainStartupOverview, type StartupItem, type StartupAIItem, type StartupAIOverview } from "@/services/api";
 import { Hint } from "@/components/Hint";
 
 type Filter = "all" | "enabled" | "disabled" | "remaining";
@@ -40,6 +40,10 @@ export function StartupView() {
   const [filter, setFilter] = useState<Filter>("all");
   const [query, setQuery] = useState("");
   const [detail, setDetail] = useState<StartupItem | null>(null);
+  const [aiDetail, setAiDetail] = useState<Record<string, StartupAIItem>>({});
+  const [aiBusyLabel, setAiBusyLabel] = useState<string | null>(null);
+  const [overview, setOverview] = useState<StartupAIOverview | null>(null);
+  const [overviewBusy, setOverviewBusy] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -49,6 +53,27 @@ export function StartupView() {
   }, [showToast]);
 
   useEffect(() => { if (enabled) void load(); }, [enabled, load]);
+
+  const loadOverview = useCallback(async () => {
+    setOverviewBusy(true);
+    try { setOverview(await explainStartupOverview()); }
+    catch (e) { showToast(e instanceof Error ? e.message : String(e), "error"); }
+    finally { setOverviewBusy(false); }
+  }, [showToast]);
+
+  const loadItemAI = useCallback(async (item: StartupItem) => {
+    if (aiDetail[item.label] || aiBusyLabel) return;
+    setAiBusyLabel(item.label);
+    try { const res = await explainStartupItem(item.label); setAiDetail((prev) => ({ ...prev, [item.label]: res })); }
+    catch (e) { showToast(e instanceof Error ? e.message : String(e), "error"); }
+    finally { setAiBusyLabel(null); }
+  }, [aiDetail, aiBusyLabel, showToast]);
+
+  useEffect(() => {
+    if (enabled && !loading && items.length > 0 && !overview && !overviewBusy) void loadOverview();
+  }, [enabled, loading, items.length, overview, overviewBusy, loadOverview]);
+
+  useEffect(() => { if (detail) void loadItemAI(detail); }, [detail, loadItemAI]);
 
   const counts = useMemo(() => ({
     all: items.length,
@@ -73,6 +98,8 @@ export function StartupView() {
     finally { setBusyLabel(null); }
   };
 
+  const detailAI = detail ? aiDetail[detail.label] : undefined;
+
   if (!enabled || denied) return <EmptyState title={tt("启动项管理未开启")} description={tt("开启后，这里会列出开机启动项。用户级项可禁用/启用，系统级项只读。")} actionLabel={tt("启用启动项管理")} onAction={() => useSettingsStore.getState().update("sysmaintStartup", true)} />;
 
   return <>
@@ -85,6 +112,15 @@ export function StartupView() {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap gap-1">{(["all", "enabled", "disabled", "remaining"] as Filter[]).map((value) => <button key={value} type="button" onClick={() => setFilter(value)} className={toolTabClass(filter === value)}>{tt(value === "all" ? "全部" : value === "enabled" ? "已启用" : value === "disabled" ? "已禁用" : "残留项")} <span className="ml-1 text-2xs opacity-70">{counts[value]}</span></button>)}</div>
           <label className="flex h-[var(--control-h)] w-full max-w-[240px] items-center gap-2 rounded-lg border border-border px-2.5 text-text-muted focus-within:border-accent"><Search size={15} /><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={tt("搜索")} className="min-w-0 flex-1 bg-transparent text-xs outline-none placeholder:text-text-muted" /></label>
+        </div>
+        <div className="rounded-lg border border-border bg-surface-2/40 px-3 py-2.5">
+          <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+            <span className="flex items-center gap-1.5 text-xs font-semibold"><Sparkles size={14} className="text-accent" />{tt("AI 启动体检")}{overview && <span className="rounded-full bg-surface-2 px-2 py-0.5 text-2xs text-text-muted">{overview.source === "ai" ? tt("AI 生成") : tt("规则判断")}</span>}</span>
+            <button type="button" onClick={() => void loadOverview()} disabled={overviewBusy} className="rounded-md px-2 py-1 text-2xs text-text-muted transition-colors hover:bg-surface-2 hover:text-text disabled:opacity-60">{overviewBusy ? tt("分析中…") : tt("重新分析")}</button>
+          </div>
+          <p className="text-xs leading-relaxed text-text-secondary">{overviewBusy && !overview ? tt("正在分析启动项…") : overview?.text || tt("点击分析，查看启动项构成与对登录速度的潜在影响。")}</p>
+          {overview?.message && <p className="mt-1 text-2xs text-text-muted">{overview.message}</p>}
+          <p className="mt-1 text-2xs text-text-muted">{tt("macOS 不提供单个启动项的实测耗时，以上为定性判断。")}</p>
         </div>
       </div>}
       footer={<>
@@ -117,7 +153,23 @@ export function StartupView() {
         />
       }
     >
-      {detail && <div className="space-y-5"><div className="flex items-center gap-3"><AppIcon item={detail} /><div><h2 className="font-semibold">{detail.label}</h2><p className="text-xs text-text-muted">{detail.kind || (detail.source === "system" ? tt("系统后台启动项") : tt("用户后台启动项"))}</p></div></div><dl className="grid grid-cols-[90px_1fr] gap-y-3 text-sm"><dt className="text-text-muted">{tt("启动位置")}</dt><dd className="break-all font-mono text-xs">{detail.path || tt("未提供")}</dd><dt className="text-text-muted">{tt("启动命令")}</dt><dd className="break-all font-mono text-xs">{[detail.program, detail.arguments].filter(Boolean).join(" ") || tt("未提供")}</dd><dt className="text-text-muted">{tt("状态")}</dt><dd>{detail.loaded ? tt("当前已加载") : detail.disabled ? tt("已禁用") : tt("未加载或状态不可得")}</dd><dt className="text-text-muted">{tt("说明")}</dt><dd className="text-text-secondary">{detail.canToggle ? tt("切换只改变登录时是否运行，不会删除程序文件") : detail.appleSystem || detail.source === "system" ? tt("系统组件受保护，仅提供查看") : tt("当前平台不支持修改此项")}</dd></dl></div>}
+      {detail && <div className="space-y-5"><div className="flex items-center gap-3"><AppIcon item={detail} /><div><h2 className="font-semibold">{detail.label}</h2><p className="text-xs text-text-muted">{detail.kind || (detail.source === "system" ? tt("系统后台启动项") : tt("用户后台启动项"))}</p></div></div><dl className="grid grid-cols-[90px_1fr] gap-y-3 text-sm"><dt className="text-text-muted">{tt("启动位置")}</dt><dd className="break-all font-mono text-xs">{detail.path || tt("未提供")}</dd><dt className="text-text-muted">{tt("启动命令")}</dt><dd className="break-all font-mono text-xs">{[detail.program, detail.arguments].filter(Boolean).join(" ") || tt("未提供")}</dd><dt className="text-text-muted">{tt("状态")}</dt><dd>{detail.loaded ? tt("当前已加载") : detail.disabled ? tt("已禁用") : tt("未加载或状态不可得")}</dd><dt className="text-text-muted">{tt("说明")}</dt><dd className="text-text-secondary">{detail.canToggle ? tt("切换只改变登录时是否运行，不会删除程序文件") : detail.appleSystem || detail.source === "system" ? tt("系统组件受保护，仅提供查看") : tt("当前平台不支持修改此项")}</dd></dl>
+        <section className="rounded-lg border border-border bg-surface-2/40 p-3">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <h3 className="flex items-center gap-1.5 text-xs font-semibold"><Sparkles size={14} className="text-accent" />{tt("AI 分析")}{detailAI && <span className="rounded-full bg-surface-2 px-2 py-0.5 text-2xs text-text-muted">{detailAI.source === "ai" ? tt("AI 生成") : tt("规则判断")}</span>}</h3>
+            <button type="button" disabled={aiBusyLabel === detail.label} onClick={() => setAiDetail((prev) => { const next = { ...prev }; delete next[detail.label]; return next; })} className="rounded-md px-2 py-1 text-2xs text-text-muted transition-colors hover:bg-surface-2 hover:text-text disabled:opacity-60">{aiBusyLabel === detail.label ? tt("分析中…") : tt("重新分析")}</button>
+          </div>
+          {aiBusyLabel === detail.label && !detailAI ? <p className="text-xs text-text-muted">{tt("正在分析…")}</p> : detailAI ? (
+            <dl className="grid grid-cols-[76px_1fr] gap-y-2 text-xs">
+              <dt className="text-text-muted">{tt("作用")}</dt><dd>{detailAI.function}</dd>
+              <dt className="text-text-muted">{tt("开启影响")}</dt><dd>{detailAI.enableEffect}</dd>
+              <dt className="text-text-muted">{tt("关闭影响")}</dt><dd>{detailAI.disableEffect}</dd>
+              <dt className="text-text-muted">{tt("启动耗时")}</dt><dd>{detailAI.bootImpact}</dd>
+              <dt className="text-text-muted">{tt("建议")}</dt><dd className="text-accent">{detailAI.advice}</dd>
+            </dl>
+          ) : <p className="text-xs text-text-muted">{tt("尚未分析")}</p>}
+          {detailAI?.message && <p className="mt-2 text-2xs text-text-muted">{detailAI.message}</p>}
+        </section></div>}
     </Drawer>
   </>;
 }

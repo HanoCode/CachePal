@@ -158,7 +158,7 @@ const MCP_TOOLS: { name: string; usage: string }[] = [
   { name: "scan", usage: "只读扫描，列出可清理缓存的大小、风险与再生成本" },
   { name: "plan", usage: "只读生成清理计划与 planToken；非安全项清理必需" },
   { name: "explain", usage: "只读解释某规则为何安全或有风险，含重建代价与登录态影响" },
-  { name: "clean", usage: "唯一会删除的工具；移到废纸篓，需 confirm=true" },
+  { name: "clean", usage: "唯一会删除的工具；移到废纸篓。需 confirm=true、planToken 与下方「删除授权」，敏感与模型项永不执行" },
   { name: "rules", usage: "查看内置规则清单，或 lint 检查规则健康度、stats 看命中率" },
   { name: "projects", usage: "按项目分组构建缓存并附 git 状态，判断哪些仓库可安全清理" },
   { name: "attribution", usage: "磁盘空间归因：可回收 / 锁定 / 未归因" },
@@ -173,6 +173,29 @@ const MCP_PROMPT_EXAMPLES = [
   "我的磁盘空间都去哪了？哪些是 CachePal 能解释的，哪些解释不了？",
   "上次清理的任务还能撤销吗？把历史列出来。",
 ];
+
+/**
+ * 与后端 explain.ValidateEndpoint 同一口径的前端预检：公网 http 会让 API Key
+ * 明文外发，回环地址允许 http（本地 Ollama）。后端仍会二次拒绝，这里只负责
+ * 让用户在保存前看到原因。
+ */
+function aiEndpointProblem(raw: string): string {
+  const v = raw.trim();
+  if (!v) return "";
+  let u: URL;
+  try {
+    u = new URL(v);
+  } catch {
+    return "地址格式无效，需要包含 scheme 与主机名";
+  }
+  if (u.username || u.password) return "地址中不能包含用户名或密码";
+  if (u.protocol === "https:") return "";
+  if (u.protocol !== "http:") return "只支持 http / https 地址";
+  const host = u.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  const loopback =
+    host === "localhost" || host === "::1" || /^127(\.\d{1,3}){3}$/.test(host);
+  return loopback ? "" : "公网地址必须使用 HTTPS，否则 API Key 会被明文发送";
+}
 
 /** 扫描分类说明文案的键；渲染时交给 t()，语言切换即时生效。 */
 const CATEGORY_HELP_KEY: Record<SourceCategory, string> = {
@@ -438,6 +461,9 @@ export function SettingsView({ initialSection = "general" }: { initialSection?: 
   const [mcpSetup, setMcpSetup] = useState<MCPSetupDTO | null>(null);
   const [mcpError, setMcpError] = useState("");
   const [copied, setCopied] = useState("");
+  // MCP 删除授权：默认关闭。开启前二次确认，开启后 agent 才能调用 clean。
+  const [mcpGrantOpen, setMcpGrantOpen] = useState(false);
+  const [mcpGrantBusy, setMcpGrantBusy] = useState(false);
   useEffect(() => {
     if (section !== "mcp") return;
     let alive = true;
@@ -455,6 +481,25 @@ export function SettingsView({ initialSection = "general" }: { initialSection?: 
         setMcpError("复制失败，请手动选中文本复制");
       }
     });
+  };
+  const setMcpDelete = (enable: boolean) => {
+    setMcpGrantBusy(true);
+    const call = enable
+      ? WorkbenchService.EnableMCPDelete(null, 0, 24)
+      : WorkbenchService.DisableMCPDelete();
+    call
+      .then((v) => {
+        setMcpSetup(v);
+        setMcpGrantOpen(false);
+        showToast(
+          enable
+            ? t("已授权 MCP 删除，请重新复制客户端配置并重启 agent")
+            : t("已撤销 MCP 删除授权"),
+          "success",
+        );
+      })
+      .catch((e) => setMcpError(String(e)))
+      .finally(() => setMcpGrantBusy(false));
   };
   const [ruleEditConfirm, setRuleEditConfirm] = useState(false);
   // 用户目录清理授权确认：开启前弹窗说明风险并引导 FDA，确认后才写入设置。
@@ -1008,6 +1053,11 @@ export function SettingsView({ initialSection = "general" }: { initialSection?: 
                         placeholder="https://api.example.com/v1"
                       />
                     </Row>
+                    {aiEndpointProblem(settings.aiEndpoint) !== "" && (
+                      <p className="px-4 pb-3 text-xs leading-relaxed text-destructive" role="status">
+                        {t("此地址不会被使用")}：{t(aiEndpointProblem(settings.aiEndpoint))}
+                      </p>
+                    )}
 
                     <Row title="模型名称" description="例如：qwen2.5:7b, deepseek/deepseek-v4-flash">
                       <TextField
@@ -1498,6 +1548,52 @@ export function SettingsView({ initialSection = "general" }: { initialSection?: 
               </section>
 
               <section className="mb-5">
+                <h2 className="mb-2 px-1 text-sm font-medium text-text-secondary">删除授权</h2>
+                <div className="card divide-y divide-border overflow-hidden rounded-xl">
+                  <div className="px-4 py-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                          <span className="text-md">允许 agent 删除</span>
+                          <span
+                            className={`shrink-0 rounded-sm px-1.5 py-0.5 text-2xs ${
+                              mcpSetup?.deleteEnabled ? "bg-accent-soft text-accent" : "bg-surface-2 text-text-muted"
+                            }`}
+                          >
+                            {mcpSetup?.deleteEnabled ? "已授权" : "未授权"}
+                          </span>
+                        </div>
+                        <p className="mt-0.5 text-xs leading-relaxed text-text-muted">
+                          {mcpSetup?.deleteStatus ?? "读取中…"}
+                        </p>
+                      </div>
+                      <label className="flex shrink-0 items-center gap-2 text-xs text-text-secondary">
+                        <input
+                          type="checkbox"
+                          className="size-4 accent-[var(--accent)]"
+                          checked={!!mcpSetup?.deleteEnabled}
+                          disabled={!mcpSetup || mcpGrantBusy}
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setMcpGrantOpen(true);
+                            } else {
+                              setMcpDelete(false);
+                            }
+                          }}
+                        />
+                        授权
+                      </label>
+                    </div>
+                    <p className="mt-2 text-2xs leading-relaxed text-text-muted">
+                      授权绑定到「下方复制的客户端配置」：配置里带有一次性的会话 nonce，其他方式启动的
+                      MCP server 不会继承这份授权。授权有效期 24 小时，到期自动失效。缓存类项目清理后仍在
+                      系统废纸篓中，可撤销；敏感数据与本地模型只能由你在这里确认。
+                    </p>
+                  </div>
+                </div>
+              </section>
+
+              <section className="mb-5">
                 <h2 className="mb-2 px-1 text-sm font-medium text-text-secondary">客户端配置</h2>
                 <div className="space-y-3">
                   <div className="rounded-xl border border-border bg-surface p-4">
@@ -1949,6 +2045,39 @@ export function SettingsView({ initialSection = "general" }: { initialSection?: 
             }}
           >
             {t("确认导入")}
+          </Button>
+        </div>
+      </Modal>
+
+      <Modal
+        open={mcpGrantOpen}
+        onClose={() => setMcpGrantOpen(false)}
+        label={t("授权 MCP 删除")}
+        width={520}
+        initialFocusSelector="[data-action='cancel']"
+      >
+        <div className="mb-4 flex items-start gap-3">
+          <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-destructive-soft text-destructive">
+            <AlertTriangle size={18} aria-hidden="true" />
+          </span>
+          <div className="min-w-0">
+            <h2 className="text-base font-semibold">{t("允许 AI agent 自主清理缓存？")}</h2>
+            <p className="mt-2 text-xs leading-relaxed text-text-secondary">
+              {t("开启后，连接本机的 agent 可以在无需你逐项确认的情况下，按计划把缓存移入废纸篓。删除仍受风险闸门、受保护路径与项目引用检查约束，且可在废纸篓或历史页撤销；但 agent 可能被网页、文件或对话内容诱导向你未预期的项目发起清理。不使用 agent 时请保持关闭。")}
+            </p>
+          </div>
+        </div>
+        <ul className="mb-4 space-y-1.5 rounded-lg border border-border bg-surface-2 p-3 text-xs leading-relaxed text-text-secondary">
+          <li>• {t("仅缓存类规则可被清理；会话历史、模型权重、系统级位置一律需要你在这里确认。")}</li>
+          <li>• {t("授权 24 小时后自动失效，可随时关闭。")}</li>
+          <li>• {t("授权后需重新复制客户端配置并重启 agent 才会生效。")}</li>
+        </ul>
+        <div className="flex justify-end gap-2">
+          <Button data-action="cancel" onClick={() => setMcpGrantOpen(false)}>
+            {t("取消")}
+          </Button>
+          <Button variant="primary" disabled={mcpGrantBusy} onClick={() => setMcpDelete(true)}>
+            {t("确认授权")}
           </Button>
         </div>
       </Modal>

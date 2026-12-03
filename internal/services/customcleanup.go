@@ -5,14 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"sync"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
 	"github.com/HanoCode/CachePal/internal/core/customcleanup"
+	"github.com/HanoCode/CachePal/internal/core/openpath"
 )
 
 const customCleanupSessionLimit = 8
@@ -302,23 +301,15 @@ func (s *CustomCleanupService) SelectFolders() []string {
 	return paths
 }
 
-// Reveal opens a directory in the system file manager.
+// Reveal 在系统文件管理器中打开目录。
+// 统一走 openpath：只接受绝对且存在的目录，Windows 用 ShellExecuteW，
+// 不经过 cmd，避免渲染层传入任意字符串时被当作命令执行。
 func (s *CustomCleanupService) Reveal(path string) string {
 	if path == "" {
 		return "empty path"
 	}
-	var cmd *exec.Cmd
-	switch runtime.GOOS {
-	case "darwin":
-		cmd = exec.Command("open", path)
-	case "windows":
-		cmd = exec.Command("explorer", path)
-	default:
-		cmd = exec.Command("xdg-open", path)
-	}
-	if err := cmd.Start(); err != nil {
+	if err := openpath.Open(expandHomePath(path), openpath.OpenDir); err != nil {
 		return err.Error()
 	}
-	go func() { _ = cmd.Wait() }()
 	return ""
 }

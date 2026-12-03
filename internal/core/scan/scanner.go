@@ -51,7 +51,12 @@ type Scanner struct {
 	// dirIndex 非空时，未变化的规则路径复用上次测量结果，跳过深度遍历。
 	// 为空（默认）时行为与引入前完全一致：每次全量。
 	dirIndex DirIndex
+	// workerLimit 是并行测量规则的并发上限；0 表示使用 maxScanWorkers。
+	workerLimit int
 }
+
+// maxScanWorkers 是并行测量规则的默认并发上限（bound concurrency for many rules）。
+const maxScanWorkers = 8
 
 // DirIndex 是 dirindex.Index 的最小接口，避免 scan 依赖具体实现。
 type DirIndex interface {
@@ -65,6 +70,31 @@ func (s *Scanner) WithDirIndex(idx DirIndex) *Scanner {
 	cp.dirIndex = idx
 	return &cp
 }
+
+// WithWorkerLimit 限制并行测量规则的并发上限（0 或负数表示沿用默认值 8）。
+// 供上层按系统负载下调资源占用；不影响规则之间的结果。
+func (s *Scanner) WithWorkerLimit(n int) *Scanner {
+	if n <= 0 {
+		return s
+	}
+	if n > maxScanWorkers {
+		n = maxScanWorkers
+	}
+	cp := *s
+	cp.workerLimit = n
+	return &cp
+}
+
+// workerCap 返回实际使用的并发上限。
+func (s *Scanner) workerCap() int {
+	if s.workerLimit > 0 && s.workerLimit < maxScanWorkers {
+		return s.workerLimit
+	}
+	return maxScanWorkers
+}
+
+// WorkerLimitForTest 暴露已设置的并发上限，供接线测试断言；0 表示默认。
+func (s *Scanner) WorkerLimitForTest() int { return s.workerLimit }
 
 // measureIndexed 先查目录索引，命中则复用；否则全量遍历并回写。
 // 只用于整目录测量（PathModeContents 需逐条 recency 判断，不走缓存）。
@@ -233,9 +263,11 @@ func (s *Scanner) Scan(ctx context.Context) (*Plan, error) {
 	}
 
 	// Measure rules in parallel; each rule's measurement is independent.
+	// 用计数的 chan 代替 WaitGroup：取消时 Scan 不必等仍在遍历大目录的测量
+	// 协程收尾，可以立刻把控制权交还给界面（见下方 select）。
 	results := make([]Candidate, len(applicable))
-	var wg sync.WaitGroup
-	sem := make(chan struct{}, 8) // bound concurrency for many rules
+	finished := make(chan struct{}, len(applicable)+len(s.reg.Generic))
+	sem := make(chan struct{}, s.workerCap()) // bound concurrency for many rules
 	var done atomic.Int64
 	var files atomic.Int64
 	var bytes atomic.Int64
@@ -253,9 +285,8 @@ func (s *Scanner) Scan(ctx context.Context) (*Plan, error) {
 	}
 
 	for i, r := range applicable {
-		wg.Add(1)
 		go func(idx int, ru *rule.Rule) {
-			defer wg.Done()
+			defer func() { finished <- struct{}{} }()
 			sem <- struct{}{}
 			defer func() { <-sem }()
 
@@ -268,7 +299,24 @@ func (s *Scanner) Scan(ctx context.Context) (*Plan, error) {
 			results[idx] = cand
 		}(i, r)
 	}
-	wg.Wait()
+	// 全部规则测完才继续；但取消后不等测量协程：它们会在下一个检查点自行退出，
+	// 结果本来就要被丢弃（调用方按 ctx.Err() 判定取消）。旧实现用 wg.Wait()
+	// 阻塞到所有目录遍历结束，这正是「点取消后还要等好几秒」的根因。
+	for done := 0; done < len(applicable); {
+		select {
+		case <-finished:
+			done++
+		case <-ctx.Done():
+			// 取消不是错误：返回已取消的空计划，由调用方按 ctx 判定，
+			// 与既有「measureRule 遇到取消返回空候选」的语义保持一致。
+			s.collectReset()
+			return NewPlan(nil), nil
+		}
+	}
+	if ctx.Err() != nil {
+		s.collectReset()
+		return NewPlan(nil), nil
+	}
 
 	// Collect paths already claimed by a specific rule so a generic cache root
 	// does not double-count the same bytes. A generic root (e.g. ~/Library/Caches)
@@ -282,6 +330,10 @@ func (s *Scanner) Scan(ctx context.Context) (*Plan, error) {
 	// Add generic cache roots that exceed their threshold, counting only paths
 	// not already covered (ancestor or descendant) by an explicit rule.
 	for _, g := range s.reg.Generic {
+		if ctx.Err() != nil {
+			s.collectReset()
+			return NewPlan(nil), nil
+		}
 		cand, ok := s.measureGeneric(ctx, g, home, claimed, func(n int, b int64) { files.Add(int64(n)); bytes.Add(b) })
 		report(filepath.Base(expandHome(g.Root, home)))
 		if !ok {
@@ -367,9 +419,10 @@ func (s *Scanner) measureRule(ctx context.Context, r *rule.Rule, home string, pr
 		for _, root := range r.DiscoverRoots {
 			roots = append(roots, expandHome(root, home))
 		}
-		// 用户设置了扫描范围时，发现式规则只在范围内查找项目。
+		// 用户设置了扫描范围时，直接把搜索根收窄到范围内，避免为了「找项目」
+		// 先把整个 home 遍历一遍（取消后也要等它走完）。
 		if len(s.scope) > 0 {
-			roots = s.scope
+			roots = NarrowDiscoverRoots(s.scope, roots, home)
 		}
 		depth := r.DiscoverDepth
 		if depth <= 0 {
@@ -379,7 +432,7 @@ func (s *Scanner) measureRule(ctx context.Context, r *rule.Rule, home string, pr
 	} else {
 		for _, p := range r.Paths {
 			expanded := expandHome(p, home)
-			matches, err := expandGlob(expanded)
+			matches, err := expandGlob(ctx, expanded)
 			if err != nil {
 				s.collect(expanded, SkipReadErrors)
 				continue
@@ -748,12 +801,12 @@ func expandHome(path, home string) string {
 
 // expandGlob expands a glob pattern; if it has no glob metacharacters, it
 // returns the path as-is (existence is checked during measurement).
-func expandGlob(pattern string) ([]string, error) {
+func expandGlob(ctx context.Context, pattern string) ([]string, error) {
 	if !hasGlobMeta(pattern) {
 		return []string{pattern}, nil
 	}
 	if strings.Contains(pattern, "**") {
-		return expandRecursiveGlob(pattern)
+		return expandRecursiveGlob(ctx, pattern)
 	}
 	matches, err := filepath.Glob(pattern)
 	if err != nil {
@@ -765,8 +818,10 @@ func expandGlob(pattern string) ([]string, error) {
 // expandRecursiveGlob supports a single `**` segment followed by a filename
 // pattern, e.g. `~/.codex/sessions/**/*.jsonl`. filepath.Glob has no `**`, so
 // walk from the base and match the final component at every depth. Unreadable
-// subtrees are skipped rather than aborting the whole scan.
-func expandRecursiveGlob(pattern string) ([]string, error) {
+// subtrees are skipped rather than aborting the whole scan. The walk honours
+// ctx cancellation — a `**` base can cover a huge tree, so without this a
+// cancelled scan would keep walking it to the end.
+func expandRecursiveGlob(ctx context.Context, pattern string) ([]string, error) {
 	idx := strings.Index(pattern, "**")
 	base := strings.TrimSuffix(pattern[:idx], string(filepath.Separator))
 	rest := strings.TrimPrefix(pattern[idx+2:], string(filepath.Separator))
@@ -783,7 +838,13 @@ func expandRecursiveGlob(pattern string) ([]string, error) {
 	}
 	var out []string
 	for _, b := range baseMatches {
+		if ctx.Err() != nil {
+			break
+		}
 		_ = filepath.WalkDir(b, func(p string, d fs.DirEntry, err error) error {
+			if ctx.Err() != nil {
+				return fs.SkipAll
+			}
 			if err != nil || d.IsDir() {
 				return nil
 			}

@@ -17,6 +17,8 @@ import (
 
 	"github.com/HanoCode/CachePal/internal/core/appcatalog"
 	"github.com/HanoCode/CachePal/internal/core/identity"
+
+	"github.com/HanoCode/CachePal/internal/core/executil"
 )
 
 // scanRoots 是应用清单扫描根。
@@ -165,8 +167,8 @@ func runningBundleIDs() (map[string]bool, bool) {
 	if runningCache.ids != nil {
 		return runningCache.ids, runningCache.known
 	}
-	out, err := exec.Command("osascript", "-e",
-		`tell application "System Events" to get bundle identifier of every application process`).Output()
+	out, err := executil.Run(context.Background(), 15*time.Second, "osascript", "-e",
+		`tell application "System Events" to get bundle identifier of every application process`)
 	ids := make(map[string]bool)
 	if err == nil {
 		for _, id := range strings.Split(strings.TrimSpace(string(out)), ", ") {

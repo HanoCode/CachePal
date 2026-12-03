@@ -3,16 +3,19 @@
 package services
 
 import (
-	"os/exec"
+	"context"
 	"strings"
+	"time"
+
+	"github.com/HanoCode/CachePal/internal/core/executil"
 )
 
 // detectAPFS runs `tmutil listlocalsnapshots /` and counts local snapshots.
 // Read-only. Failure returns Supported=true, Count=0 (best effort).
 func detectAPFS() APFSDTO {
 	out := APFSDTO{Supported: true, Snapshots: []string{}}
-	cmd := exec.Command("tmutil", "listlocalsnapshots", "/")
-	raw, err := cmd.Output()
+	// 固定系统目录解析 tmutil：只读查询，不读 PATH。
+	raw, err := executil.Run(context.Background(), 10*time.Second, "tmutil", "listlocalsnapshots", "/")
 	if err != nil {
 		out.Hint = "无法读取 APFS 本地快照"
 		return out

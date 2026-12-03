@@ -16,16 +16,18 @@ cachepal mcp config   # 打印客户端配置，不写任何文件
 
 ## 2. 接入客户端
 
-`cachepal mcp config` 会输出当前可执行文件的绝对路径，直接粘贴即可。
+推荐从 GUI「设置 → AI 接入」或 `cachepal mcp config` 复制配置，两者输出同一份内容。
 
-Claude Code / Cursor：
+**默认只能扫描与规划。** 删除能力需要在「AI 接入」面板里显式开启「允许 agent 删除」，
+开启后配置片段会多一个 `env`，把一次性的会话 nonce 交给 MCP server：
 
 ```json
 {
   "mcpServers": {
     "cachepal": {
       "command": "/Applications/CachePal.app/Contents/MacOS/cachepal",
-      "args": ["mcp"]
+      "args": ["mcp"],
+      "env": { "CACHEPAL_MCP_GRANT": "<开启授权后生成的 nonce>" }
     }
   }
 }
@@ -37,7 +39,14 @@ Codex（`~/.codex/config.toml`）：
 [mcp_servers.cachepal]
 command = "/Applications/CachePal.app/Contents/MacOS/cachepal"
 args = ["mcp"]
+
+[mcp_servers.cachepal.env]
+CACHEPAL_MCP_GRANT = "<开启授权后生成的 nonce>"
 ```
+
+未授权时没有 `env` 段：`cachepal_scan / plan / explain / rules / projects / attribution /
+history` 照常可用，`cachepal_clean` 一律返回「MCP 删除权限未开启」。授权 24 小时
+过期，可随时关闭；改变授权后需要重启客户端并重新复制配置。
 
 ## 3. 工具
 
@@ -72,13 +81,22 @@ agent → cachepal_clean {"ruleIds": [...], "confirm": true, "planToken": "..."}
 
 ## 4. 安全模型
 
-MCP 层不新增任何删除通道，只在既有闸门之上补两条**调用方约束**：
+MCP 层不新增任何删除通道，只在既有闸门之上补**调用方约束**。调用方是一个
+可能被提示注入的 agent，因此「让它自己填参数」不能算作用户确认：所有删除
+参数都只是 agent 的声明，真正的授权来自 agent 接触不到的地方。
 
-1. **dry-run 免费，删除要确认。** `confirm` 缺省为 false，此时只返回将删什么，
-   不要求 token。
-2. **非 safe 风险必须带 `planToken`。** token 由 `cachepal_plan` 签发，15 分钟过期，
-   进程退出即失效。执行前会用当前扫描结果复核：某项体量增长超过 10% + 1MB，
-   或计划中的项已消失，即返回 `stateChanged` 并要求重新计划。
+1. **用户授权（必要）。** `cachepal_clean` 只认 GUI「AI 接入」写入的授权文件
+   `mcp-grant.json`（0600、HMAC 签名、24h 过期、绑定会话 nonce）。没有授权时
+   工具直接拒绝；授权可选「规则白名单」与「单次体积上限」。agent 无法自行创建
+   或修改这份授权。
+2. **风险范围。** `sensitive`（会话历史）、`measure_only`（模型权重）、
+   `protected`、`unknown` **永远不由 MCP 删除**——它们需要 GUI 的二次确认，
+   MCP 没有那个确认入口。agent 应把这类项交回用户。
+3. **`planToken` 必填（含 safe 项）。** token 由 `cachepal_plan` 签发，15 分钟过期，
+   进程退出即失效。执行前用当前扫描结果复核：某项体量增长超过 10% + 1MB、
+   计划中的项已消失，或候选的执行路径不在 token 覆盖范围内，即返回
+   `stateChanged` 并要求重新计划。
+4. **dry-run 免费。** `confirm` 缺省为 false，此时只返回将删什么，不要求授权与 token。
 
 除此之外，以下约束由 core 强制执行，MCP 无法绕过：
 

@@ -30,7 +30,7 @@ func TestExpandRecursiveGlob(t *testing.T) {
 		}
 	}
 
-	got, err := expandRecursiveGlob(filepath.Join(root, "**", "*.jsonl"))
+	got, err := expandRecursiveGlob(context.Background(), filepath.Join(root, "**", "*.jsonl"))
 	if err != nil {
 		t.Fatal(err)
 	}

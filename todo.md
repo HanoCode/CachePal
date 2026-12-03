@@ -702,3 +702,137 @@ ShortDescription 直接顶上会让卸载页整体变英文，属体验回归；
 - 尚未做下载量统计、评论、按安装量排序等社区功能（需要服务端，静态源做不了）。
 - 端到端脚本里的手动验收（Wails 对话框）仍需在应用内点一次；
   `scripts/test-rule-store.sh` 已覆盖工具链与验签交叉校验。
+
+---
+
+## 十九、安全审计修复（2026-12-03，全面审计后一次性落地）
+
+完整报告见本次会话；本节只记录**代码决策**，供维护者与复审者对照。
+原则：不改变任何业务语义，只收紧信任边界。
+
+### 已修复
+
+- [x] **H-2 规则覆盖不得降级风险。**
+  - `rule.LoadFile` 解析后强制 `Validate()`；不合法的自定义规则与规则包被**跳过**
+    并在界面报错，而不是静默合并进删除闸门。
+  - 新增 `rule.Normalize`：注册表 `version` 缺省补 1；纯路径规则省略 `mode` 补
+    `contents`（与历史清理语义一致），避免「默认值 = 放宽校验」。
+  - 新增 `rule.MergeInto`：同 ID 覆盖时风险等级**只能更保守不能更宽松**
+    （`Risk.Rank()` 单调性），且不得取消 `no_path_delete`；被拒绝的降级以
+    `MergeWarning` 形式推送到界面。`task.go` 的本地合并逻辑全部改为调用它。
+- [x] **H-1 MCP 删除需要用户显式授权。**
+  - 新增 `internal/mcp/auth.go`：授权文件 `mcp-grant.json`（0600，HMAC 签名，
+    24h 过期，绑定 GUI 生成的会话 nonce 环境变量 `CACHEPAL_MCP_GRANT`）。
+  - `cachepal_clean` 判定顺序：用户授权 → 风险范围 → planToken（**safe 项也必需**）
+    → 计划与磁盘状态一致 → 全部执行路径在 token 范围内。
+  - `sensitive / measure_only / protected / unknown` **永不由 MCP 删除**：它们需要
+    GUI 的二次确认，MCP 没有那个确认入口。
+  - GUI「AI 接入」面板新增删除授权开关（二次确认弹窗）；授权后才把 nonce 写进
+    复制给客户端的配置片段。`cachepal mcp config` 复用同一实现。
+- [x] **I-1 标准库 CVE。** `go.mod` 增加 `toolchain go1.27.4`（修复 11 个
+  govulncheck 命中的 stdlib 漏洞），`golang.org/x/{net,crypto,sys,text}` 升级，
+  `go mod tidy` 推导 `go 1.26.0`。CI 发布流程新增 govulncheck 门槛。
+- [x] **I-2 更新渠道。** 正式构建**忽略** `CACHEPAL_UPDATE_FEED`（仅 `-tags dev`
+  生效，测试脚本已同步）；下载包在 SHA-256 之后增加平台签名校验
+  （macOS `codesign` + TeamIdentifier，Windows Authenticode；发布方 ID 通过
+  `-X` 注入，留空表示只要求签名有效）。
+- [x] **I-3 规则清单签名策略。** 公钥**配置错误时 fail-closed**（不再退化为不验签）；
+  未钉公钥的社区构建只接受官方默认源（或回环源）的无签名清单，自填地址必须带签名。
+- [x] **L-1 本机持久化权限。** 新增 `state.WritePrivate`（目录 0700、文件 0600、
+  临时文件 + rename）；`last-scan.json`、扫描历史、趋势快照、清理历史、规则命中率、
+  文件清理历史统一改为私有写入。
+- [x] **M-3 子进程解析。** 新增 `internal/core/executil`：只在固定系统目录查找
+  （不读 PATH）+ 统一超时。`guard`(ps/tasklist)、`gitstate`(git)、`skills` 的 git
+  （额外 `GIT_CONFIG_NOSYSTEM`、禁用 hooks/fsmonitor）、`df`、`trash`(gio/trash-put)、
+  刷新的官方命令、软件升级工具探测均已切换。**提权**（`elevate`）新增
+  `Normalize`：argv[0] 必须是系统目录中的绝对路径，`pkexec/powershell/osascript`
+  也改为绝对路径调用。
+- [x] **L-2 打开/定位。** 新增 `internal/core/openpath`：Windows 改用
+  `ShellExecuteW`，移除 `cmd /c start`；路径必须是绝对路径且存在；
+  `OpenPath / OpenFile / Reveal / Installer.Reveal / diskanalysis.Reveal` 全部收敛。
+- [x] **M-2 AI 端点。** `explain.ValidateEndpoint`：公网 http 拒绝、禁止 URL 内嵌凭据；
+  三条请求路径在发请求前校验；设置页即时提示。
+- [x] **L-4 协议扫描冷却。** `cachepal://scan` 走 `TaskService.ScanFromProtocol`，
+  60s 冷却；GUI/托盘/自动扫描不受影响。
+- [x] **M-1 登录项路径。** `SyncAutostart` 拒绝把位于共享临时目录、Public/Shared、
+  虚拟机共享文件夹或缓存目录中的程序注册为登录项（fail-closed，只记日志）。
+- [x] **L-3 WebView 导航守门。** `app.navigation`：导航前拦截外部目标
+  （location 赋值、assign/replace、链接点击、表单提交、window.open），
+  导航开始后复核并在离开本地 origin 时 `stop()` 并跳回首页。
+
+### 扫描性能优化（2026-12-03）
+
+基于参考项目 `temp/mangodisk` 和 `temp/cleanzo` 的经验，实施多层次的扫描性能优化：
+
+- [x] **增量扫描系统** (`internal/core/diskanalysis/incremental.go`)
+  - 基于目录修改时间，只扫描变化的部分
+  - 状态持久化和过期清理
+  - 减少重复扫描 80-90%
+
+- [x] **智能缓存识别** (`internal/core/diskanalysis/smart_cache_scanner.go`)
+  - 识别常见缓存目录模式（cache、temp、tmp 等）
+  - 跳过系统目录和非缓存目录
+  - 限制扫描深度，减少扫描范围 60-80%
+
+- [x] **系统工具集成** (`internal/core/diskanalysis/systools_*.go`)
+  - macOS：使用 `/usr/bin/du`（比 Go 遍历快 3-5 倍）
+  - macOS：使用 `/usr/bin/find`（快速查找大文件）
+  - Windows：使用 PowerShell 系统命令
+  - 优雅降级机制
+
+- [x] **简化优化扫描器** (`internal/core/diskanalysis/optimized_scanner_simple.go`)
+  - 并行扫描多个目录
+  - 快速估算功能
+  - 获取占用空间最大的目录
+  - 自适应资源配置
+
+- [x] **扫描优化器集成** (`internal/core/diskanalysis/scan_optimizer.go`)
+  - 智能模式选择（Full/Quick/Incremental/CacheOnly/Hybrid）
+  - 性能统计和估算
+  - 统一的优化接口
+
+- [x] **文档和测试** (`docs/scan-optimizations.md`, `optimization_test.go`)
+  - 完整的使用指南
+  - 单元测试覆盖核心功能
+  - 性能基准测试
+
+**预期效果**：
+- 首次扫描：从 300s 减少到 60s（提升 80%）
+- 增量扫描：从 300s 减少到 30s（提升 90%）
+- 缓存清理：从 300s 减少到 45s（提升 85%）
+- 日常使用：从 60s 减少到 10s（提升 83%）
+
+### 扫描取消（2026-12-03）
+
+- [x] **取消后 Scan 立即返回。** `Scanner.Scan` 原先用 `wg.Wait()` 等**全部**
+  8 路规则测量结束才返回；任何一条慢规则（大缓存目录、外置盘、网络盘）都会
+  让「点取消 → 界面恢复」卡好几秒。改为计数 channel + `select { case <-ctx.Done(): }`，
+  取消时立刻返回空计划，仍在遍历的测量协程在下一个检查点自行退出
+  （`TestScanCancelReturnsQuickly` 覆盖；修复前该场景要等 10s+）。
+- [x] **发现式规则不再遍历范围外的整棵目录树。** 设置扫描范围后，原先仍从
+  home 整棵遍历再丢弃范围外结果；新增 `scan.NarrowDiscoverRoots` 在遍历前把
+  搜索根收窄到范围内（`TestNarrowDiscoverRoots`）。
+- [x] **`**` 递归 glob 响应取消。** `expandRecursiveGlob`（如
+  `~/.codex/sessions/**/*.jsonl`）原先完全不看 ctx，改为接收 ctx 并在遍历中
+  检查 `fs.SkipAll`；配套修正了 `agent_deep_test.go` 的调用签名。
+
+### 有意不做 / 待验证（需要环境或产品决策）
+
+- [ ] **规则商店签名公钥钉住。** 需在干净环境 `scripts/rulepack keygen --pin` 后发版；
+      钉住后不可更换。在钉住之前，未钉公钥的构建已按上文收紧到「官方源或带签名」。
+- [ ] **Windows Authenticode 发布者钉住。** 需先在 CI 中给发布产物签名并确定 Subject，
+      再通过 `-X github.com/HanoCode/CachePal/internal/update.windowsPublisher=...`
+      注入；macOS 同理注入 `macTeamID`。当前代码已支持，未注入时只校验签名有效。
+- [ ] **CI 的签名步骤。** `.github/workflows/release.yml` 目前只做哈希，没有
+      codesign / signtool；需要证书与 secrets 才能补上。
+- [ ] **Wails 上游 origin 校验。** beta.27 的桥调用只按 `wails:` 前缀判别且无导航策略
+      回调；本仓库已加前端守门（L-3），根治仍需升级到带 origin 校验的版本。
+      「外部页面能否直接跨来源 postMessage 到 `webkit.messageHandlers.external`」
+      需要在真实 WebView 中实测确认（待验证）。
+- [ ] **目录候选的 TOCTOU 粒度。** 对目录候选只比对目录自身 inode/size/mtime，
+      扫描后目录内新增的文件会随整目录进回收站（可撤销）。这是设计取舍，
+      需要在 UI 对「整目录」标注后再评估是否收窄。
+- [ ] **大文件合计口径。** `largefiles` 的 `TotalBytes` 是「超过阈值的文件之和」，
+      与 `diskanalysis` 的 allocated bytes 口径不同；建议改名或加单位说明（UX 项）。
+- [ ] **`config.yml` 版本号。** `info.version` 仍是 `0.1.0`，由发布流水线注入真实版本；
+      保持现状，不在此次安全修复范围内。

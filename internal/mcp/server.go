@@ -41,6 +41,9 @@ type Server struct {
 	eng *coreengine.Engine
 
 	plans *planStore
+	// auth 是用户的删除授权快照（见 auth.go）。默认未授权时 cachepal_clean
+	// 整体拒绝，授权只能由 GUI 写入，agent 无法自行获得。
+	auth authorization
 
 	mu sync.Mutex // 串行化 stdout 写入，避免并发响应交错
 }
@@ -164,8 +167,11 @@ Workflow:
 1. cachepal_scan — read-only. See what is reclaimable and why.
 2. cachepal_explain — read-only. Ask why a specific item is safe or risky.
 3. cachepal_plan — read-only. Build a plan and receive a planToken.
-4. cachepal_clean — the only tool that deletes. It requires confirm=true, and for
-   any item that is not risk "safe" it also requires the planToken from step 3.
+4. cachepal_clean — the only tool that deletes. Every call requires confirm=true
+   AND the planToken from step 3, AND the user must have enabled MCP delete
+   permission in CachePal's "AI access" panel. Without that permission the tool
+   is disabled; ask the user to enable it instead of retrying. sensitive and
+   measure_only items can never be cleaned over MCP — hand them back to the user.
 
 When the user asks about repositories rather than rules, use cachepal_projects:
 it groups build caches (node_modules, target, .next) by project and reports git

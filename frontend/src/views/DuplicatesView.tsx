@@ -1,6 +1,6 @@
 import { VirtualList } from "@/components/VirtualList";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Copy, FolderOpen, Loader2, RefreshCw, Search, Trash2, Undo2, X } from "lucide-react";
+import { Copy, FolderOpen, RefreshCw, Search, Trash2, Undo2, X } from "lucide-react";
 import { Events } from "@wailsio/runtime";
 import { Button } from "@/components/Button";
 import { EmptyState } from "@/components/EmptyState";
@@ -10,7 +10,7 @@ import { CustomScanDialog } from "@/components/CustomScanDialog";
 import { Modal } from "@/components/Modal";
 import { Select } from "@/components/controls";
 import { OperationResultDetails, type OperationResultEntry } from "@/components/OperationResultDetails";
-import { ScanFx } from "@/components/TaskProgressPanel";
+import { UnifiedScanProgress } from "@/components/UnifiedScanProgress";
 import { ToolPageShell } from "@/components/ToolPageShell";
 import { useT } from "@/lib/i18n";
 import { formatBytes } from "@/lib/format";
@@ -93,7 +93,6 @@ export function DuplicatesView() {
   const [progress, setProgress] = useState<FileCleanProgress | null>(null);
   // 已耗时：扫描开始时间 + 500ms 心跳计时（与大文件清理页同款）。
   const [scanStartedAt, setScanStartedAt] = useState<number | null>(null);
-  const [elapsedSec, setElapsedSec] = useState(0);
   // selected: path -> 所属组 ID（勾选联动按组校验「至少保留一份」）。
   const [selected, setSelected] = useState<Map<string, string>>(new Map());
   const [loadingMore, setLoadingMore] = useState(false);
@@ -162,19 +161,11 @@ export function DuplicatesView() {
         setSelected(new Map());
         setProgress({ taskId, stage: "analyzing", filesScanned: 0, bytesScanned: 0, elapsedMs: 0 });
         setScanStartedAt(Date.now());
-        setElapsedSec(0);
         setPhase("scanning");
       });
     },
     [roots, minKB, scanMode, showToast, t],
   );
-
-  // 扫描中每 500ms 刷新已耗时。
-  useEffect(() => {
-    if (phase !== "scanning" || scanStartedAt == null) return;
-    const timer = setInterval(() => setElapsedSec((Date.now() - scanStartedAt) / 1000), 500);
-    return () => clearInterval(timer);
-  }, [phase, scanStartedAt]);
 
   /** 菜单选择即发起扫描：标准直接扫主目录；另两项先收集真实范围。 */
   const selectMode = (mode: FileScanMode) => {
@@ -337,18 +328,6 @@ export function DuplicatesView() {
       : kb >= 1024 ? `${(kb / 1024).toFixed(kb % 1024 === 0 ? 0 : 1)}MB`
         : `${kb}KB`;
 
-  const stageText =
-    progress?.stage === "hashing"
-      ? t("正在比较文件内容…")
-      : progress?.stage === "validating"
-        ? t("正在检查可能重复的文件…")
-        : t("正在查找重复文件…");
-
-  const formatDuration = (sec: number) => {
-    const s = Math.max(0, Math.round(sec));
-    return s < 60 ? t("{n} 秒", { n: s }) : t("{m} 分 {s} 秒", { m: Math.floor(s / 60), s: String(s % 60).padStart(2, "0") });
-  };
-
   return (
     <ToolPageShell
       title={t("重复文件清理")}
@@ -495,37 +474,12 @@ export function DuplicatesView() {
       </div>
 
       {phase === "scanning" && (
-        <div className="card p-4" aria-live="polite">
-          <div className="flex items-center gap-2 text-sm">
-            <Loader2 size={15} className="animate-spin text-accent" />
-            <span className="font-medium">{stageText}</span>
-            <span className="ml-auto text-xs text-text-muted tabular-nums">
-              {t("已耗时 {time}", { time: formatDuration(elapsedSec) })}
-            </span>
-          </div>
-          <div className="mt-3">
-            <ScanFx />
-          </div>
-          <div className="flex flex-wrap items-center gap-x-4 text-xs text-text-muted tabular-nums">
-            {progress?.stage === "hashing"
-              ? t("已读取 {count} 个文件 · 已校验 {hashed} 个", {
-                  count: progress?.filesScanned ?? 0,
-                  hashed: progress?.hashedFiles ?? 0,
-                })
-              : t("已扫描 {count} 项 · 已发现 {found} 项", {
-                  count: progress?.filesScanned ?? 0,
-                  found: progress?.hashedFiles ?? 0,
-                })}
-          </div>
-          {progress?.currentPath && (
-            <div className="mt-2 truncate font-mono text-2xs text-text-muted">{progress.currentPath}</div>
-          )}
-          <div className="mt-3 flex justify-end">
-            <Button variant="secondary" size="sm" onClick={() => void cancelDuplicates()}>
-              {t("取消")}
-            </Button>
-          </div>
-        </div>
+        <UnifiedScanProgress
+          kind="duplicate"
+          progress={progress}
+          startedAt={scanStartedAt}
+          onCancel={() => void cancelDuplicates()}
+        />
       )}
 
       {phase === "done" && deleteResult && (

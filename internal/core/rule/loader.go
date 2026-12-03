@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 
 	"github.com/pelletier/go-toml/v2"
@@ -29,6 +30,31 @@ type ValidationError struct {
 	RuleID string // empty for registry-level problems
 	Field  string
 	Msg    string
+}
+
+// Normalize 解析 TOML 并补全可安全推断的默认值，返回一个可直接通过 Validate
+// 的注册表。只做「补默认值」，不放宽任何结构约束。
+//
+// 目前两条：注册表 version 缺失时补 1；纯路径规则（有 paths、无 command、
+// 非 discover）省略 mode 时补成 contents。历史版本的自定义规则与规则包大量省略 mode，清理语义一直是
+// 「清空目录内容、保留目录」，补默认值保持这一语义不变，同时让 Validate
+// 的「mode 必填」约束对路径删除通道真正生效（在 clean 链路上补默认值等价于
+// 让规则作者误以为会整目录删除，因此默认值只在这里补，不放宽校验）。
+func Normalize(data []byte) (*Registry, error) {
+	reg, err := Load(data)
+	if err != nil {
+		return nil, err
+	}
+	if reg.Version < 1 {
+		reg.Version = 1
+	}
+	for i := range reg.Rules {
+		r := &reg.Rules[i]
+		if len(r.Paths) > 0 && !r.IsCommandBased() && !r.IsDiscovered() && r.Mode == "" {
+			r.Mode = PathModeContents
+		}
+	}
+	return reg, nil
 }
 
 func (e ValidationError) Error() string {
@@ -59,6 +85,12 @@ var registryFileCache = struct {
 }{entries: map[string]registryFileCacheEntry{}}
 
 // LoadFile 按路径、大小与修改时间复用解析结果；返回副本供调用方合并。
+//
+// 解析成功后立即执行 Validate：自定义规则目录与规则包都经由此函数加载，
+// 若只在 Load 里解析不做校验，一个手写的 TOML 就能让 measure_only 携带
+// command 或绕过 no_path_delete 的结构约束。校验失败一律返回错误，
+// 调用方（loadRegistry / enabledRulePackRegistry）据此跳过该文件，
+// 而不是把一条结构不合法的规则静默合并进删除闸门。
 func LoadFile(path string) (*Registry, error) {
 	registryFileCache.Lock()
 	defer registryFileCache.Unlock()
@@ -74,10 +106,19 @@ func LoadFile(path string) (*Registry, error) {
 	if err != nil {
 		return nil, err
 	}
-	reg, err := Load(data)
+	reg, err := Normalize(data)
 	if err != nil {
 		delete(registryFileCache.entries, path)
 		return nil, err
+	}
+	if errs := reg.Validate(); len(errs) > 0 {
+		delete(registryFileCache.entries, path)
+		// 全部错误拼进 message，便于用户一次性修完。
+		msgs := make([]string, 0, len(errs))
+		for _, e := range errs {
+			msgs = append(msgs, e.Error())
+		}
+		return nil, fmt.Errorf("规则校验失败（%s）: %s", filepath.Base(path), strings.Join(msgs, "; "))
 	}
 	after, err := os.Stat(path)
 	if err == nil && os.SameFile(info, after) && after.Size() == info.Size() && after.ModTime().Equal(info.ModTime()) {
@@ -184,7 +225,7 @@ func merge(dst, src *Registry) {
 // Validate checks a registry for structural and semantic problems. It
 // accumulates all errors rather than stopping at the first, so a rule file
 // can be corrected in one pass.
-func (r *Registry) Validate() []ValidationError {
+func (r Registry) Validate() []ValidationError {
 	var errs []ValidationError
 	seen := map[string]bool{}
 

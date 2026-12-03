@@ -94,14 +94,16 @@ func toolDefs() []toolDef {
 		{
 			Name:  "cachepal_clean",
 			Title: "Clean selected rules",
-			Description: "The only tool that deletes. Moves items to the OS trash (undoable). Requires confirm=true. " +
-				"Items with risk other than \"safe\" additionally require the planToken from cachepal_plan, and the " +
-				"token is rejected if the on-disk state changed since planning.",
+			Description: "The only tool that deletes. Moves items to the OS trash (undoable). Requires confirm=true, the " +
+				"planToken from cachepal_plan, and the user to have enabled MCP delete permission in CachePal's " +
+				"\"AI access\" panel (otherwise the tool refuses; there is no way to enable it from here). sensitive and " +
+				"measure_only items are always refused and must be handed back to the user. The token is rejected if " +
+				"the on-disk state changed since planning.",
 			Annotations: map[string]any{"readOnlyHint": false, "destructiveHint": true, "idempotentHint": false},
 			InputSchema: objectSchema(map[string]any{
 				"ruleIds":        arraySchema("string", "Rule ids to clean. Must come from cachepal_scan or cachepal_plan."),
 				"confirm":        boolSchema("Must be true to actually delete. When false or omitted the call is a dry run."),
-				"planToken":      stringSchema("Token from cachepal_plan. Required when any rule is not risk \"safe\"."),
+				"planToken":      stringSchema("Token from cachepal_plan. Required for every clean call, including risk \"safe\"."),
 				"confirmMeasure": boolSchema("Explicit second confirmation for measure_only items (model weights, shared blobs)."),
 				"scope":          arraySchema("string", "Directories or drive roots to scan before cleaning. Omit to use configured roots."),
 			}, "ruleIds"),
@@ -626,10 +628,16 @@ func (s *Server) toolClean(ctx context.Context, args json.RawMessage) (any, erro
 			strings.Join(unknown, ", "))
 	}
 
-	// 非 safe 项必须有 plan token：这是「agent 可以计划，但不能凭记忆删除」的闸门。
+	// 所有真实删除都要过两道独立闸门：
+	//   1. 用户授权（GUI 写入的 grant），agent 无法自行获得；
+	//   2. plan token，证明「先计划、再删除」且计划后磁盘状态未变。
 	// dry-run 不删除任何东西，因此不要求 token——预览应该是零成本的。
 	if in.Confirm {
-		if err := s.cleanGate(picked, in.PlanToken, current); err != nil {
+		allow, ok, reason := s.auth.current()
+		if !ok {
+			return nil, errors.New(reason)
+		}
+		if err := s.cleanGate(picked, in.PlanToken, current, allow); err != nil {
 			return nil, err
 		}
 	}
@@ -680,21 +688,28 @@ func (s *Server) toolClean(ctx context.Context, args json.RawMessage) (any, erro
 // cleanGate 判断一次 clean 请求是否被允许。
 //
 // 它不重复 core 的安全判断（risk / policy / identity 仍在执行器里硬性生效），
-// 只回答一个 MCP 特有的问题：调用方是否真的先做过计划，且计划仍然成立。
-// 单独抽出来是为了能被直接测试——这是「agent 不能凭记忆删除」的唯一凭据。
-func (s *Server) cleanGate(picked []scan.Candidate, token string, current map[string]int64) error {
-	var nonSafe []string
+// 只回答 MCP 特有的问题：用户是否授权了这条规则，且调用方是否真的先做过
+// 计划、计划是否仍然成立。单独抽出来是为了能被直接测试——这是「agent 不能
+// 凭记忆、也不能绕过用户删除」的唯一凭据。
+//
+// 三道判定，任意一道失败都拒绝整次调用：
+//  1. 每一条被选中的规则都必须在用户授权范围内（sensitive / measure_only
+//     永远不在范围内，需要 GUI 的二次确认）。
+//  2. planToken 必填——包括全部为 risk "safe" 的调用。
+//  3. token 与当前磁盘状态一致，且授权的路径集合完全包含本次要删的路径。
+func (s *Server) cleanGate(picked []scan.Candidate, token string, current map[string]int64, allow grantAllowance) error {
+	if len(picked) == 0 {
+		return errors.New("nothing selected")
+	}
+	var total int64
 	for _, c := range picked {
-		if c.Risk != rule.RiskSafe {
-			nonSafe = append(nonSafe, c.RuleID)
+		total += c.SizeBytes
+		if err := allow.allows(c.RuleID, string(c.Risk), total); err != nil {
+			return err
 		}
 	}
-	if len(nonSafe) > 0 && token == "" {
-		return fmt.Errorf("planToken required: %s not risk \"safe\"; call cachepal_plan first and pass its planToken",
-			strings.Join(nonSafe, ", "))
-	}
 	if token == "" {
-		return nil
+		return errors.New("planToken required: call cachepal_plan first and pass the token it returns")
 	}
 	rec, ok := s.plans.lookup(token)
 	if !ok {
@@ -705,6 +720,8 @@ func (s *Server) cleanGate(picked []scan.Candidate, token string, current map[st
 			strings.Join(stale, ", "))
 	}
 	for _, c := range picked {
+		// token 必须覆盖候选的**全部**执行路径，而不只是第一条：候选可能在
+		// 计划后被追加路径（或在多路径规则里部分变化）。
 		for _, p := range c.ExecutionPaths() {
 			if !rec.allows(c.RuleID, p) {
 				return fmt.Errorf("planToken does not authorize %s (%s); call cachepal_plan again", c.RuleID, p)

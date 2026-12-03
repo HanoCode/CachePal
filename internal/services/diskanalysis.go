@@ -2,6 +2,8 @@ package services
 
 import (
 	"context"
+	"fmt"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -96,6 +98,20 @@ type DiskAnalysisResultDTO struct {
 	Entries         []DiskEntryDTO  `json:"entries"`
 	RemainderCount  int             `json:"remainderCount"`
 	Hierarchy       *DiskDirNodeDTO `json:"directoryHierarchy"`
+}
+
+// DiskShallowDTO 是一次逐层展开的结果。
+// QuickPath 为 true 表示走的是系统索引（只覆盖已索引文件，体积可能偏小），
+// 前端必须据此提示，不得当成完整结果。
+type DiskShallowDTO struct {
+	Denied     bool            `json:"denied"`
+	Root       string          `json:"root"`
+	Mode       string          `json:"mode"`
+	ScannedAt  string          `json:"scannedAt"`
+	Entries    []DiskEntryDTO  `json:"entries"`
+	TotalBytes int64           `json:"totalBytes"`
+	QuickPath  bool            `json:"quickPath"`
+	Coverage   DiskCoverageDTO `json:"coverage"`
 }
 
 // DiskRemainderPageDTO 是余量分页。
@@ -328,6 +344,55 @@ func recentDiskRoots(store *diskanalysis.SnapStore) []string {
 	return out
 }
 
+// ScanShallow 逐层展开 dir 的直接子项，返回该层的条目与总体积。
+// mode="quick" 走系统索引（仅 macOS，速度快但只覆盖已索引文件）；
+// 其他值走完整测量。快速路径不可用时返回 ErrQuickPathUnavailable，
+// 由前端提示并回退，绝不在服务端悄悄改用完整扫描冒充快速结果。
+//
+// 这是一次性调用（不进入会话表、不落快照）：它只服务于下钻交互，
+// 删除校验仍然只认 StartScan 建立的会话。
+func (s *DiskAnalysisService) ScanShallow(dir string, mode string) (DiskShallowDTO, error) {
+	if !s.gate() {
+		return DiskShallowDTO{Denied: true}, nil
+	}
+	if strings.TrimSpace(dir) == "" {
+		return DiskShallowDTO{}, fmt.Errorf("未指定目录")
+	}
+	shallowMode := diskanalysis.ModeShallowFull
+	if mode == "quick" {
+		shallowMode = diskanalysis.ModeQuickShallow
+	}
+	res, err := (&diskanalysis.Scanner{Root: dir, DirIndex: s.index}).ScanShallow(s.ctx, dir, shallowMode)
+	if err != nil {
+		return DiskShallowDTO{}, err
+	}
+	entries := make([]DiskEntryDTO, len(res.Entries))
+	for i, e := range res.Entries {
+		entries[i] = DiskEntryDTO{
+			Name: e.Name, Path: e.Path, Bytes: e.Bytes, FileCount: e.FileCount,
+			IsDir: e.IsDir, ModifiedAt: e.ModifiedAt,
+		}
+	}
+	return DiskShallowDTO{
+		Root:       res.Root,
+		Mode:       string(res.Mode),
+		ScannedAt:  res.ScannedAt.Format(time.RFC3339),
+		Entries:    entries,
+		TotalBytes: res.TotalBytes,
+		QuickPath:  res.Coverage.QuickPath,
+		Coverage: DiskCoverageDTO{
+			PermissionDenied: res.Coverage.PermissionDenied,
+			ReadErrors:       res.Coverage.ReadErrors,
+			LinkOrMount:      res.Coverage.LinkOrMount,
+		},
+	}, nil
+}
+
+// IsQuickScanUnavailable 报告错误是否表示快速路径不可用（前端据此提示回退）。
+func IsQuickScanUnavailable(err error) bool {
+	return diskanalysis.IsQuickUnavailable(err)
+}
+
 // StartScan 在后台扫描 root，进度经 sysmaint:diskanalysis:progress 推送
 // （后端 100ms 节流），结束经 sysmaint:diskanalysis:done。返回 taskID；
 // 开关未启用返回空串。
@@ -434,11 +499,16 @@ func (s *DiskAnalysisService) storeDiskSession(res *diskanalysis.Result) {
 		sess.identities[e.Path] = e.Identity
 	}
 	for _, d := range res.Dirs {
-		if _, found := sess.sizes[d.Path]; !found {
+		// 顶层条目已在上面登记（含 isDir）。快照里的 Dirs 是全量目录聚合，
+		// 会覆盖同名条目；因此这里必须保留已有的 isDir 判定，否则目录会被
+		// 当成文件走身份严格校验——目录的 size/mtime 随内容变化，必然误拒。
+		if isDir, found := sess.isDir[d.Path]; found && isDir {
 			sess.sizes[d.Path] = d.Bytes
-			sess.isDir[d.Path] = true
-			sess.identities[d.Path] = d.Identity
+			continue
 		}
+		sess.sizes[d.Path] = d.Bytes
+		sess.isDir[d.Path] = true
+		sess.identities[d.Path] = d.Identity
 	}
 	s.mu.Lock()
 	s.disk[res.ScanID] = sess
@@ -575,6 +645,18 @@ func (s *DiskAnalysisService) Reveal(path string) string {
 
 // diskEntryCandidate 把一条分析条目包装成 clean 管线候选（与 largeFileCandidate
 // 同款：risk confirm，进回收站）。
+// canonicalPath 返回路径的规范形式（解析符号链接后的真实路径）。
+// 扫描器在 Scan 入口就对根路径做过 EvalSymlinks，会话里存的是规范路径；
+// 删除时前端可能传来 /tmp/... 这类等价的符号链接写法，需要在比对前统一。
+// 解析失败时返回错误，调用方必须按「不在会话内」处理（fail-closed）。
+func canonicalPath(path string) (string, error) {
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Clean(resolved), nil
+}
+
 func diskEntryCandidate(path string, size int64, snapshots ...identity.FileIdentity) scan.Candidate {
 	name := filepath.Base(path)
 	snap := identity.Capture(path)
@@ -620,7 +702,18 @@ func (s *DiskAnalysisService) Delete(scanID string, paths []string) FileCleanRes
 			continue
 		}
 		seen[p] = true
-		size, ok := sess.sizes[p]
+		// 会话里存的是扫描根经 EvalSymlinks 后的真实路径（/tmp → /private/tmp）。
+		// 前端传来的路径可能是另一种等价写法，因此：精确命中优先，
+		// 否则规范化后再查一次。规范化失败即视为不在会话内（fail-closed）。
+		// 之后的 isDir / identities 查找必须统一用这个 key，不能退回原始 p。
+		key := p
+		size, ok := sess.sizes[key]
+		if !ok {
+			if canon, err := canonicalPath(p); err == nil {
+				key = canon
+				size, ok = sess.sizes[key]
+			}
+		}
 		if !ok {
 			result.SkippedCount++
 			result.Items = append(result.Items, FileCleanItemDTO{Path: p, Status: "skipped", Note: "路径不在扫描结果中"})
@@ -631,7 +724,17 @@ func (s *DiskAnalysisService) Delete(scanID string, paths []string) FileCleanRes
 			result.Items = append(result.Items, FileCleanItemDTO{Path: p, Status: "skipped", Note: "受保护的路径已跳过"})
 			continue
 		}
-		snap, ok := sess.identities[p]
+		// 目录：只要求仍存在（目录聚合随内容变化，强校验会误拒）。
+		if sess.isDir[key] {
+			if _, statErr := os.Lstat(p); statErr != nil {
+				result.SkippedCount++
+				result.Items = append(result.Items, FileCleanItemDTO{Path: p, Status: "skipped", Note: "目录已不存在，请重新扫描"})
+				continue
+			}
+			cands = append(cands, diskEntryCandidate(p, size))
+			continue
+		}
+		snap, ok := sess.identities[key]
 		if !ok {
 			result.SkippedCount++
 			result.Items = append(result.Items, FileCleanItemDTO{Path: p, Status: "skipped", Note: "路径缺少扫描身份快照，请重新扫描"})

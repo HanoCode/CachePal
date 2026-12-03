@@ -233,6 +233,7 @@ func TestCleanDryRunDeletesNothing(t *testing.T) {
 
 func TestCleanWithoutTokenIsRefusedForNonSafe(t *testing.T) {
 	s, out := newTestServer(t)
+	allowAllForTest(t)
 	_, msg, isErr := callTool(t, s, out, "cachepal_clean",
 		`{"ruleIds":["generic:Caches"],"confirm":true,"scope":["`+s.eng.Home+`"]}`)
 	if !isErr {
@@ -246,32 +247,183 @@ func TestCleanWithoutTokenIsRefusedForNonSafe(t *testing.T) {
 	}
 }
 
+// allowAllForTest 在临时目录写入一份「不需要逐条白名单」的用户授权，
+// 并让本次会话读到它。用于只验证 token / 风险语义、不关心白名单的用例。
+func allowAllForTest(t *testing.T) {
+	t.Helper()
+	dir := t.TempDir()
+	t.Setenv("CACHEPAL_STATE_DIR", dir)
+	t.Setenv(grantNonceEnv, "")
+	if _, err := WriteGrant(grantAllowance{Enabled: true}, dir); err != nil {
+		t.Fatalf("WriteGrant: %v", err)
+	}
+}
+
+// TestGrantLifecycle 覆盖授权文件的签名、过期、nonce 绑定与撤销语义：
+// 手改文件、过期、会话 nonce 不匹配、删除文件都必须让删除工具失活（fail-closed）。
+func TestGrantLifecycle(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("CACHEPAL_STATE_DIR", dir)
+	t.Setenv(grantNonceEnv, "")
+
+	if _, ok, _ := loadGrant(); ok {
+		t.Fatal("no grant file must mean no authorization")
+	}
+	if _, err := WriteGrant(grantAllowance{Enabled: true}, dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, reason := loadGrant(); !ok {
+		t.Fatalf("fresh grant must be valid: %s", reason)
+	}
+
+	// 篡改：改动预算字段但保留旧签名，必须被拒绝。
+	path := filepath.Join(dir, "mcp-grant.json")
+	raw, _ := os.ReadFile(path)
+	var a grantAllowance
+	_ = json.Unmarshal(raw, &a)
+	a.MaxBytes = 1 << 40
+	bad, _ := json.Marshal(a)
+	_ = os.WriteFile(path, bad, 0o600)
+	if _, ok, reason := loadGrant(); ok || !strings.Contains(reason, "签名") {
+		t.Fatalf("tampered grant must be rejected, got ok=%v reason=%q", ok, reason)
+	}
+
+	// 过期。
+	if _, err := WriteGrant(grantAllowance{
+		Enabled: true, ExpiresAt: time.Now().UTC().Add(-time.Minute).Format(time.RFC3339),
+	}, dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, reason := loadGrant(); ok || !strings.Contains(reason, "过期") {
+		t.Fatalf("expired grant must be rejected, got ok=%v reason=%q", ok, reason)
+	}
+
+	// 会话 nonce 不匹配：授权存在，但本次会话不是从 GUI 启动的。
+	nonce, err := WriteGrant(grantAllowance{Enabled: true}, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(grantNonceEnv, "different-nonce")
+	if _, ok, reason := loadGrant(); ok || !strings.Contains(reason, "nonce") {
+		t.Fatalf("nonce mismatch must be rejected, got ok=%v reason=%q", ok, reason)
+	}
+	t.Setenv(grantNonceEnv, nonce)
+	if _, ok, _ := loadGrant(); !ok {
+		t.Fatal("matching nonce must be accepted")
+	}
+
+	// 撤销。
+	if err := RevokeGrant(dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, _ := loadGrant(); ok {
+		t.Fatal("revoked grant must not authorize anything")
+	}
+}
+
+// TestCleanHonorsRuleAllowlist 验证 GUI 写入的规则白名单对真实调用生效：
+// 名单内的规则可以清理，名单外的规则被拒绝。
+func TestCleanHonorsRuleAllowlist(t *testing.T) {
+	s, out := newTestServer(t)
+	dir := t.TempDir()
+	t.Setenv("CACHEPAL_STATE_DIR", dir)
+	t.Setenv(grantNonceEnv, "")
+	if _, err := WriteGrant(grantAllowance{Enabled: true, RuleAllowlist: []string{"some-other-rule"}}, dir); err != nil {
+		t.Fatal(err)
+	}
+	_, msg, isErr := callTool(t, s, out, "cachepal_clean",
+		`{"ruleIds":["generic:Caches"],"confirm":true,"scope":["`+s.eng.Home+`"]}`)
+	if !isErr || !strings.Contains(msg, "白名单") {
+		t.Fatalf("rule outside the allowlist must be refused, got isErr=%v msg=%q", isErr, msg)
+	}
+}
+
 func TestCleanGate(t *testing.T) {
 	s, _ := newTestServer(t)
 
 	safe := scan.Candidate{RuleID: "safe-rule", Risk: rule.RiskSafe, SizeBytes: 10}
 	sensitive := scan.Candidate{RuleID: "hist-rule", Risk: rule.RiskSensitive, SizeBytes: 100 << 20}
+	grantAll := grantAllowance{Enabled: true, Version: grantVersion}
 
-	if err := s.cleanGate([]scan.Candidate{safe}, "", map[string]int64{"safe-rule": 10}); err != nil {
-		t.Fatalf("safe item must not need a token: %v", err)
+	// safe 项也必须带 token：agent 不能凭记忆删除。
+	if err := s.cleanGate([]scan.Candidate{safe}, "", map[string]int64{"safe-rule": 10}, grantAll); err == nil ||
+		!strings.Contains(err.Error(), "planToken required") {
+		t.Fatalf("safe item without token must be refused, got %v", err)
 	}
-	if err := s.cleanGate([]scan.Candidate{sensitive}, "", map[string]int64{"hist-rule": 100 << 20}); err == nil {
-		t.Fatal("sensitive item without token must be refused")
+	// 计划必须与「本次扫描实际看到的候选」一致，所以逐场景签发 token。
+	// 计划必须与本次扫描完全一致（多出的项也算 stateChanged），因此每场景单独签发。
+	safeToken, _ := s.plans.issue([]planItem{{RuleID: "safe-rule", SizeBytes: 10}})
+	if err := s.cleanGate([]scan.Candidate{safe}, safeToken, map[string]int64{"safe-rule": 10}, grantAll); err != nil {
+		t.Fatalf("safe item with a valid token must be accepted: %v", err)
 	}
 
-	token, _ := s.plans.issue([]planItem{{RuleID: "hist-rule", SizeBytes: 100 << 20}})
-	if err := s.cleanGate([]scan.Candidate{sensitive}, token, map[string]int64{"hist-rule": 100 << 20}); err != nil {
-		t.Fatalf("valid token must be accepted: %v", err)
+	// sensitive 项即使在授权范围内也拒绝：需要 GUI 的二次确认。
+	sensToken, _ := s.plans.issue([]planItem{{RuleID: "hist-rule", SizeBytes: 100 << 20}})
+	err := s.cleanGate([]scan.Candidate{sensitive}, sensToken, map[string]int64{"hist-rule": 100 << 20}, grantAll)
+	if err == nil || !strings.Contains(err.Error(), "sensitive") {
+		t.Fatalf("sensitive item must be refused over MCP, got %v", err)
+	}
+
+	// 更保守的等级（confirm）在授权范围内可以清理。
+	confirm := scan.Candidate{RuleID: "safe-rule", Risk: rule.RiskConfirm, SizeBytes: 10}
+	confirmToken, _ := s.plans.issue([]planItem{{RuleID: "safe-rule", SizeBytes: 10}})
+	if err := s.cleanGate([]scan.Candidate{confirm}, confirmToken, map[string]int64{"safe-rule": 10}, grantAll); err != nil {
+		t.Fatalf("confirm item with a valid token must be accepted: %v", err)
+	}
+
+	// 计划后存在但本次扫描不再出现的项：视为计划失效，必须重新计划。
+	grown, _ := s.plans.issue([]planItem{{RuleID: "safe-rule", SizeBytes: 10}, {RuleID: "gone", SizeBytes: 1}})
+	err = s.cleanGate([]scan.Candidate{confirm}, grown, map[string]int64{"safe-rule": 10}, grantAll)
+	if err == nil || !strings.Contains(err.Error(), "stateChanged") {
+		t.Fatalf("vanished item must be rejected, got %v", err)
 	}
 	// 体量增长 50%：计划已过期，必须重新计划。
-	err := s.cleanGate([]scan.Candidate{sensitive}, token, map[string]int64{"hist-rule": 150 << 20})
+	grownToken, _ := s.plans.issue([]planItem{{RuleID: "safe-rule", SizeBytes: 10}})
+	err = s.cleanGate([]scan.Candidate{confirm}, grownToken, map[string]int64{"safe-rule": 10 << 20}, grantAll)
 	if err == nil || !strings.Contains(err.Error(), "stateChanged") {
 		t.Fatalf("grown state must be rejected, got %v", err)
 	}
-	// 项消失同样视为计划失效。
-	err = s.cleanGate([]scan.Candidate{sensitive}, token, map[string]int64{})
-	if err == nil || !strings.Contains(err.Error(), "stateChanged") {
-		t.Fatalf("vanished item must be rejected, got %v", err)
+
+	// 规则白名单：不在名单里的规则拒绝。
+	scoped := grantAllowance{Enabled: true, Version: grantVersion, RuleAllowlist: []string{"other-rule"}}
+	if err := s.cleanGate([]scan.Candidate{confirm}, confirmToken, map[string]int64{"safe-rule": 10}, scoped); err == nil {
+		t.Fatal("rule outside the user allowlist must be refused")
+	}
+
+	// 体积预算：超过单次上限拒绝。
+	tiny := grantAllowance{Enabled: true, Version: grantVersion, MaxBytes: 1 << 10}
+	big := scan.Candidate{RuleID: "safe-rule", Risk: rule.RiskConfirm, SizeBytes: 2 << 20}
+	bigToken, _ := s.plans.issue([]planItem{{RuleID: "safe-rule", SizeBytes: 2 << 20}})
+	if err := s.cleanGate([]scan.Candidate{big}, bigToken, map[string]int64{"safe-rule": 2 << 20}, tiny); err == nil {
+		t.Fatal("clean exceeding the byte budget must be refused")
+	}
+}
+
+// TestCleanRequiresUserGrant 验证默认（没有 GUI 授权）时删除工具整体不可用，
+// 且 dry-run 仍然可用——预览是只读的，不需要授权。
+func TestCleanRequiresUserGrant(t *testing.T) {
+	s, out := newTestServer(t)
+	// 没有任何授权文件：模拟「用户从未在 GUI 中开启 MCP 删除权限」。
+	t.Setenv(grantNonceEnv, "")
+	t.Setenv("CACHEPAL_STATE_DIR", t.TempDir())
+
+	_, msg, isErr := callTool(t, s, out, "cachepal_clean",
+		`{"ruleIds":["generic:Caches"],"confirm":true,"scope":["`+s.eng.Home+`"]}`)
+	if !isErr {
+		t.Fatal("confirm=true without a user grant must be refused")
+	}
+	if !strings.Contains(msg, "AI 接入") {
+		t.Fatalf("error should point at the GUI grant panel, got %q", msg)
+	}
+	if _, err := os.Stat(filepath.Join(s.eng.Home, "Library", "Caches", "FakeApp")); err != nil {
+		t.Fatalf("refused clean still removed data: %v", err)
+	}
+
+	// dry-run 不受授权影响。
+	_, _, isErr = callTool(t, s, out, "cachepal_clean",
+		`{"ruleIds":["generic:Caches"],"scope":["`+s.eng.Home+`"]}`)
+	if isErr {
+		t.Fatal("dry run must not require a user grant")
 	}
 }
 

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { FileArchive, FolderSearch, Loader2, RefreshCw, Trash2, Undo2 } from "lucide-react";
+import { FileArchive, FolderSearch, FolderOpen, Loader2, RefreshCw, Trash2, Undo2, CalendarDays, HardDrive, FileIcon } from "lucide-react";
 import {
   InstallerService,
 } from "../../bindings/github.com/HanoCode/CachePal/internal/services";
@@ -58,6 +58,7 @@ export function InstallerView() {
   const [lastResult, setLastResult] = useState<FileCleanResultDTO | null>(null);
   const [undone, setUndone] = useState(false);
   const [error, setError] = useState("");
+  const [selectedItem, setSelectedItem] = useState<InstallerItem | null>(null);
 
   const load = useCallback(async () => {
     const startedAt = Date.now();
@@ -114,6 +115,15 @@ export function InstallerView() {
     setUndone(ok);
     if (ok) await load();
   }, [lastResult, load]);
+
+  const reveal = useCallback(async (path: string) => {
+    try {
+      const err = await InstallerService.Reveal(path);
+      if (err) setError(err);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }, []);
 
   const items = result?.items ?? [];
   const total = items.reduce((n, it) => n + it.size, 0);
@@ -190,11 +200,13 @@ export function InstallerView() {
           </div>
         ) : (
           items.map((it) => (
-            <label key={it.path} className={toolRowClass}>
+            <div key={it.path} className={`${toolRowClass} cursor-pointer`} onClick={() => setSelectedItem(it)}>
               <input
                 type="checkbox"
                 className="mt-1 size-4 shrink-0"
                 checked={checked.has(it.path)}
+                aria-label={it.name}
+                onClick={(e) => e.stopPropagation()}
                 onChange={(e) => {
                   setChecked((prev) => {
                     const next = new Set(prev);
@@ -205,12 +217,28 @@ export function InstallerView() {
                 }}
               />
               <div className="min-w-0 flex-1">
-                <div className="truncate text-sm font-medium">{it.name}</div>
+                <div className="flex items-center gap-2">
+                  <Hint content={t("查看详情")}>
+                    <button type="button" className="focus-ring interactive truncate text-sm font-medium hover:text-accent">
+                      {it.name}
+                    </button>
+                  </Hint>
+                </div>
                 <Hint content={it.path}><div className="truncate text-xs text-text-muted">{it.path}</div></Hint>
               </div>
               <span className={toolStatusClass(true)}>{it.source} · {it.kind.toUpperCase()}</span>
               <SizeText bytes={it.size} />
-            </label>
+              <Hint content={t("打开所在目录")}>
+                <button
+                  type="button"
+                  aria-label={t("打开所在目录")}
+                  onClick={(e) => { e.stopPropagation(); void reveal(it.path); }}
+                  className="focus-ring interactive shrink-0 rounded-lg p-2 text-text-muted hover:bg-surface-2 hover:text-text"
+                >
+                  <FolderOpen size={14} />
+                </button>
+              </Hint>
+            </div>
           ))
         )}
       </ToolPageShell>
@@ -236,6 +264,76 @@ export function InstallerView() {
         <div className="px-5 py-4">
           <OperationResultDetails entries={entries} />
         </div>
+      </Drawer>
+
+      {/* 安装包详情抽屉 */}
+      <Drawer open={selectedItem !== null} onClose={() => setSelectedItem(null)} title={t("安装包详情")}>
+        {selectedItem && (
+          <div className="px-5 py-4">
+            <div className="space-y-4">
+              <div className="flex items-start gap-3">
+                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-surface-2">
+                  <FileIcon size={24} className="text-text-muted" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <h3 className="text-sm font-medium text-text">{selectedItem.name}</h3>
+                  <p className="mt-1 text-xs text-text-muted break-all">{selectedItem.path}</p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 rounded-lg border border-border p-3 text-xs">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-1 text-text-muted">
+                    <HardDrive size={12} />
+                    <span>大小</span>
+                  </div>
+                  <div className="font-medium">{formatBytes(selectedItem.size)}</div>
+                </div>
+                <div className="space-y-1">
+                  <div className="flex items-center gap-1 text-text-muted">
+                    <CalendarDays size={12} />
+                    <span>修改时间</span>
+                  </div>
+                  <div className="font-medium">{selectedItem.modified}</div>
+                </div>
+                <div className="space-y-1">
+                  <div className="text-text-muted">来源</div>
+                  <div className="font-medium">{selectedItem.source}</div>
+                </div>
+                <div className="space-y-1">
+                  <div className="text-text-muted">类型</div>
+                  <div className="font-medium">{selectedItem.kind.toUpperCase()}</div>
+                </div>
+              </div>
+
+              <div className="text-xs text-text-secondary">
+                <p className="leading-relaxed">
+                  {selectedItem.kind.toLowerCase() === 'dmg' && '此文件为 macOS 磁盘映像，包含可安装的应用程序。'}
+                  {selectedItem.kind.toLowerCase() === 'pkg' && '此文件为 macOS 安装包，双击后可运行安装向导。'}
+                  {selectedItem.kind.toLowerCase() === 'msi' && '此文件为 Windows 安装程序包，通常由系统自动处理。'}
+                  {selectedItem.kind.toLowerCase() === 'exe' && '此文件为 Windows 可执行安装程序。'}
+                  {selectedItem.kind.toLowerCase() === 'iso' && '此文件为光盘映像文件，可挂载或刻录到光盘。'}
+                  {selectedItem.kind.toLowerCase() === 'xip' && '此文件为 macOS 压缩归档，由苹果官方分发。'}
+                  {' 删除后将移动到系统回收站，可以随时还原。'}
+                </p>
+              </div>
+
+              <div className="flex justify-end gap-2 border-t border-border pt-4">
+                <Button variant="ghost" size="sm" onClick={() => setSelectedItem(null)}>
+                  {t("关闭")}
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  icon={FolderOpen}
+                  onClick={() => void reveal(selectedItem.path)}
+                >
+                  {t("打开所在目录")}
+                </Button>
+              </div>
+            </div>
+          </div>
+        )}
       </Drawer>
     </>
   );

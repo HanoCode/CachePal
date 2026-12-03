@@ -10,6 +10,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/HanoCode/CachePal/internal/core/executil"
 )
 
 // Action 是一个可执行的刷新动作。
@@ -82,7 +84,8 @@ func Run(ctx context.Context, id string) Result {
 	}
 	cctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	out, err := exec.CommandContext(cctx, argv[0], argv[1:]...).CombinedOutput()
+	// 固定系统目录解析 argv[0]：刷新命令来自内置白名单，不得经 PATH 查找。
+	out, err := executil.Run(cctx, timeout, argv[0], argv[1:]...)
 	if err != nil {
 		msg := strings.TrimSpace(string(out))
 		if msg == "" {

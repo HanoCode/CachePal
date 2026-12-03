@@ -4,12 +4,17 @@ package guard
 
 import (
 	"context"
-	"os/exec"
+	"github.com/HanoCode/CachePal/internal/core/executil"
 )
 
 // listProcesses 用 tasklist 枚举进程。
 func listProcesses(ctx context.Context) ([]string, error) {
-	out, err := exec.CommandContext(ctx, "tasklist", "/FO", "CSV", "/NH").Output()
+	cmd, cancel, err := executil.Command(ctx, executil.DefaultTimeout, "tasklist", "/FO", "CSV", "/NH")
+	if err != nil {
+		return nil, err
+	}
+	defer cancel()
+	out, err := cmd.Output()
 	if err != nil {
 		return nil, err
 	}

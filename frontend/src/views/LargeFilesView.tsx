@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { FileSearch, FolderOpen, Loader2, RefreshCw, Search, Trash2, Undo2, X } from "lucide-react";
+import { FileSearch, FolderOpen, RefreshCw, Search, Trash2, Undo2, X } from "lucide-react";
 import { Events } from "@wailsio/runtime";
 import { Button } from "@/components/Button";
 import { EmptyState } from "@/components/EmptyState";
@@ -9,7 +9,7 @@ import { CustomScanDialog } from "@/components/CustomScanDialog";
 import { Modal } from "@/components/Modal";
 import { Select } from "@/components/controls";
 import { OperationResultDetails, type OperationResultEntry } from "@/components/OperationResultDetails";
-import { ScanFx } from "@/components/TaskProgressPanel";
+import { UnifiedScanProgress } from "@/components/UnifiedScanProgress";
 import { ToolPageShell } from "@/components/ToolPageShell";
 import { SizeText } from "@/components/SizeText";
 import { formatBytes } from "@/lib/format";
@@ -68,9 +68,9 @@ export function LargeFilesView() {
   const [progress, setProgress] = useState<FileCleanProgress | null>(null);
   // 已耗时：扫描开始时间 + 500ms 心跳计时（事件间隔可能很长，本地计时保证连续走动）。
   const [scanStartedAt, setScanStartedAt] = useState<number | null>(null);
-  const [elapsedSec, setElapsedSec] = useState(0);
   const [renderCount, setRenderCount] = useState(RENDER_BATCH);
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [quickScan, setQuickScan] = useState<boolean>(false);
 
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -118,15 +118,16 @@ export function LargeFilesView() {
   }, []);
 
   const startScan = useCallback(
-    (opts?: { roots?: string[]; minMB?: number; mode?: FileScanMode; taskPromise?: Promise<string> }) => {
+    (opts?: { roots?: string[]; minMB?: number; mode?: FileScanMode; taskPromise?: Promise<string>; quick?: boolean }) => {
       const scanRoots = opts?.roots ?? roots;
       const threshold = opts?.minMB ?? minMB;
       const nextMode = opts?.mode ?? scanMode;
+      const useQuick = opts?.quick ?? false;
       // 未选择目录时默认扫描用户的磁盘（系统盘；后端遍历期自动跳过受保护路径）。
       const effectiveRoots = scanRoots.length > 0 ? scanRoots : ["/"];
       setScanMode(nextMode);
       setRoots(scanRoots);
-      void (opts?.taskPromise ?? scanLargeFiles(effectiveRoots, threshold, "full")).then((taskId) => {
+      void (opts?.taskPromise ?? scanLargeFiles(effectiveRoots, threshold, useQuick ? "quick" : "full")).then((taskId) => {
         if (!taskId) {
           showToast(t("大文件清理未启用"), "error");
           return;
@@ -137,21 +138,20 @@ export function LargeFilesView() {
         hasResultRef.current = false;
         setDeleteResult(null);
         setSelected(new Set());
-        setProgress({ taskId, stage: "analyzing", filesScanned: 0, bytesScanned: 0, elapsedMs: 0 });
+        setProgress({ 
+          taskId, 
+          stage: useQuick ? "快速扫描中..." : "分析中...", 
+          filesScanned: 0, 
+          bytesScanned: 0, 
+          elapsedMs: 0 
+        });
         setScanStartedAt(Date.now());
-        setElapsedSec(0);
         setPhase("scanning");
       });
     },
     [roots, minMB, scanMode, showToast, t],
   );
 
-  // 扫描中每 500ms 刷新已耗时。
-  useEffect(() => {
-    if (phase !== "scanning" || scanStartedAt == null) return;
-    const timer = setInterval(() => setElapsedSec((Date.now() - scanStartedAt) / 1000), 500);
-    return () => clearInterval(timer);
-  }, [phase, scanStartedAt]);
 
   /** 菜单选择即发起扫描：标准直接扫主目录；另两项先收集真实范围。 */
   const selectMode = (mode: FileScanMode) => {
@@ -255,10 +255,6 @@ export function LargeFilesView() {
   const entries = result?.entries ?? [];
   const idle = phase === "idle";
   const sizeLabel = (mb: number) => (mb >= 1024 ? `${(mb / 1024).toFixed(mb % 1024 === 0 ? 0 : 1)}GB` : `${mb}MB`);
-  const formatDuration = (sec: number) => {
-    const s = Math.max(0, Math.round(sec));
-    return s < 60 ? t("{n} 秒", { n: s }) : t("{m} 分 {s} 秒", { m: Math.floor(s / 60), s: String(s % 60).padStart(2, "0") });
-  };
 
   return (
     <ToolPageShell
@@ -357,54 +353,43 @@ export function LargeFilesView() {
             ))}
           </div>
         )}
-        <div className="mt-3 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2 text-sm">
-            <span className="text-text-secondary">{t("最小文件大小")}</span>
-            <Select
-              value={String(minMB)}
-              onChange={(v) => changeThreshold(Number(v))}
-              options={MIN_MB_PRESETS.map((mb) => ({ value: String(mb), label: sizeLabel(mb) }))}
-              label={t("最小文件大小")}
-            />
+        <div className="mt-3 space-y-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-2 text-sm">
+              <span className="text-text-secondary">{t("最小文件大小")}</span>
+              <Select
+                value={String(minMB)}
+                onChange={(v) => changeThreshold(Number(v))}
+                options={MIN_MB_PRESETS.map((mb) => ({ value: String(mb), label: sizeLabel(mb) }))}
+                label={t("最小文件大小")}
+              />
+            </div>
+            <label className="flex cursor-pointer items-center gap-1.5 text-xs text-text-secondary">
+              <input
+                type="checkbox"
+                id="quick-scan"
+                checked={quickScan}
+                onChange={(e) => setQuickScan(e.target.checked)}
+                disabled={phase === "scanning"}
+              />
+              {t("快速扫描（仅 macOS）")}
+            </label>
           </div>
-          <Button variant="primary" icon={Search} onClick={() => startScan()} disabled={phase === "scanning"}>
-            {result ? t("重新扫描") : t("开始扫描")}
-          </Button>
+          <div className="flex justify-end">
+            <Button variant="primary" icon={Search} onClick={() => startScan({ quick: quickScan })} disabled={phase === "scanning"}>
+              {result ? t("重新扫描") : t("开始扫描")}
+            </Button>
+          </div>
         </div>
       </div>
 
       {phase === "scanning" && (
-        <div className="card p-4" aria-live="polite">
-          <div className="flex items-center gap-2 text-sm">
-            <Loader2 size={15} className="animate-spin text-accent" />
-            <span className="font-medium">{t("正在扫描大文件…")}</span>
-            <span className="ml-auto text-xs text-text-muted tabular-nums">
-              {t("已耗时 {time}", { time: formatDuration(elapsedSec) })}
-            </span>
-          </div>
-          <div className="mt-3">
-            <ScanFx />
-          </div>
-          <div className="flex flex-wrap items-center gap-x-4 text-xs text-text-muted">
-            <span className="tabular-nums">
-              {t("已扫描 {count} 项 · 已发现 {found} 项", {
-                count: progress?.filesScanned ?? 0,
-                found: progress?.foundItems ?? 0,
-              })}
-            </span>
-            {progress && (progress.foundBytes ?? 0) > 0 && (
-              <span className="tabular-nums">{formatBytes(progress.foundBytes ?? 0)}</span>
-            )}
-          </div>
-          {progress?.currentPath && (
-            <div className="mt-2 truncate font-mono text-2xs text-text-muted">{progress.currentPath}</div>
-          )}
-          <div className="mt-3 flex justify-end">
-            <Button variant="secondary" size="sm" onClick={() => void cancelLargeFiles()}>
-              {t("取消")}
-            </Button>
-          </div>
-        </div>
+        <UnifiedScanProgress
+          kind="largefile"
+          progress={progress}
+          startedAt={scanStartedAt}
+          onCancel={() => void cancelLargeFiles()}
+        />
       )}
 
       {phase === "done" && deleteResult && (

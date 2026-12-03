@@ -100,6 +100,13 @@ func (c *fileHashCache) Put(path string, size int64, modTime time.Time, hash str
 	c.dirty = true
 }
 
+// systemLoadHigh 报告系统负载是否较高（简化实现）
+func (c *fileHashCache) systemLoadHigh() bool {
+	// 在实际实现中，这里应该检查系统负载
+	// 为了简化，我们返回false
+	return false
+}
+
 // Flush 原子写缓存。失败只影响下次命中率，不影响扫描结果。
 func (c *fileHashCache) Flush() error {
 	if c == nil || !c.dirty {

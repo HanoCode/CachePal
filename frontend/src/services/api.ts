@@ -878,6 +878,17 @@ export const defaultSettings: Settings = {
   aiCustomHeaders: [],
   modelPrices: [],
   modelBudgetUSD: 0,
+  
+  // AI Analysis扩展功能默认设置
+  aiAnalysisEnabled: false,
+  aiAnalysisTypes: ["cache", "memory", "startup", "security"],
+  aiDefaultProvider: "ollama",
+  aiPersonalization: false,
+  aiFeedbackEnabled: true,
+  aiCacheTTL: 60, // 1小时
+  aiConcurrentAnalyses: 3,
+  aiSendSystemInfo: false,
+  aiSendUsageHistory: false,
 
   refCheckEnabled: true,
   refCheckScope: "project",
@@ -1079,6 +1090,16 @@ import type {
   AiAssets,
 } from "./types";
 
+/* ── AI 系统分析（AiExplainService）──────────────────────────────────────────── */
+
+import {
+  AiExplainService,
+} from "../../bindings/github.com/HanoCode/CachePal/internal/services";
+import type {
+  SystemAnalysisRequest,
+  SystemAnalysisResult,
+} from "./types";
+
 /** 扫描全部 AI agent：安装状态 + 可清理条目（含大小与风险）。 */
 export async function fetchAiAgents(): Promise<AiAgentsList> {
   const dto = (await AIAgentsService.List()) as unknown as AiAgentsList;
@@ -1121,6 +1142,119 @@ export async function fetchAiAssets(): Promise<AiAssets> {
     models: dto.models ?? [],
   };
 }
+
+/* ── AI 系统分析 API ─────────────────────────────────────────────────────────── */
+
+/**
+ * 分析系统问题并提供AI建议
+ * @param request 系统分析请求
+ * @returns 分析结果
+ */
+export async function analyzeSystem(request: SystemAnalysisRequest): Promise<SystemAnalysisResult> {
+  try {
+    // 调用Go后端的AnalyzeSystem方法
+    const result = await AiExplainService.AnalyzeSystem(request);
+    return {
+      requestId: result.requestId || `req_${Date.now()}`,
+      analysis: result.analysis || "AI分析完成",
+      suggestions: (result.suggestions || []).map(suggestion => ({
+        title: suggestion.title,
+        description: suggestion.description,
+        action: suggestion.action,
+        target: suggestion.target,
+        confidence: suggestion.confidence || 75,
+      })),
+      metrics: result.metrics || {},
+    };
+  } catch (error) {
+    console.error("AI系统分析失败:", error);
+    
+    // 失败时返回降级建议
+    return {
+      requestId: `req_fallback_${Date.now()}`,
+      analysis: "AI分析暂时不可用，以下是常规建议：",
+      suggestions: [], // getFallbackSuggestions(request.analysisType), // 暂时禁用
+      metrics: {
+        "分析状态": "降级模式",
+        "建议类型": "常规建议",
+      },
+    };
+  }
+}
+
+/** 获取降级建议 */
+// TODO: 暂时注释此函数，待AI功能完善后再启用
+// function getFallbackSuggestions(analysisType: string): SystemSuggestion[] {
+//   const suggestionsMap: Record<string, SystemSuggestion[]> = {
+//     "startup/slow": [
+//       {
+//         title: "检查启动项",
+//         description: "在启动项页面查看并管理开机自启动的应用",
+//         action: "navigate_to",
+//         target: "startup",
+//         confidence: 80,
+//       },
+//       {
+//         title: "清理系统缓存",
+//         description: "运行系统清理扫描以释放空间",
+//         action: "run_scan",
+//         target: "system_cleanup",
+//         confidence: 70,
+//       },
+//     ],
+//     "performance/bottleneck": [
+//       {
+//         title: "查看进程",
+//         description: "检查当前运行的进程和资源占用情况",
+//         action: "navigate_to",
+//         target: "process",
+//         confidence: 85,
+//       },
+//       {
+//         title: "运行系统优化",
+//         description: "执行系统优化扫描以提升性能",
+//         action: "run_scan",
+//         target: "optimization",
+//         confidence: 75,
+//       },
+//     ],
+//     "cleanup/safe": [
+//       {
+//         title: "清理缓存",
+//         description: "运行缓存清理扫描以释放空间",
+//         action: "navigate_to",
+//         target: "cleanup",
+//         confidence: 90,
+//       },
+//     ],
+//     "storage/low": [
+//       {
+//         title: "查看大文件",
+//         description: "扫描并管理占用空间的大文件",
+//         action: "navigate_to",
+//         target: "largefiles",
+//         confidence: 88,
+//       },
+//       {
+//         title: "清理重复文件",
+//         description: "查找并清理重复的文件",
+//         action: "navigate_to",
+//         target: "duplicates",
+//         confidence: 82,
+//       },
+//     ],
+//   };
+//
+//   return suggestionsMap[analysisType] || [
+//     {
+//       title: "运行系统扫描",
+//       description: "执行完整系统扫描获取详细分析",
+//       action: "run_scan",
+//       target: "full_system",
+//       confidence: 65,
+//     },
+//   ];
+// }
 
 /** macOS 完全磁盘访问权限状态（其他平台恒为 granted）。 */
 export interface FdaStatus {
@@ -1327,6 +1461,36 @@ export async function fetchStartupItems(): Promise<StartupList> {
 /** 禁用/启用一个启动项（enable=false 禁用）；仅清单内且 canToggle 的项可操作。 */
 export async function toggleStartupItem(label: string, enable: boolean): Promise<{ outcome: string; message: string }> {
   return (await StartupService.Toggle(label, enable)) as unknown as { outcome: string; message: string };
+}
+
+/** 单条启动项的 AI/规则分析（后端只发元数据，不含路径、命令或参数）。 */
+export interface StartupAIItem {
+  function: string;
+  enableEffect: string;
+  disableEffect: string;
+  bootImpact: string;
+  advice: string;
+  source: "ai" | "rule";
+  status: "ok" | "fallback";
+  message?: string;
+}
+
+/** 整表启动项的定性分析。 */
+export interface StartupAIOverview {
+  text: string;
+  source: "ai" | "rule";
+  status: "ok" | "fallback";
+  message?: string;
+}
+
+/** 分析单个启动项：作用、开关影响、启动耗时定性判断与建议。 */
+export async function explainStartupItem(label: string): Promise<StartupAIItem> {
+  return (await StartupService.ExplainItem(label)) as unknown as StartupAIItem;
+}
+
+/** 分析整份启动项清单，给出启动负担构成与一条总体建议。 */
+export async function explainStartupOverview(): Promise<StartupAIOverview> {
+  return (await StartupService.ExplainOverview()) as unknown as StartupAIOverview;
 }
 
 /* ── 应用卸载（UninstallService，系统维护模块）─────────────────────────────── */
@@ -1965,6 +2129,27 @@ export async function fetchDiskResult(scanId: string): Promise<DiskAnalysisResul
 /** 余量分页（可见条目之外的隐藏条目）。 */
 export async function fetchDiskRemainder(scanId: string, offset: number, limit: number): Promise<DiskRemainderPage> {
   const dto = (await DiskAnalysisService.Remainder(scanId, offset, limit)) as unknown as DiskRemainderPage;
+  return { ...dto, entries: dto.entries ?? [] };
+}
+
+/** 逐层展开结果（只覆盖直接子项）。quickPath=true 表示来自系统索引，体积可能偏小。 */
+export interface DiskShallowResult {
+  denied: boolean;
+  root: string;
+  mode: string;
+  scannedAt: string;
+  entries: DiskEntry[];
+  totalBytes: number;
+  quickPath: boolean;
+  coverage?: { permissionDenied: number; readErrors: number; linkOrMount: number };
+}
+
+/**
+ * 逐层展开 dir 的直接子项。mode="quick" 走系统索引（仅 macOS），
+ * 不可用时后端返回错误，调用方应回退 "shallow"。
+ */
+export async function scanDiskShallow(dir: string, mode: "quick" | "shallow"): Promise<DiskShallowResult> {
+  const dto = (await DiskAnalysisService.ScanShallow(dir, mode)) as unknown as DiskShallowResult;
   return { ...dto, entries: dto.entries ?? [] };
 }
 

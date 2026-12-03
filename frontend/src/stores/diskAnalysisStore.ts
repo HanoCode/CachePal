@@ -6,6 +6,7 @@ import {
   fetchDiskDiff,
   fetchDiskResult,
   fetchDiskSnapshots,
+  scanDiskShallow,
   startDiskScan,
   undoDiskDelete,
   type DiskAnalysisResult,
@@ -57,6 +58,15 @@ interface DiskAnalysisStore {
   cancelScan: () => Promise<void>;
   /** 在当前结果内下钻（等价于对子路径重新分析，通常命中缓存很快）。 */
   drillDown: (path: string) => Promise<void>;
+  /**
+   * 逐层下钻：只展开 path 的直接子项（不走后台完整扫描）。
+   *
+   * preferQuick 默认 false。实机对比表明系统索引路径并不稳定更快
+   * （单进程串行输出 vs 并发遍历），且只覆盖已索引文件、口径也不同；
+   * 因此它只作为显式选项保留，不作为默认。
+   * 返回 true 表示本次确实使用了索引结果（界面应据此提示不完整）。
+   */
+  drillDownQuick: (path: string, preferQuick?: boolean) => Promise<boolean>;
   goBack: () => Promise<void>;
   goForward: () => Promise<void>;
   goHome: () => Promise<void>;
@@ -134,6 +144,62 @@ export const useDiskAnalysisStore = create<DiskAnalysisStore>((set, get) => ({
       const history = [...st.navHistory.slice(0, st.navIndex + 1), path];
       return { navHistory: history, navIndex: history.length - 1 };
     });
+  },
+
+  drillDownQuick: async (path, preferQuick = false) => {
+    if (!path) return false;
+    // 进入「扫描中」占位：逐层展开同样可能耗时（完整逐层模式要测量每个子目录）。
+    set({ phase: "scanning", progress: { currentPath: path, filesScanned: 0, bytesScanned: 0, elapsedMs: 0 }, error: null });
+    let quick = false;
+    let res;
+    try {
+      res = await scanDiskShallow(path, preferQuick ? "quick" : "shallow");
+      quick = res.quickPath;
+    } catch {
+      // 索引不可用：回退完整逐层测量，绝不让界面停在错误态。
+      try {
+        res = await scanDiskShallow(path, "shallow");
+      } catch (err) {
+        set({ phase: "error", error: String(err), progress: null });
+        return false;
+      }
+    }
+    if (res.denied) {
+      set({ phase: "error", error: "磁盘空间分析未启用", progress: null });
+      return false;
+    }
+    // 逐层结果没有下钻历史内的余量分页与层级树；scanId 沿用当前会话，
+    // 删除校验仍然只认后台完整扫描建立的会话（后端会拒绝会话外路径）。
+    const st = get();
+    const result: DiskAnalysisResult = {
+      denied: false,
+      scanId: st.result?.scanId ?? "",
+      root: res.root,
+      scannedAt: res.scannedAt,
+      totalBytes: res.totalBytes,
+      totalEntryCount: res.entries.reduce((n, e) => n + e.fileCount, 0),
+      skippedCount: (res.coverage?.readErrors ?? 0) + (res.coverage?.permissionDenied ?? 0) + (res.coverage?.linkOrMount ?? 0),
+      coverage: {
+        permissionDenied: res.coverage?.permissionDenied ?? 0,
+        readErrors: res.coverage?.readErrors ?? 0,
+        linkOrMount: res.coverage?.linkOrMount ?? 0,
+      },
+      entries: res.entries,
+      remainderCount: 0,
+      directoryHierarchy: null,
+    };
+    const history = [...st.navHistory.slice(0, st.navIndex + 1), path];
+    set({
+      phase: "done",
+      progress: null,
+      error: null,
+      result,
+      root: path,
+      scope: path,
+      navHistory: history,
+      navIndex: history.length - 1,
+    });
+    return quick;
   },
 
   goBack: async () => {

@@ -31,6 +31,8 @@ import (
 	"sync"
 	"time"
 	"unicode"
+
+	"github.com/HanoCode/CachePal/internal/core/executil"
 )
 
 // SkillUpdateDTO 是 Wails 对外暴露的来源更新状态。
@@ -48,6 +50,7 @@ type SkillUpdateDTO struct {
 }
 
 // execCommandContext 集中封装外部命令创建，便于测试替换和审计调用点。
+// 已收敛到固定系统目录查找（executil.Lookup），不再读 PATH。
 var execCommandContext = exec.CommandContext
 
 // withinPath 判断 path 是否位于 root 下（root 本身也算在内）。
@@ -124,9 +127,23 @@ func skillTransport() *http.Transport {
 func skillGit(ctx context.Context, dir string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, skillGitTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", args...)
+	// 固定系统目录解析 git：不读 PATH，避免用户可写目录里的同名程序被选中。
+	gitPath, lookErr := executil.Lookup("git")
+	if lookErr != nil {
+		return nil, lookErr
+	}
+	cmd := execCommandContext(ctx, gitPath, args...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	// 技能仓库来自第三方：禁止终端提示、禁止 global/system 配置与用户 hooks，
+	// 防止恶意 .git/hooks 或 core.fsmonitor 在读取时执行任意命令。
+	cmd.Env = append(os.Environ(),
+		"GIT_TERMINAL_PROMPT=0",
+		"GIT_CONFIG_NOSYSTEM=1",
+		"GIT_CONFIG_GLOBAL="+os.DevNull,
+	)
+	if cmd.Args != nil {
+		cmd.Args = append(cmd.Args[:1], append([]string{"-c", "core.hooksPath=" + os.DevNull, "-c", "core.fsmonitor="}, cmd.Args[1:]...)...)
+	}
 	out, err := cmd.Output()
 	if ctx.Err() != nil {
 		err = ctx.Err()

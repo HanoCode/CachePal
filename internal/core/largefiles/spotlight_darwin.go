@@ -11,15 +11,25 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/HanoCode/CachePal/internal/core/identity"
 )
 
 // ScanSpotlight 用 macOS Spotlight（mdfind）快速收集 ≥ 硬下限的文件，
 // 再用 os.Lstat 复核大小与修改时间。相比完整遍历更快，但只能看到已索引的文件。
 // 结果仍写入会话的 retained，Filter 换阈值时不重扫（与完整扫描一致）。
 func (s *Scanner) ScanSpotlight(ctx context.Context, roots []string, minBytes int64, excl Exclusions, protected ProtectedCheck, onProgress func(Progress)) (Result, error) {
+	floor := minBytes
+	if floor < CandidateFloorBytes {
+		floor = CandidateFloorBytes
+	}
 	s.mu.Lock()
 	s.retained = nil
 	s.skipped = 0
+	s.seenFiles = make(map[identity.FileIdentity]bool)
+	// 记录初始阈值；候选一律保留下限层，改阈值时不重扫。
+	s.initialMinBytes = minBytes
+	s.candidateFloor = CandidateFloorBytes
 	scanCtx, cancel := context.WithCancel(ctx)
 	s.spotlightCancel = cancel
 	s.mu.Unlock()
@@ -30,9 +40,7 @@ func (s *Scanner) ScanSpotlight(ctx context.Context, roots []string, minBytes in
 		s.mu.Unlock()
 	}()
 
-	if minBytes < CandidateFloorBytes {
-		minBytes = CandidateFloorBytes
-	}
+	minBytes = floor
 	start := time.Now()
 	var scannedItems, scannedBytes, foundItems, foundBytes atomic.Int64
 	lastEmit := atomic.Int64{}

@@ -3,27 +3,13 @@
 package diskanalysis
 
 import (
-	"fmt"
-	"os"
-	"os/exec"
-	"path/filepath"
+	"github.com/HanoCode/CachePal/internal/core/openpath"
 )
 
 func reveal(path string) string {
-	if _, err := os.Stat(path); err != nil {
-		return fmt.Sprintf("路径不存在: %s", path)
-	}
-	// 无统一文件管理器定位协议：优先 xdg-open 父目录兜底。
-	target := filepath.Dir(path)
-	bin := "xdg-open"
-	for _, c := range []string{"xdg-open", "gio"} {
-		if _, err := exec.LookPath(c); err == nil {
-			bin = c
-			break
-		}
-	}
-	if err := exec.Command(bin, target).Start(); err != nil {
-		return fmt.Sprintf("无法打开文件管理器: %v", err)
+	// 无统一文件管理器定位协议：打开父目录兜底（openpath 内部处理）。
+	if err := openpath.Open(path, openpath.Reveal); err != nil {
+		return "无法打开文件管理器: " + err.Error()
 	}
 	return ""
 }

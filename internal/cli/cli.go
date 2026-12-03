@@ -91,6 +91,7 @@ Usage:
   cachepal dupes [--roots a,b] [--min-kb 200]  只读检测重复文件（两段哈希，只报告不删除）
   cachepal mcp                    在 stdio 上运行 MCP server（供 AI agent 调用）
   cachepal mcp config [--client claude|codex|cursor|all]  打印客户端接入配置（不写文件）
+                                                           删除能力需先在 GUI「AI 接入」中授权
   cachepal projects [--roots a,b] [--min-mb 50]  按项目汇总构建缓存，附 git 状态（只读）
   cachepal projects purge [--only p1,p2] [--include-review] [--yes]  清理合格项目的缓存
   cachepal attribution [--scope a,b]  空间归因账本：已用 / 可清理 / 受保护 / 未归因（只读）
@@ -270,7 +271,7 @@ func cmdSchema() int {
 			{"name": "skills trash", "args": []string{"--paths <路径，逗号分隔>", "--yes"}, "desc": "把技能移入系统回收站；缺省 dry-run；只接受技能清单中的条目"},
 			{"name": "large-files", "args": []string{"--roots <目录，逗号分隔>", "--min-mb <MB>", "--limit <条数>"}, "desc": "只读扫描大文件（遍历保留 ≥50MB 候选，阈值重过滤不重扫）；范围缺省读取设置 largeFilesRoots"},
 			{"name": "dupes", "args": []string{"--roots <目录，逗号分隔>", "--min-kb <KB>"}, "desc": "只读检测重复文件（大小分组→硬链接去重→采样→全量 sha256，按保留一份可释放量排序）；范围缺省读取设置 duplicateFilesRoots"},
-			{"name": "mcp", "args": []string{}, "desc": "在 stdio 上运行 MCP server；暴露 scan/plan/explain/clean/rules/history 六个工具，clean 受 planToken 与既有 risk/trash 闸门约束"},
+			{"name": "mcp", "args": []string{}, "desc": "在 stdio 上运行 MCP server；暴露 scan/plan/explain/clean/rules/history 等工具。clean 需要 GUI「AI 接入」中的删除授权 + planToken，敏感/模型项永不由 MCP 删除"},
 			{"name": "mcp config", "args": []string{"--client <claude|codex|cursor|all>"}, "desc": "打印 MCP 客户端接入配置片段（只读，不修改用户配置文件）"},
 			{"name": "projects", "args": []string{"--roots <目录，逗号分隔>", "--min-mb <MB>"}, "desc": "按项目汇总构建缓存并附 git 状态（dirty/未推送/闲置天数），verdict 为 clean|review|blocked；只读"},
 			{"name": "projects purge", "args": []string{"--roots <目录，逗号分隔>", "--only <项目根，逗号分隔>", "--include-review", "--yes"}, "desc": "清理 verdict=clean 的项目缓存；缺省 dry-run；--include-review 才处理有未提交/未推送/近期活跃的项目；verdict=blocked 永不清"},

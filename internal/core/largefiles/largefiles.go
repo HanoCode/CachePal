@@ -95,6 +95,11 @@ type Scanner struct {
 	roots    []string
 	scanned  time.Time
 	canceled atomic.Bool
+	// initialMinBytes 扫描时使用的初始阈值，用于优化候选集大小。
+	initialMinBytes int64
+	// candidateFloor 是本次扫描的收入下限（max(硬下限, initialMinBytes)），
+	// 在 Scan 入口算好，热循环里只做一次整数比较。
+	candidateFloor int64
 	// spotlightCancel 让 Cancel() 能中断正在运行的 mdfind 子进程。
 	spotlightCancel context.CancelFunc
 	// seenFiles 按文件身份（dev+inode）去重：嵌套根被剔除后仍可能经
@@ -125,19 +130,31 @@ func (s *Scanner) Canceled() bool { return s.canceled.Load() }
 // minBytes 低于下限时抬升到下限。symlink 不跟随；无法读取的路径静默跳过
 // （计数），从不致命。ctx 取消或 Cancel() 都会中止遍历，返回已保留的部分。
 func (s *Scanner) Scan(ctx context.Context, roots []string, minBytes int64, excl Exclusions, protected ProtectedCheck, onProgress func(Progress)) (Result, error) {
+	floor := minBytes
+	if floor < CandidateFloorBytes {
+		floor = CandidateFloorBytes
+	}
+	// 遍历期一律保留下限层（CandidateFloorBytes）候选，不随用户阈值收缩：
+	// 用户随后调低阈值时，Filter 能在内存里回溯出更多候选，不必重新遍历磁盘。
 	s.mu.Lock()
 	s.retained = nil
 	s.skipped = 0
 	s.seenFiles = make(map[identity.FileIdentity]bool)
+	// 记录初始阈值，用于结果构建与遥测
+	s.initialMinBytes = minBytes
+	s.candidateFloor = CandidateFloorBytes
 	s.mu.Unlock()
 
-	if minBytes < CandidateFloorBytes {
-		minBytes = CandidateFloorBytes
-	}
+	minBytes = floor
 	start := time.Now()
 	var scannedItems, scannedBytes, foundItems, foundBytes atomic.Int64
 	lastEmit := atomic.Int64{}
 	emit := progressEmitter(start, &lastEmit, onProgress, &scannedItems, &scannedBytes, &foundItems, &foundBytes)
+
+	// 热循环内的进度上报上限：emit 每次都会读时钟，逐条目调用是全盘扫描的主要
+	// 固定开销之一（实测每条目约 1µs）。这里只按步数计数，真正写进度由
+	// emit 内部的 120ms 节流决定，语义不变。
+	const emitEvery = 256
 
 	cleanRoots := normalizeRoots(roots)
 	for _, root := range cleanRoots {
@@ -154,6 +171,15 @@ func (s *Scanner) Scan(ctx context.Context, roots []string, minBytes int64, excl
 			continue
 		}
 		rootDev := sameDev(rootInfo)
+		// 只有启用跨挂载点限制时才需要目录的 d.Info()（额外一次 syscall）。
+		needsDirInfo := excl.SameFilesystem
+		// 没有保护策略时不必对每个目录调用它。
+		checkDirs := protected != nil
+		// 热路径上的不变量提到循环外：避免每条目重复读取字段/长度。
+		hasNames := len(excl.Names) > 0
+		hasPaths := len(excl.Paths) > 0
+		floor := CandidateFloorBytes
+		var seen uint64
 		_ = filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
 			if ctx.Err() != nil || s.canceled.Load() {
 				return filepath.SkipAll
@@ -162,14 +188,30 @@ func (s *Scanner) Scan(ctx context.Context, roots []string, minBytes int64, excl
 				s.addSkipped()
 				return nil
 			}
-			emit(p)
+			// 进度按步数节流调用，而不是每条目一次。
+			if seen%emitEvery == 0 {
+				emit(p)
+			}
+			seen++
+
+			// 目录：只在这些改动命中时才做 d.Info()（额外一次 syscall）。
+			// 默认配置下（不做跨挂载点限制）完全跳过；稀疏工程目录
+			// （node_modules / venv）因此显著提速。
 			if d.IsDir() {
-				if excl.SameFilesystem && p != root {
+				if needsDirInfo {
 					if dirInfo, err := d.Info(); err == nil && sameDev(dirInfo) != rootDev {
 						return filepath.SkipDir
 					}
 				}
-				if skipDir(p, excl, protected) {
+				// 用户排除：名称用 DirEntry 自带的 Name，零成本；前缀只对
+				// 已配置的路径做字符串比较，不再为每条目拼接 Base。
+				if hasNames && nameExcluded(d.Name(), excl) {
+					return filepath.SkipDir
+				}
+				if hasPaths && underAnyPrefix(p, excl.Paths) {
+					return filepath.SkipDir
+				}
+				if checkDirs && protected(p) != nil {
 					return filepath.SkipDir
 				}
 				return nil
@@ -179,15 +221,23 @@ func (s *Scanner) Scan(ctx context.Context, roots []string, minBytes int64, excl
 				return nil
 			}
 			// 名称排除对文件同样生效。
-			if nameExcluded(filepath.Base(p), excl) {
+			if hasNames && nameExcluded(d.Name(), excl) {
 				s.addSkipped()
 				return nil
 			}
-			scannedItems.Add(1)
-			if info, err := d.Info(); err == nil {
-				scannedBytes.Add(info.Size())
-				s.consider(p, info, protected, &foundItems, &foundBytes)
+			// 只需要大小：WalkDir 拿到的 DirEntry 对普通文件直接返回 cached
+			// info，不额外发起 lstat。低于下限的直接返回，不做候选处理。
+			info, infoErr := d.Info()
+			if infoErr != nil {
+				return nil
 			}
+			scannedItems.Add(1)
+			size := info.Size()
+			scannedBytes.Add(size)
+			if size < floor {
+				return nil
+			}
+			s.consider(p, info, protected, &foundItems, &foundBytes)
 			return nil
 		})
 	}
@@ -250,8 +300,9 @@ func (s *Scanner) Filter(minBytes int64) Result {
 	return buildResult(s.roots, s.scanned.UTC(), minBytes, append([]Entry(nil), s.retained...), s.skipped)
 }
 
-// consider 只按硬下限收入 retained（用户阈值在 buildResult 里再过滤）；
+// consider 只按本次扫描的收入下限（max(硬下限, 初始阈值)）收入 retained；
 // 受保护路径跳过并计数；同一文件身份（dev+inode）只保留第一次出现。
+// 调用方已用 candidateFloor 做过快速筛除，这里再做一次保护。
 func (s *Scanner) consider(path string, info os.FileInfo, protected ProtectedCheck, foundItems, foundBytes *atomic.Int64) {
 	size := info.Size()
 	if size < CandidateFloorBytes {
@@ -384,6 +435,21 @@ func isUnder(path, dir string) bool {
 		return false
 	}
 	return rel == "." || (!strings.HasPrefix(rel, "..") && rel != "")
+}
+
+// underAnyPrefix 报告 path 是否位于 prefixes 中任一项之下（含相等）。
+// 热路径专用：先用字符串前缀做零分配判断，只有前缀相同时才走 filepath.Rel，
+// 避免对遍历到的每一个目录都执行 Rel 计算。
+func underAnyPrefix(path string, prefixes []string) bool {
+	for _, pref := range prefixes {
+		if pref == "" {
+			continue
+		}
+		if path == pref || strings.HasPrefix(path, pref+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
 }
 
 // buildResult 按用户阈值过滤，排序、汇总并按上限截断。

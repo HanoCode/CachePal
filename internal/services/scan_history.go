@@ -2,6 +2,7 @@ package services
 
 import (
 	"encoding/json"
+	"github.com/HanoCode/CachePal/internal/core/state"
 	"log"
 	"os"
 	"path/filepath"
@@ -66,16 +67,13 @@ func saveScanHistory(list []ScanHistoryDTO) {
 	if path == "" {
 		return
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		log.Println("save scan history:", err)
-		return
-	}
 	raw, err := json.MarshalIndent(list, "", "  ")
 	if err != nil {
 		log.Println("save scan history:", err)
 		return
 	}
-	if err := os.WriteFile(path, raw, 0o644); err != nil {
+	// 扫描历史含来源与体量：0600 + 0700 目录。
+	if err := state.WritePrivate(path, raw); err != nil {
 		log.Println("save scan history:", err)
 	}
 }

@@ -3,10 +3,13 @@
 package gate
 
 import (
-	"os/exec"
+	"context"
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
+
+	"github.com/HanoCode/CachePal/internal/core/executil"
 )
 
 // freeBytes returns available bytes on the home volume.
@@ -24,7 +27,7 @@ func loadAvg() (float64, bool) {
 	if s, err := readProcLoad(); err == nil {
 		return s, true
 	}
-	out, err := exec.Command("sysctl", "-n", "vm.loadavg").Output()
+	out, err := executil.Run(context.Background(), 2*time.Second, "sysctl", "-n", "vm.loadavg")
 	if err != nil {
 		return 0, false
 	}

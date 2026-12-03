@@ -2,6 +2,7 @@ package services
 
 import (
 	"encoding/json"
+	"github.com/HanoCode/CachePal/internal/core/state"
 	"log"
 	"os"
 	"path/filepath"
@@ -46,21 +47,13 @@ func saveCleanHistory(list []HistoryDTO) {
 	if path == "" {
 		return
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		log.Println("save clean history:", err)
-		return
-	}
 	raw, err := json.MarshalIndent(list, "", "  ")
 	if err != nil {
 		log.Println("save clean history:", err)
 		return
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o644); err != nil {
-		log.Println("save clean history:", err)
-		return
-	}
-	if err := os.Rename(tmp, path); err != nil {
+	// 清理历史含被删除项的名称与备注：0600 + 0700 目录。
+	if err := state.WritePrivate(path, raw); err != nil {
 		log.Println("save clean history:", err)
 	}
 }

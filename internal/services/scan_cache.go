@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 
 	"github.com/HanoCode/CachePal/internal/core/rule"
+	"github.com/HanoCode/CachePal/internal/core/state"
 )
 
 // lastScanFile 保存最近一次成功扫描的结果，路径与 settings.json 同目录，
@@ -29,14 +30,12 @@ func saveLastScan(s SummaryDTO) error {
 	if path == "" {
 		return nil
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
 	raw, err := json.MarshalIndent(s, "", "  ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, raw, 0o644)
+	// 扫描结果含用户目录结构与绝对路径：0600 + 0700 目录（见 state.WritePrivate）。
+	return state.WritePrivate(path, raw)
 }
 
 // readLastScan 从磁盘读取最近一次扫描结果并按当前风险重算 selectable。

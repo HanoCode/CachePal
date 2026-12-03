@@ -85,6 +85,15 @@ worktree / model / config / credential / other`）用中性 pill 展示，只描
    - `sensitive` / `confirm`：永远二次确认
    - 永久删除：永远二次确认，确认按钮用 `destructive` **描边**而非填充（填充红按钮易误点）
 
+4. **信任边界在「用户确认」之后不能再被外部数据改写。** 风险等级、保护路径与
+   「是否允许删除」只能变严，不能变宽：
+   - 自定义规则 / 远程规则包覆盖内置规则时，风险等级必须**不低于**内置
+     （`rule.Risk.Rank()` 单调），且不得取消 `no_path_delete`；
+   - 规则文件解析后必须通过 `Validate()`，不合法即跳过；
+   - MCP（agent）路径：`cachepal_clean` 需要用户在「AI 接入」中显式开启的删除授权
+     （GUI 写入、HMAC 签名、绑定会话 nonce）+ planToken（safe 项同样需要）；
+     `sensitive / measure_only / protected / unknown` 永不通过 MCP 删除。
+
 ### 后置可撤销（Apple Agency/Forgiveness）
 
 **所有清理走系统回收站（`core/trash`），不是硬删除。** 清理完成后前端显示

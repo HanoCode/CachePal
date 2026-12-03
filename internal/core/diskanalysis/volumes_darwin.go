@@ -3,17 +3,20 @@
 package diskanalysis
 
 import (
-	"os/exec"
+	"context"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
+
+	"github.com/HanoCode/CachePal/internal/core/executil"
 )
 
 // listVolumes 通过 df -kl 枚举本地卷。macOS 上 / 和 /System/Volumes/* 的
 // 数据卷同属一个 APFS 容器，df 已按挂载点去重展示。
 func listVolumes() []Volume {
-	out, err := exec.Command("df", "-klP").Output()
+	out, err := executil.Run(context.Background(), 5*time.Second, "df", "-klP")
 	if err != nil {
 		return nil
 	}

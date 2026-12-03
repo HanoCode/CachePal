@@ -7,15 +7,15 @@ import { CustomScanDialog } from "@/components/CustomScanDialog";
 import { Modal } from "@/components/Modal";
 import { SizeText } from "@/components/SizeText";
 import { ToolPageShell } from "@/components/ToolPageShell";
+import { UnifiedScanProgress } from "@/components/UnifiedScanProgress";
 import { formatBytes } from "@/lib/format";
 import { useT } from "@/lib/i18n";
-import { projectsReportCustom } from "@/services/api";
+import { useProjectsScanStore } from "@/stores/projectsScanStore";
 import { useToastStore } from "@/stores/toastStore";
 import { WorkbenchService } from "../../bindings/github.com/HanoCode/CachePal/internal/services";
 import type {
   Project,
   PurgeOutcome,
-  Report,
 } from "../../bindings/github.com/HanoCode/CachePal/internal/core/projects/models.js";
 import { Hint } from "@/components/Hint";
 
@@ -42,9 +42,11 @@ export function ProjectsView() {
   const showToast = useToastStore((s) => s.show);
   const [roots, setRoots] = useState("");
   const [minMB, setMinMB] = useState("50");
-  const [report, setReport] = useState<Report | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
+  // 扫描状态挂在全局 store：切菜单后扫描继续，返回时能看到进度与结果。
+  const { phase, report, error, startedAt, scan, scanCustom } = useProjectsScanStore();
+  const scanning = phase === "scanning";
+  const [purgeBusy, setPurgeBusy] = useState(false);
+  const loading = scanning || purgeBusy;
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [includeReview, setIncludeReview] = useState(false);
   const [preview, setPreview] = useState<PurgeOutcome | null>(null);
@@ -60,19 +62,10 @@ export function ProjectsView() {
   );
 
   /** rootsOverride 供扫描模式菜单直接用所选范围发起扫描，绕开 setState 异步。 */
-  const scan = async (rootsOverride?: string) => {
-    setLoading(true);
-    setError("");
+  const runScan = (rootsOverride?: string) => {
     setSelected(new Set());
     setResult(null);
-    try {
-      const next = await WorkbenchService.ProjectsReport(parseRoots(rootsOverride ?? roots), Number(minMB) || 50);
-      setReport(next);
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setLoading(false);
-    }
+    void scan(rootsOverride ?? roots, Number(minMB));
   };
 
   /** 主按钮沿用当前范围重扫；下拉三项分别切换到默认 / 卷 / 自定义目录。 */
@@ -80,7 +73,7 @@ export function ProjectsView() {
     setScanMode(mode);
     if (mode === "standard") {
       setRoots("");
-      void scan("");
+      runScan("");
     } else if (mode === "volumes") {
       setVolumeDialogOpen(true);
     } else {
@@ -93,7 +86,7 @@ export function ProjectsView() {
       showToast("请先选择项目", "info");
       return;
     }
-    setLoading(true);
+    setPurgeBusy(true);
     try {
       const out = await WorkbenchService.PurgeProjects(
         parseRoots(roots),
@@ -103,15 +96,15 @@ export function ProjectsView() {
       );
       setPreview(out);
     } catch (e) {
-      setError(String(e));
+      showToast(String(e), "error");
     } finally {
-      setLoading(false);
+      setPurgeBusy(false);
     }
   };
 
   const confirmClean = async () => {
     if (!preview) return;
-    setLoading(true);
+    setPurgeBusy(true);
     try {
       const out = await WorkbenchService.PurgeProjects(
         parseRoots(roots),
@@ -122,11 +115,11 @@ export function ProjectsView() {
       setResult(out);
       setPreview(null);
       showToast(`已移入回收站：${formatBytes(out?.reclaimed ?? 0)}`, "success");
-      await scan();
+      runScan();
     } catch (e) {
-      setError(String(e));
+      showToast(String(e), "error");
     } finally {
-      setLoading(false);
+      setPurgeBusy(false);
     }
   };
 
@@ -167,8 +160,8 @@ export function ProjectsView() {
         />
         MB
       </label>
-      <Button variant="primary" icon={RefreshCw} disabled={loading} onClick={() => void scan()}>
-        {loading ? "扫描中…" : "扫描项目"}
+      <Button variant="primary" icon={RefreshCw} disabled={loading} onClick={() => runScan()}>
+        {scanning ? "扫描中…" : "扫描项目"}
       </Button>
     </>
   );
@@ -206,9 +199,14 @@ export function ProjectsView() {
         toolbar={toolbar}
         footer={footer}
         divided={false}
-        bodyClassName={!report && !error ? "flex flex-col" : ""}
+        bodyClassName={!report && !error && !scanning ? "flex flex-col" : ""}
       >
-        {!report && !error && (
+        {scanning && (
+          <div className="p-4">
+            <UnifiedScanProgress kind="project" progress={{ stage: "analyzing" }} startedAt={startedAt} />
+          </div>
+        )}
+        {!report && !error && !scanning && (
           <AnalysisIntro
             kind="projects"
             title="扫描后按项目查看构建缓存"
@@ -217,7 +215,7 @@ export function ProjectsView() {
               <ScanModeButton
                 mode={scanMode}
                 onSelect={selectMode}
-                onScan={() => (scanMode === "custom" ? setCustomDialogOpen(true) : void scan())}
+                onScan={() => (scanMode === "custom" ? setCustomDialogOpen(true) : runScan())}
                 t={t}
                 primaryLabel="扫描项目"
                 disabled={loading}
@@ -230,7 +228,13 @@ export function ProjectsView() {
             }
           />
         )}
-        {report && (
+        {error && !scanning && !report && (
+          <div className="m-4 flex flex-col items-center gap-3 rounded-xl border border-border bg-surface p-8 text-center">
+            <p className="text-sm text-destructive">{error}</p>
+            <Button variant="primary" icon={RefreshCw} onClick={() => runScan()}>重试扫描</Button>
+          </div>
+        )}
+        {report && !scanning && (
           <div className="flex flex-col gap-3 p-4">
             <div className="flex flex-wrap items-center gap-3 text-xs text-text-secondary">
               <span>发现 <b className="tabular text-text">{projects.length}</b> 个项目</span>
@@ -342,7 +346,7 @@ export function ProjectsView() {
           setVolumeDialogOpen(false);
           const next = scanRoots.join(", ");
           setRoots(next);
-          void scan(next);
+          runScan(next);
         }}
         t={t}
       />
@@ -350,10 +354,9 @@ export function ProjectsView() {
         open={customDialogOpen}
         onClose={() => setCustomDialogOpen(false)}
         onScan={({ prefs, prepare }) => {
-          setRoots((prepare.roots ?? []).join(", "));
-          void projectsReportCustom(prepare.scanId, prefs, Number(minMB) || 50)
-            .then((next) => setReport(next as Report))
-            .catch((e) => setError(String(e)));
+          const next = (prepare.roots ?? []).join(", ");
+          setRoots(next);
+          void scanCustom(prepare.scanId, prefs, Number(minMB), next);
         }}
         t={t}
       />

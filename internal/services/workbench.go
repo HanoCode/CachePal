@@ -7,8 +7,6 @@ package services
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
 	"os"
 	"time"
 
@@ -50,34 +48,60 @@ type MCPSetupDTO struct {
 	Available bool   `json:"available"`
 	ToolCount int    `json:"toolCount"`
 	Note      string `json:"note"`
+	// DeleteEnabled 表示用户已授权 MCP 删除（cachepal_clean 是否可用）。
+	DeleteEnabled bool `json:"deleteEnabled"`
+	// DeleteStatus 是授权状态说明，未授权时说明如何开启。
+	DeleteStatus string `json:"deleteStatus"`
 }
 
 // MCPSetup 返回当前可执行文件的接入配置。只返回文本，不写用户配置文件。
+//
+// 删除权限默认关闭：MCP server 只认 GUI 写出的授权文件（见 internal/mcp/auth.go），
+// 因此这里把授权状态与「怎么开」一并返回，配置片段是否携带会话 nonce 也由此决定。
 func (s *WorkbenchService) MCPSetup() MCPSetupDTO {
 	exe, err := os.Executable()
 	if err != nil || exe == "" {
 		exe = "cachepal"
 	}
-	snippet := map[string]any{
-		"mcpServers": map[string]any{
-			"cachepal": map[string]any{"command": exe, "args": []string{"mcp"}},
-		},
+	status := mcp.GrantStatus()
+	dto := MCPSetupDTO{
+		Command:       exe,
+		Args:          []string{"mcp"},
+		ClaudeJSON:    mcp.ClientConfig("claude", exe, status.Nonce),
+		CursorJSON:    mcp.ClientConfig("cursor", exe, status.Nonce),
+		CodexTOML:     mcp.ClientConfig("codex", exe, status.Nonce),
+		Available:     err == nil,
+		ToolCount:     mcp.ToolCount(),
+		DeleteEnabled: status.Enabled,
 	}
-	body, _ := json.MarshalIndent(snippet, "", "  ")
-	note := "复制配置后重启客户端。所有删除仍进系统回收站，非安全项需要先生成计划。"
+	if status.Enabled {
+		dto.DeleteStatus = "已授权：agent 可以清理非敏感缓存，敏感与模型项仍需你在界面中确认。"
+	} else {
+		dto.DeleteStatus = status.Reason + "；未授权时 agent 只能扫描和生成计划。"
+	}
 	if err != nil {
-		note = "无法定位可执行文件，请把 command 改成 cachepal 的实际路径。"
+		dto.Note = "无法定位可执行文件，请把 command 改成 cachepal 的实际路径。"
+	} else {
+		dto.Note = "复制配置后重启客户端。所有删除仍进系统回收站，且需要先生成计划。"
 	}
-	return MCPSetupDTO{
-		Command:    exe,
-		Args:       []string{"mcp"},
-		ClaudeJSON: string(body),
-		CursorJSON: string(body),
-		CodexTOML:  fmt.Sprintf("[mcp_servers.cachepal]\ncommand = %q\nargs = [\"mcp\"]\n", exe),
-		Available:  err == nil,
-		ToolCount:  mcp.ToolCount(),
-		Note:       note,
-	}
+	return dto
+}
+
+// EnableMCPDelete 让用户在 GUI 中显式开启 MCP 删除权限。
+// 这是 agent 唯一无法自行获得的凭据：只有 GUI 进程能写授权文件。
+func (s *WorkbenchService) EnableMCPDelete(ruleAllowlist []string, maxBytesMB int64, ttlHours int) MCPSetupDTO {
+	_, _ = mcp.EnableGrant(mcp.GrantOptions{
+		RuleAllowlist: ruleAllowlist,
+		MaxBytes:      maxBytesMB << 20,
+		TTLHours:      ttlHours,
+	})
+	return s.MCPSetup()
+}
+
+// DisableMCPDelete 撤销 MCP 删除权限；之后所有 cachepal_clean 调用都会被拒绝。
+func (s *WorkbenchService) DisableMCPDelete() MCPSetupDTO {
+	_ = mcp.DisableGrant()
+	return s.MCPSetup()
 }
 
 // ProjectsReport 按项目汇总构建缓存并附 git 状态。

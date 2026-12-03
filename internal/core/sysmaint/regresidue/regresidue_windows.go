@@ -3,15 +3,17 @@
 package regresidue
 
 import (
+	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows/registry"
+
+	"github.com/HanoCode/CachePal/internal/core/executil"
 )
 
 // hKCRApplications 是扫描范围（只碰这一个键）。
@@ -112,7 +114,7 @@ func regExport(keyPath string) (string, error) {
 	tmp.Close()
 	defer os.Remove(tmpName)
 
-	out, err := exec.Command("reg", "export", regSubpath, tmpName, "/y").CombinedOutput()
+	out, err := executil.Run(context.Background(), 30*time.Second, "reg", "export", regSubpath, tmpName, "/y")
 	if err != nil {
 		return "", fmt.Errorf("%s: %s", strings.TrimSpace(string(out)), err)
 	}
@@ -146,7 +148,7 @@ func DeleteAll(entries []Entry) DeleteResult {
 	for _, e := range entries {
 		keys := append([]string{e.Path}, e.RelatedPaths...)
 		for _, k := range keys {
-			if out, err := exec.Command("reg", "delete", toRegExeFormat(k), "/f").CombinedOutput(); err != nil {
+			if out, err := executil.Run(context.Background(), 30*time.Second, "reg", "delete", toRegExeFormat(k), "/f"); err != nil {
 				return DeleteResult{OK: false, BackupReg: backupFile,
 					Message: fmt.Sprintf("删除 %s 失败: %s", k, strings.TrimSpace(string(out)))}
 			}

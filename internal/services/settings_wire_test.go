@@ -132,6 +132,7 @@ name = "Custom"
 risk = "safe"
 mode = "contents"
 paths = ["~/Library/Caches/MyCustomApp"]
+platforms = ["darwin", "linux", "windows"]
 `
 	if err := os.WriteFile(filepath.Join(dir, "custom.toml"), []byte(toml), 0o644); err != nil {
 		t.Fatal(err)

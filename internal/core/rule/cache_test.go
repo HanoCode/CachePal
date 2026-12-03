@@ -35,7 +35,8 @@ func TestFileCacheInvalidatesAndIsolates(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "rule.toml")
 	write := func(name string) {
 		t.Helper()
-		raw := "version = 1\n[[rules]]\nid = 'test'\nname = '" + name + "'\npaths = ['/tmp/test']\n"
+		// 完整合法字段：LoadFile 现在会在解析后执行 Validate，缺 risk/mode 的文件会被拒绝。
+		raw := "version = 1\n[[rules]]\nid = 'test'\nname = '" + name + "'\nrisk = 'safe'\nmode = 'contents'\npaths = ['/tmp/test']\n"
 		if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
 			t.Fatal(err)
 		}

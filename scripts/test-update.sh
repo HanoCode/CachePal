@@ -66,7 +66,8 @@ cd "$REPO_ROOT"
 build_version() {
   local version="$1" target="$2"
   echo "构建版本 $version ..."
-  wails3 task windows:build ARCH=amd64 CACHEPAL_VERSION="$version"
+  # EXTRA_TAGS=dev：正式构建忽略 CACHEPAL_UPDATE_FEED，测试脚本必须用 dev 构建。
+  wails3 task windows:build ARCH=amd64 CACHEPAL_VERSION="$version" EXTRA_TAGS=dev
   cp "bin/cachepal.exe" "$target"
 }
 

@@ -63,7 +63,8 @@ func (s *SettingsService) OpenPrivacySettings() string {
 		return "仅在 macOS 上可用"
 	}
 	// Start, not Run: System Settings returns quickly but may exit non-zero.
-	cmd := exec.Command("open", uri)
+	// 使用系统绝对路径，避免 PATH 劫持。
+	cmd := exec.Command("/usr/bin/open", uri)
 	if err := cmd.Start(); err != nil {
 		return err.Error()
 	}

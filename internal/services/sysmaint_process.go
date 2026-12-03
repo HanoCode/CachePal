@@ -1,10 +1,10 @@
 package services
 
 import (
+	"context"
 	"encoding/base64"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/HanoCode/CachePal/internal/core/executil"
 	"github.com/HanoCode/CachePal/internal/core/guard"
 	"github.com/HanoCode/CachePal/internal/core/sysmaint/process"
 )
@@ -205,7 +206,7 @@ func processIcon(command string) string {
 		}
 		tmpPath := tmp.Name()
 		_ = tmp.Close()
-		_, err = exec.Command("sips", "-s", "format", "png", "--resampleHeightWidth", "64", "64", filepath.Join(app, "Contents", "Resources", entry.Name()), "--out", tmpPath).CombinedOutput()
+		_, err = executil.Run(context.Background(), 15*time.Second, "sips", "-s", "format", "png", "--resampleHeightWidth", "64", "64", filepath.Join(app, "Contents", "Resources", entry.Name()), "--out", tmpPath)
 		data, readErr := os.ReadFile(tmpPath)
 		_ = os.Remove(tmpPath)
 		if err == nil && readErr == nil && len(data) > 0 && len(data) <= 128*1024 {

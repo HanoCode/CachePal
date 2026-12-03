@@ -2,9 +2,7 @@ package services
 
 import (
 	"context"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"sync"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -12,6 +10,7 @@ import (
 	"github.com/HanoCode/CachePal/internal/core/clean"
 	"github.com/HanoCode/CachePal/internal/core/identity"
 	"github.com/HanoCode/CachePal/internal/core/installer"
+	"github.com/HanoCode/CachePal/internal/core/openpath"
 	"github.com/HanoCode/CachePal/internal/core/rule"
 	"github.com/HanoCode/CachePal/internal/core/safety"
 	"github.com/HanoCode/CachePal/internal/core/scan"
@@ -236,18 +235,10 @@ func (s *InstallerService) History() []HistoryDTO {
 	return out
 }
 
-// Reveal 在系统文件管理器中显示安装包。
+// Reveal 在系统文件管理器中定位显示安装包。
+// 路径必须来自扫描结果（绝对且存在）；统一走 openpath，不经过 shell。
 func (s *InstallerService) Reveal(path string) string {
-	var cmd *exec.Cmd
-	switch runtime.GOOS {
-	case "darwin":
-		cmd = exec.Command("open", "-R", path)
-	case "windows":
-		cmd = exec.Command("explorer", "/select,", filepath.Clean(path))
-	default:
-		cmd = exec.Command("xdg-open", filepath.Dir(path))
-	}
-	if err := cmd.Start(); err != nil {
+	if err := openpath.Open(path, openpath.Reveal); err != nil {
 		return err.Error()
 	}
 	return ""

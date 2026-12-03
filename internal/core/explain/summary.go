@@ -143,6 +143,10 @@ func (c *Client) Summary(ctx context.Context, m SummaryContext) (string, bool) {
 		}
 		req.Header.Set(name, expandHeaderValue(h.Value, time.Now(), requestUUID()))
 	}
+	// 统一端点校验：公网 http 会把 API Key 明文发出去，必须在发请求前拒绝。
+	if err := ValidateEndpoint(c.Endpoint); err != nil {
+		return string(""), false
+	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return "", false

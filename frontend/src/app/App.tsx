@@ -46,6 +46,8 @@ import {
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useScanStore } from "@/stores/scanStore";
+import { subscribeDiskEvents, useDiskAnalysisStore } from "@/stores/diskAnalysisStore";
+import { useProjectsScanStore } from "@/stores/projectsScanStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useSelectionStore } from "@/stores/selectionStore";
 import { useTaskStore } from "@/stores/taskStore";
@@ -253,6 +255,8 @@ function SidebarAction({
   active = false,
   disabled = false,
   collapsed = false,
+  scanning = false,
+  scanningDetail,
 }: {
   icon: LucideIcon;
   label: string;
@@ -260,14 +264,17 @@ function SidebarAction({
   active?: boolean;
   disabled?: boolean;
   collapsed?: boolean;
+  /** 后台扫描中：右侧显示旋转圆环（截图 3 的红框位置）。 */
+  scanning?: boolean;
+  scanningDetail?: string;
 }) {
   const button = (
     <button
       type="button"
-      aria-label={label}
+      aria-label={scanning ? `${label}（${scanningDetail ?? "扫描中"}）` : label}
       onClick={onClick}
       disabled={disabled}
-      className={`icon-tilt focus-ring interactive flex h-[var(--control-h-lg)] items-center rounded-lg text-sm disabled:cursor-not-allowed disabled:opacity-40 ${
+      className={`icon-tilt focus-ring interactive relative flex h-[var(--control-h-lg)] items-center rounded-lg text-sm disabled:cursor-not-allowed disabled:opacity-40 ${
         collapsed ? "w-full justify-center px-0" : "gap-2.5 px-3"
       } ${
         active
@@ -277,6 +284,15 @@ function SidebarAction({
     >
       <Icon size={16} className="shrink-0" />
       {!collapsed && <span className="truncate">{label}</span>}
+      {scanning && (
+        <span
+          className={`flex shrink-0 items-center text-accent ${collapsed ? "absolute right-1 top-1" : "ml-auto"}`}
+          aria-hidden="true"
+          title={scanningDetail ?? "扫描中"}
+        >
+          <Loader2 size={collapsed ? 12 : 14} className="animate-spin" />
+        </span>
+      )}
     </button>
   );
 
@@ -343,6 +359,10 @@ function Sidebar({
   onOpenCommunity: () => void;
 }) {
   const t = useT();
+  // 侧栏进度指示只读全局扫描相位：切菜单后视图卸载，扫描仍在进行。
+  const diskScanning = useDiskAnalysisStore((s) => s.phase === "scanning");
+  const projectsScanning = useProjectsScanStore((s) => s.phase === "scanning");
+  const dashboardScanning = useScanStore((s) => s.state === "scanning");
   // 可折叠分组（系统工具）默认展开；用户手动收起后，跳转进组内页面时自动展开。
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set());
   useEffect(() => {
@@ -398,7 +418,7 @@ function Sidebar({
           {/* 主导航：概览 / 清理 / 分析 / AI 工作区 / 隐私与安全 / 系统工具。
             入口常驻，不随设置开关隐藏；条目多于窗口高度时本区域独立滚动。 */}
           <div
-            className={`flex min-h-0 flex-1 flex-col overflow-y-auto ${
+            className={`sidebar-nav-scroll flex min-h-0 flex-1 flex-col overflow-y-auto ${
               collapsed ? "gap-1 p-2 pt-1" : "p-3 pt-2"
             }`}
           >
@@ -445,6 +465,11 @@ function Sidebar({
                         key === "dashboard"
                           ? view.name === "dashboard" || view.name === "source"
                           : view.name === key;
+                      // 后台扫描的菜单项显示旋转圆环；点进去能看到进度或结果。
+                      const scanning =
+                        (key === "disk" && diskScanning) ||
+                        (key === "projects" && projectsScanning) ||
+                        (key === "dashboard" && dashboardScanning);
                       return (
                         <SidebarAction
                           key={key}
@@ -452,6 +477,8 @@ function Sidebar({
                           label={t(itemLabelKey)}
                           active={isActive}
                           collapsed={collapsed}
+                          scanning={scanning}
+                          scanningDetail={scanning ? t("后台扫描中，点击查看进度") : undefined}
                           onClick={() => onNavigate(target)}
                         />
                       );
@@ -751,6 +778,10 @@ export function App() {
   useEffect(() => {
     void initUpdate();
   }, [initUpdate]);
+
+  // 磁盘扫描事件在 App 层常驻订阅：视图卸载（切菜单）后进度与完成事件仍能落库，
+  // 否则回到页面时相位会永远停在 scanning。
+  useEffect(() => subscribeDiskEvents(), []);
 
   // 清理进行中：Esc 不得关闭任何弹窗或隐藏唯一的进度信号。capture 阶段拦截，
   // 覆盖 Modal/Drawer 各自注册的 window keydown 监听。

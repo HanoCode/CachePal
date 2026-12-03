@@ -4,6 +4,7 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  CircleHelp,
   Download,
   Link2,
   Pencil,
@@ -41,6 +42,7 @@ import { useT } from "@/lib/i18n";
 import { showToast } from "@/stores/toastStore";
 import { formatBytes, formatCount } from "@/lib/format";
 import { Button } from "@/components/Button";
+import { Hint } from "@/components/Hint";
 import { Drawer } from "@/components/Drawer";
 import { BreadcrumbBack } from "@/components/BreadcrumbBack";
 import { ToolPageShell } from "@/components/ToolPageShell";
@@ -68,6 +70,25 @@ type CustomRuleDraft = {
   mode: string;
   paths: string;
 };
+
+/** 规则表单字段标签：字段旁 ? 悬浮说明，统一走 Radix Tooltip。 */
+function RuleFieldLabel({ label, help }: { label: string; help: string }) {
+  return (
+    <span className="mb-1 flex items-center gap-1">
+      <span className="text-2xs text-text-muted">{label}</span>
+      <Hint content={help} side="top">
+        <span
+          role="img"
+          tabIndex={0}
+          aria-label={`${label}说明`}
+          className="focus-ring inline-flex h-3.5 w-3.5 items-center justify-center rounded-full text-text-muted transition-colors hover:text-text"
+        >
+          <CircleHelp size={12} aria-hidden="true" />
+        </span>
+      </Hint>
+    </span>
+  );
+}
 
 const emptyCustomRuleDraft: CustomRuleDraft = {
   name: "",
@@ -695,9 +716,11 @@ export function RuleStoreView() {
                     <span className="shrink-0 rounded bg-surface-2 px-1.5 py-0.5 text-2xs text-destructive">{t("已撤回")}</span>
                   )}
                   {p.blocked && (
-                    <span className="shrink-0 rounded bg-surface-2 px-1.5 py-0.5 text-2xs text-text-muted" title={p.blocked}>
-                      {t("不可安装")}
-                    </span>
+                    <Hint content={p.blocked}>
+                      <span className="shrink-0 rounded bg-surface-2 px-1.5 py-0.5 text-2xs text-text-muted">
+                        {t("不可安装")}
+                      </span>
+                    </Hint>
                   )}
                 </span>
                 <span className="mt-1 block truncate text-xs text-text-secondary">{p.description}</span>
@@ -727,7 +750,7 @@ export function RuleStoreView() {
           </div>
 
           <label className="block">
-            <span className="mb-1 block text-2xs text-text-muted">{t("名称")}</span>
+            <RuleFieldLabel label={t("名称")} help={t("规则显示名称，仅用于识别；建议简短，如「Safari 缓存」。")} />
             <TextField
               value={createDraft.name}
               onChange={(v) => setCreateDraft({ ...createDraft, name: v })}
@@ -736,7 +759,7 @@ export function RuleStoreView() {
             />
           </label>
           <label className="block">
-            <span className="mb-1 block text-2xs text-text-muted">{t("简介")}</span>
+            <RuleFieldLabel label={t("简介")} help={t("简要说明清理内容与影响，会显示在规则列表和确认页。")} />
             <TextField
               value={createDraft.impact}
               onChange={(v) => setCreateDraft({ ...createDraft, impact: v })}
@@ -746,7 +769,7 @@ export function RuleStoreView() {
           </label>
           <div className="flex gap-3">
             <label className="min-w-0 flex-1">
-              <span className="mb-1 block text-2xs text-text-muted">{t("分类")}</span>
+              <RuleFieldLabel label={t("分类")} help={t("用于规则列表分组筛选，可填写自定义分类，如 Browser、Dev。")} />
               <TextField
                 value={createDraft.category}
                 onChange={(v) => setCreateDraft({ ...createDraft, category: v })}
@@ -755,7 +778,7 @@ export function RuleStoreView() {
               />
             </label>
             <label className="min-w-0 flex-1">
-              <span className="mb-1 block text-2xs text-text-muted">{t("风险")}</span>
+              <RuleFieldLabel label={t("风险")} help={t("决定默认是否勾选与二次确认：「安全」默认勾选；「仅测量」需二次确认；「保护」「未知」不可清理。")} />
               <Select
                 value={createDraft.risk}
                 onChange={(v) => setCreateDraft({ ...createDraft, risk: v })}
@@ -765,7 +788,7 @@ export function RuleStoreView() {
             </label>
           </div>
           <label className="block">
-            <span className="mb-1 block text-2xs text-text-muted">{t("清理方式")}</span>
+            <RuleFieldLabel label={t("清理方式")} help={t("「清空内容」保留目录本身；「删除整个目录」连目录一起移除；「通配符匹配」按路径中的 * ? ** 匹配文件。")} />
             <Select
               value={createDraft.mode}
               onChange={(v) => setCreateDraft({ ...createDraft, mode: v })}
@@ -778,7 +801,7 @@ export function RuleStoreView() {
             />
           </label>
           <label className="block">
-            <span className="mb-1 block text-2xs text-text-muted">{t("路径（每行一条）")}</span>
+            <RuleFieldLabel label={t("路径（每行一条）")} help={t("每行一条，支持 ~ 代表家目录；空行自动忽略。通配符需配合「通配符匹配」模式，如 ~/Library/Caches/**/*.log。")} />
             <textarea
               aria-label={t("路径（每行一条）")}
               value={createDraft.paths}
@@ -978,16 +1001,16 @@ export function RuleStoreView() {
                 {canEdit && editing && draft && (
                   <div className="mt-3 space-y-3">
                     <label className="block">
-                      <span className="mb-1 block text-2xs text-text-muted">{t("名称")}</span>
+                      <RuleFieldLabel label={t("名称")} help={t("规则显示名称，仅用于识别；建议简短，如「Safari 缓存」。")} />
                       <TextField value={draft.name} onChange={(v) => setDraft({ ...draft, name: v })} label={t("名称")} className="w-full" />
                     </label>
                     <label className="block">
-                      <span className="mb-1 block text-2xs text-text-muted">{t("简介")}</span>
+                      <RuleFieldLabel label={t("简介")} help={t("简要说明清理内容与影响，会显示在规则列表和确认页。")} />
                       <TextField value={draft.impact} onChange={(v) => setDraft({ ...draft, impact: v })} label={t("简介")} className="w-full" />
                     </label>
                     <div className="flex gap-2">
                       <label className="min-w-0 flex-1">
-                        <span className="mb-1 block text-2xs text-text-muted">{t("分类")}</span>
+                        <RuleFieldLabel label={t("分类")} help={t("用于规则列表分组筛选，可填写自定义分类，如 Browser、Dev。")} />
                         <Select
                           value={draft.category}
                           onChange={(v) => setDraft({ ...draft, category: v })}
@@ -996,7 +1019,7 @@ export function RuleStoreView() {
                         />
                       </label>
                       <label className="min-w-0 flex-1">
-                        <span className="mb-1 block text-2xs text-text-muted">{t("风险")}</span>
+                        <RuleFieldLabel label={t("风险")} help={t("决定默认是否勾选与二次确认：「安全」默认勾选；「仅测量」需二次确认；「保护」「未知」不可清理。")} />
                         <Select
                           value={draft.risk}
                           onChange={(v) => setDraft({ ...draft, risk: v })}
@@ -1006,7 +1029,7 @@ export function RuleStoreView() {
                       </label>
                     </div>
                     <label className="block">
-                      <span className="mb-1 block text-2xs text-text-muted">{t("路径（每行一条）")}</span>
+                      <RuleFieldLabel label={t("路径（每行一条）")} help={t("每行一条，支持 ~ 代表家目录；空行自动忽略。通配符需配合「通配符匹配」模式，如 ~/Library/Caches/**/*.log。")} />
                       <textarea
                         aria-label={t("路径（每行一条）")}
                         value={draft.paths}

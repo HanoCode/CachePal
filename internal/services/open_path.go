@@ -2,10 +2,10 @@ package services
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
+
+	"github.com/HanoCode/CachePal/internal/core/openpath"
 )
 
 // expandHomePath 把开头的 "~" 展开为用户主目录；其余路径原样返回。
@@ -51,25 +51,18 @@ func (s *SettingsService) OpenFile(p string) string {
 	return openSystemPath(path, true)
 }
 
+// openSystemPath 用系统文件管理器打开目录或文件。
+//
+// 统一走 openpath：绝对路径校验 + 平台原生 API，绝不经过 shell。
+// 历史上 Windows 用 `cmd /c start "" <path>`，会把路径交给 cmd 解释，
+// 渲染层一旦被注入即可借它打开网址或执行程序；现已移除该通道。
 func openSystemPath(path string, isFile bool) string {
-	var cmd *exec.Cmd
-	switch runtime.GOOS {
-	case "darwin":
-		cmd = exec.Command("open", path)
-	case "windows":
-		if isFile {
-			cmd = exec.Command("cmd", "/c", "start", "", path)
-		} else {
-			cmd = exec.Command("explorer", path)
-		}
-	default:
-		cmd = exec.Command("xdg-open", path)
+	kind := openpath.OpenDir
+	if isFile {
+		kind = openpath.OpenFile
 	}
-	// 使用 Start 而非 Run：explorer 即使打开成功也常返回非零退出码，不应视为失败。
-	if err := cmd.Start(); err != nil {
+	if err := openpath.Open(path, kind); err != nil {
 		return err.Error()
 	}
-	// 后台回收子进程，避免僵尸进程。
-	go func() { _ = cmd.Wait() }()
 	return ""
 }

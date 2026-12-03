@@ -63,6 +63,9 @@ type Coverage struct {
 	PermissionDenied int64 `json:"permissionDenied"`
 	ReadErrors       int64 `json:"readErrors"`
 	LinkOrMount      int64 `json:"linkOrMount"`
+	// QuickPath 为 true 表示结果来自系统索引的快速路径：只包含已索引文件，
+	// 未索引位置会被低估。UI 必须据此提示，不得把快速结果当成完整结果。
+	QuickPath bool `json:"quickPath"`
 }
 
 // Total 是三类跳过的合计，对应结果里的 skippedCount。

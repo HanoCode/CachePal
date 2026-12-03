@@ -29,9 +29,10 @@ var Version = "dev"
 // defaultFeed 是更新源地址，由服务器提供 /api/latest 接口（接口规范见 docs/update-api.md）。
 const defaultFeed = "https://cachepal.ecod.cc/api/latest"
 
-// Feed 返回更新源地址；环境变量 CACHEPAL_UPDATE_FEED 可覆盖，便于测试或私有部署。
+// Feed 返回更新源地址。正式构建固定使用 defaultFeed；只有 dev 构建
+// （-tags dev）才允许用 CACHEPAL_UPDATE_FEED 覆盖，供端到端测试使用。
 func Feed() string {
-	if f := os.Getenv("CACHEPAL_UPDATE_FEED"); f != "" {
+	if f := feedOverride(); f != "" {
 		return f
 	}
 	return defaultFeed
@@ -307,6 +308,10 @@ func fetch(ctx context.Context, a Asset, path string, progress func(done, total 
 	if err == nil && !strings.EqualFold(hex.EncodeToString(h.Sum(nil)), a.SHA256) {
 		err = errors.New("安装包校验失败（SHA-256 不一致），已丢弃")
 	}
+	// 哈希来自更新源，只能防传输损坏；平台签名把信任锚点提升到证书。
+	if err == nil {
+		err = verifyDownloadSignature(ctx, path)
+	}
 	if err != nil {
 		os.Remove(path)
 	}
@@ -378,9 +383,9 @@ func Stage(ctx context.Context, rel *Release, progress func(done, total int64)) 
 			return "", fmt.Errorf("解压失败：%v: %s", err, b)
 		}
 		app := filepath.Join(out, "CachePal.app")
-		if b, err := exec.CommandContext(ctx, "codesign", "--verify", "--deep", "--strict", app).CombinedOutput(); err != nil {
+		if err := verifyBundleSignature(ctx, app); err != nil {
 			os.RemoveAll(dir)
-			return "", fmt.Errorf("签名校验失败：%v: %s", err, b)
+			return "", err
 		}
 		return app, nil
 	}

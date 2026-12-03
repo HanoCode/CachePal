@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { CheckCircle2, ChevronRight, Copy, ExternalLink, Loader2, RefreshCw, Search, Trash2, Undo2, PackageOpen } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { CheckCircle2, ChevronRight, Copy, Download, ExternalLink, Loader2, RefreshCw, Search, Trash2, Undo2, PackageOpen } from "lucide-react";
 import { Button } from "@/components/Button";
 import { Drawer } from "@/components/Drawer";
+import { Modal } from "@/components/Modal";
 import { BreadcrumbBack } from "@/components/BreadcrumbBack";
 import { EmptyState } from "@/components/EmptyState";
 import { ToolEmptyState } from "@/components/FileScanIntro";
@@ -23,10 +24,25 @@ import {
   startUninstallScan,
   undoUninstall,
   uninstallApp,
+  upgradeApp,
+  type AppUpdateInfo,
   type InstalledApp,
   type UninstallResult,
 } from "@/services/api";
 import { Hint } from "@/components/Hint";
+
+const UPDATE_SOURCE_LABEL: Record<string, string> = {
+  mas: "Mac App Store",
+  brew: "Homebrew cask",
+  sparkle: "Sparkle",
+  electron: "Electron",
+};
+
+const UPDATE_ACTION_HINT: Record<string, string> = {
+  brew: "将执行 Homebrew 升级。",
+  "open-store": "将打开 Mac App Store 的更新页面。",
+  "open-app": "将打开应用内的更新入口。",
+};
 
 function normalizeInstalledApp(value: Partial<InstalledApp> | null | undefined): InstalledApp {
   return {
@@ -59,7 +75,7 @@ function normalizeInstalledApp(value: Partial<InstalledApp> | null | undefined):
  * 本体 + 残留列清单（可逐项取消勾选）→ 确认抽屉 → 回收站。
  * 运行中/受保护应用只展示不可卸载；后端对清单外路径拒绝（双保险）。
  */
-export function UninstallView() {
+export function UninstallView({ updates, onRescanUpdates }: { updates: AppUpdateInfo[]; onRescanUpdates: () => void | Promise<void> }) {
   const settings = useSettingsStore((s) => s.settings);
   const tt = useT();
   const showToast = useToastStore((s) => s.show);
@@ -89,6 +105,8 @@ export function UninstallView() {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<"all" | "available" | "running" | "blocked">("all");
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [updateTarget, setUpdateTarget] = useState<AppUpdateInfo | null>(null);
+  const [upgrading, setUpgrading] = useState(false);
 
   /** 后台并发补齐大小：首次只渲染列表，大小随后逐项回填，不阻塞首屏。 */
   const fillSizes = useCallback((list: InstalledApp[]) => {
@@ -231,8 +249,9 @@ export function UninstallView() {
         sizeRequested.current.clear();
         setLoading(true);
       }
+      void onRescanUpdates();
     })();
-  }, []);
+  }, [onRescanUpdates]);
 
   const copyGuide = useCallback(async (app: InstalledApp) => {
     const guide = app.uninstallGuide?.filter(Boolean).join("\n") || "打开系统设置中的应用卸载入口";
@@ -326,6 +345,33 @@ export function UninstallView() {
   const selectableApps = filteredApps.filter((app) => !app.running && app.canUninstall && !app.protected);
   const allVisibleSelected = selectableApps.length > 0 && selectableApps.every((app) => selected.has(app.path));
 
+  /** 后端逐条推送的更新状态按安装路径索引，直接给卸载列表打标。 */
+  const updateMap = useMemo(
+    () => new Map(updates.filter((item) => item.state === "update").map((item) => [item.id, item])),
+    [updates],
+  );
+  const detailUpdate = detail ? updateMap.get(detail.path) : undefined;
+
+  const runUpgrade = useCallback(async () => {
+    if (!updateTarget) return;
+    setUpgrading(true);
+    try {
+      const result = await upgradeApp(updateTarget.id);
+      if (result.done) {
+        const name = apps.find((app) => app.path === updateTarget.id)?.name || updateTarget.id;
+        showToast(tt("已启动更新：{name}", { name }), "success");
+        setUpdateTarget(null);
+        void onRescanUpdates();
+      } else {
+        showToast(result.detail || result.command || result.code || tt("更新未完成"), "error");
+      }
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : String(e), "error");
+    } finally {
+      setUpgrading(false);
+    }
+  }, [updateTarget, apps, showToast, tt, onRescanUpdates]);
+
   const toggleSelected = (path: string) => {
     setSelected((previous) => {
       const next = new Set(previous);
@@ -395,7 +441,7 @@ export function UninstallView() {
             <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={tt("搜索应用")} className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-text-muted" />
           </label>
         </div>
-        <div className="grid grid-cols-[32px_minmax(190px,2fr)_100px_88px_minmax(100px,1fr)_118px_92px] items-center gap-3 border-b border-border bg-surface-2/30 px-5 py-2.5 text-2xs text-text-muted">
+        <div className="grid grid-cols-[32px_minmax(170px,2fr)_100px_88px_minmax(100px,1fr)_104px_152px] items-center gap-3 border-b border-border bg-surface-2/30 px-5 py-2.5 text-2xs text-text-muted">
           <input type="checkbox" checked={allVisibleSelected} onChange={() => setSelected((previous) => allVisibleSelected ? new Set([...previous].filter((path) => !selectableApps.some((app) => app.path === path))) : new Set([...previous, ...selectableApps.map((app) => app.path)]))} aria-label={tt("全选可卸载应用")} />
           <span>{tt("应用名称")}</span><span>{tt("状态")}</span><span>{tt("大小")}</span><span>{tt("安装来源")}</span><span>{tt("安装 / 使用")}</span><span>{tt("操作")}</span>
         </div>
@@ -417,18 +463,23 @@ export function UninstallView() {
           }
         />
       ) : (
-        filteredApps.map((app) => {          const blocked = app.running || app.protected || !app.canUninstall;
+        filteredApps.map((app) => {
+          const blocked = app.running || app.protected || !app.canUninstall;
+          const update = updateMap.get(app.path);
           return (
             <div key={app.path}>
-              <div className={`${toolRowBase} grid grid-cols-[32px_minmax(190px,2fr)_100px_88px_minmax(100px,1fr)_118px_92px] items-center gap-3 border-b border-border/60 ${selected.has(app.path) ? "bg-accent-soft/30" : ""}`}>
+              <div className={`${toolRowBase} grid grid-cols-[32px_minmax(170px,2fr)_100px_88px_minmax(100px,1fr)_104px_152px] items-center gap-3 border-b border-border/60 ${selected.has(app.path) ? "bg-accent-soft/30" : ""}`}>
                 <input type="checkbox" checked={selected.has(app.path)} disabled={blocked} onChange={() => toggleSelected(app.path)} aria-label={app.name} />
                 <button type="button" className="flex min-w-0 items-center gap-3 text-left" onClick={() => { setDetail(app); void loadSize(app.path); }}>
                   <span className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-border bg-surface-2">
                     {app.iconDataUrl ? <img src={app.iconDataUrl} alt="" className="size-full object-cover" /> : <PackageOpen size={20} className="text-text-muted" />}
                   </span>
                   <span className="min-w-0">
-                    <span className="flex items-center gap-2"><span className="truncate font-medium">{app.name}</span>{app.detailsPending && <Loader2 size={13} className="shrink-0 animate-spin text-text-muted" />}</span>
-                    <span className="mt-1 block truncate text-xs text-text-muted">{app.bundleId}{app.version ? ` · ${tt("版本")} ${app.version}` : ""}</span>
+                    <span className="flex items-center gap-2"><span className="truncate font-medium">{app.name}</span>{app.detailsPending && <Loader2 size={13} className="shrink-0 animate-spin text-text-muted" />}{update && <span className="shrink-0 rounded-full bg-accent-soft px-1.5 py-0.5 text-2xs text-accent">{tt("可更新")} {update.latest || "?"}</span>}</span>
+                    <span className="mt-1 flex items-center gap-1.5 text-xs text-text-muted">
+                      <span className="min-w-0 flex-1 truncate">{app.bundleId}{app.version ? ` · ${tt("版本")} ${app.version}` : ""}</span>
+                      {update && <span className="shrink-0 text-accent">{update.current || "?"} → {update.latest || "?"}</span>}
+                    </span>
                   </span>
                 </button>
                 <span className="text-sm text-text-secondary">{app.running ? <span className="rounded-full bg-redownload-soft px-2 py-1 text-redownload">{tt("正在运行")}</span> : app.protected || !app.canUninstall ? <span className="rounded-full bg-surface-2 px-2 py-1 text-text-muted">{tt("不可卸载")}</span> : <span className="text-regenerable">{app.runningKnown ? tt("可卸载") : tt("可卸载 · 操作时复核")}</span>}</span>
@@ -439,12 +490,26 @@ export function UninstallView() {
                   <Hint content={app.lastUsedAt}><span className="block truncate">{app.lastUsedAt || "—"}</span></Hint>
                 </span>
                 <div className="flex items-center justify-end gap-1">
+                  {update && (
+                    <Button
+                      variant="ghost"
+                      icon={Download}
+                      size="sm"
+                      className="h-7 min-w-[52px] shrink-0 bg-accent-soft! px-2 text-2xs text-accent! hover:bg-accent/20! hover:text-accent!"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        setUpdateTarget(update);
+                      }}
+                    >
+                      {tt("立即更新")}
+                    </Button>
+                  )}
                   {!blocked && (
                     <Button
                       variant="ghost"
                       icon={Trash2}
                       size="sm"
-                      className="h-7 min-w-[64px] shrink-0 px-2 text-2xs text-destructive hover:bg-destructive-soft"
+                      className="h-7 min-w-[64px] shrink-0 bg-destructive-soft! px-2 text-2xs text-destructive! hover:bg-destructive/20! hover:text-destructive!"
                       onClick={(event) => {
                         event.stopPropagation();
                         openConfirm(app);
@@ -467,7 +532,7 @@ export function UninstallView() {
     <Drawer open={detail !== null} onClose={() => setDetail(null)} title={
         <BreadcrumbBack parent={tt("nav.uninstall")} current={detail?.name ?? tt("应用详情")} onBack={() => setDetail(null)} size={12} />
       }>
-        {detail && <div className="space-y-5"><div className="flex items-center gap-3"><span className="flex size-12 items-center justify-center overflow-hidden rounded-xl border border-border bg-surface-2">{detail.iconDataUrl ? <img src={detail.iconDataUrl} alt="" className="size-full object-cover" /> : <PackageOpen size={22} className="text-text-muted" />}</span><div><h2 className="font-semibold">{detail.name}</h2><p className="text-xs text-text-muted">{detail.bundleId}{detail.version ? ` · ${tt("版本")} ${detail.version}` : ""}</p></div></div><div className="rounded-lg bg-surface-2 px-3 py-2.5"><p className="flex items-center gap-2 text-xs font-medium text-text-muted">{tt("简介")}{detail.descriptionSource === "upstream" && <span className="ml-2 rounded bg-surface-3 px-1.5 py-0.5 text-2xs">{tt("软件信息库")}</span>}{bingSearchUrl(detail.name) && <Hint content={tt("网络搜索")}><button type="button" className="focus-ring interactive ml-auto inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-2xs text-text-secondary hover:bg-accent-soft hover:text-accent" onClick={() => void openExternal(bingSearchUrl(detail.name))} aria-label={tt("网络搜索")}><ExternalLink size={12} />{tt("网络搜索")}</button></Hint>}</p><p className="mt-1 text-sm leading-6 text-text-secondary">{detail.description || tt("暂无简介")}</p></div><dl className="grid grid-cols-[90px_1fr] gap-y-3 text-sm"><dt className="text-text-muted">{tt("安装路径")}</dt><dd className="break-all font-mono text-xs">{detail.path}</dd><dt className="text-text-muted">{tt("安装来源")}</dt><dd>{detail.installSource || tt("应用程序")}</dd><dt className="text-text-muted">{tt("安装于")}</dt><dd>{detail.installedAt || "—"}</dd><dt className="text-text-muted">{tt("上次使用")}</dt><dd>{detail.lastUsedAt || "—"}</dd><dt className="text-text-muted">{tt("安装位置")}</dt><dd>{detail.installLocation || tt("未提供")}</dd></dl>{detail.metadataError && <div className="rounded-lg bg-redownload-soft px-3 py-3 text-sm text-redownload">{detail.metadataError}</div>}<div><h3 className="mb-2 text-xs font-medium text-text-muted">{tt("残留数据")}（{detail.leftovers.length}）</h3>{detail.leftovers.length ? <div className="space-y-2">{detail.leftovers.map((leftover) => <div key={leftover.path} className="rounded-lg bg-surface-2 px-2.5 py-2"><div className="text-xs">{leftover.location}</div><code className="mt-1 block break-all text-2xs text-text-secondary">{leftover.path}</code></div>)}</div> : <p className="text-sm text-text-muted">{tt("未发现残留")}</p>}</div><div className="flex flex-wrap gap-2">{!(detail.running || detail.protected || !detail.canUninstall) && <Button variant="secondary" icon={Trash2} onClick={() => { setDetail(null); openConfirm(detail); }}>{tt("卸载")}</Button>}{detail.uninstallMode === "guide_only" && <Button variant="ghost" icon={Copy} onClick={() => void copyGuide(detail)}>{tt("复制官方指引")}</Button>}</div>{detail && detail.startupRefs && detail.startupRefs.length > 0 && (
+        {detail && <div className="space-y-5"><div className="flex items-center gap-3"><span className="flex size-12 items-center justify-center overflow-hidden rounded-xl border border-border bg-surface-2">{detail.iconDataUrl ? <img src={detail.iconDataUrl} alt="" className="size-full object-cover" /> : <PackageOpen size={22} className="text-text-muted" />}</span><div><h2 className="font-semibold">{detail.name}</h2><p className="text-xs text-text-muted">{detail.bundleId}{detail.version ? ` · ${tt("版本")} ${detail.version}` : ""}</p></div></div>{detailUpdate && <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-accent-soft px-3 py-2.5"><span className="text-sm text-accent">{tt("可更新")} {detailUpdate.current || "?"} → {detailUpdate.latest || "?"}</span><Button variant="secondary" size="sm" icon={Download} className="bg-surface text-accent!" onClick={() => { setDetail(null); setUpdateTarget(detailUpdate); }}>{tt("立即更新")}</Button></div>}<div className="rounded-lg bg-surface-2 px-3 py-2.5"><p className="flex items-center gap-2 text-xs font-medium text-text-muted">{tt("简介")}{detail.descriptionSource === "upstream" && <span className="ml-2 rounded bg-surface-3 px-1.5 py-0.5 text-2xs">{tt("软件信息库")}</span>}{bingSearchUrl(detail.name) && <Hint content={tt("网络搜索")}><button type="button" className="focus-ring interactive ml-auto inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-2xs text-text-secondary hover:bg-accent-soft hover:text-accent" onClick={() => void openExternal(bingSearchUrl(detail.name))} aria-label={tt("网络搜索")}><ExternalLink size={12} />{tt("网络搜索")}</button></Hint>}</p><p className="mt-1 text-sm leading-6 text-text-secondary">{detail.description || tt("暂无简介")}</p></div><dl className="grid grid-cols-[90px_1fr] gap-y-3 text-sm"><dt className="text-text-muted">{tt("安装路径")}</dt><dd className="break-all font-mono text-xs">{detail.path}</dd><dt className="text-text-muted">{tt("安装来源")}</dt><dd>{detail.installSource || tt("应用程序")}</dd><dt className="text-text-muted">{tt("安装于")}</dt><dd>{detail.installedAt || "—"}</dd><dt className="text-text-muted">{tt("上次使用")}</dt><dd>{detail.lastUsedAt || "—"}</dd><dt className="text-text-muted">{tt("安装位置")}</dt><dd>{detail.installLocation || tt("未提供")}</dd></dl>{detail.metadataError && <div className="rounded-lg bg-redownload-soft px-3 py-3 text-sm text-redownload">{detail.metadataError}</div>}<div><h3 className="mb-2 text-xs font-medium text-text-muted">{tt("残留数据")}（{detail.leftovers.length}）</h3>{detail.leftovers.length ? <div className="space-y-2">{detail.leftovers.map((leftover) => <div key={leftover.path} className="rounded-lg bg-surface-2 px-2.5 py-2"><div className="text-xs">{leftover.location}</div><code className="mt-1 block break-all text-2xs text-text-secondary">{leftover.path}</code></div>)}</div> : <p className="text-sm text-text-muted">{tt("未发现残留")}</p>}</div><div className="flex flex-wrap gap-2">{!(detail.running || detail.protected || !detail.canUninstall) && <Button variant="secondary" icon={Trash2} onClick={() => { setDetail(null); openConfirm(detail); }}>{tt("卸载")}</Button>}{detail.uninstallMode === "guide_only" && <Button variant="ghost" icon={Copy} onClick={() => void copyGuide(detail)}>{tt("复制官方指引")}</Button>}</div>{detail && detail.startupRefs && detail.startupRefs.length > 0 && (
           <div className="rounded-lg border border-border bg-surface-2 px-3 py-2.5">
             <div className="text-xs font-medium text-text-secondary">{tt("关联启动项")}</div>
             {detail.startupRefs.map((s) => (
@@ -567,5 +632,41 @@ export function UninstallView() {
           </div>
         )}
     </Drawer>
+
+    {/* 更新明细确认弹窗：版本、来源、发行说明由后端检查时固定，前端只传应用 ID。 */}
+    <Modal open={updateTarget !== null} onClose={() => setUpdateTarget(null)} label={tt("更新明细")} width={440}>
+      {updateTarget && (
+        <div className="space-y-4">
+          <div>
+            <h2 className="text-lg font-semibold">{tt("更新明细")}</h2>
+            <p className="mt-1 truncate text-xs text-text-muted">{apps.find((app) => app.path === updateTarget.id)?.name || updateTarget.id}</p>
+          </div>
+          <dl className="grid grid-cols-[84px_1fr] gap-y-3 rounded-lg bg-surface-2 px-3 py-3 text-sm">
+            <dt className="text-text-muted">{tt("当前版本")}</dt>
+            <dd className="tabular">{updateTarget.current || "—"}</dd>
+            <dt className="text-text-muted">{tt("最新版本")}</dt>
+            <dd className="tabular text-accent">{updateTarget.latest || "—"}</dd>
+            <dt className="text-text-muted">{tt("更新来源")}</dt>
+            <dd>{UPDATE_SOURCE_LABEL[updateTarget.source] || updateTarget.source || "—"}</dd>
+          </dl>
+          {updateTarget.notesUrl && (
+            <button
+              type="button"
+              className="focus-ring interactive inline-flex items-center gap-1 rounded text-xs text-accent hover:underline"
+              onClick={() => void openExternal(updateTarget.notesUrl)}
+            >
+              {tt("查看更新说明")}<ExternalLink size={12} />
+            </button>
+          )}
+          <p className="text-xs text-text-muted">{tt(UPDATE_ACTION_HINT[updateTarget.action] || "更新将由系统包管理器或应用商店完成。")}</p>
+          <div className="flex justify-end gap-2 border-t border-border pt-4">
+            <Button variant="ghost" onClick={() => setUpdateTarget(null)}>{tt("取消")}</Button>
+            <Button variant="primary" icon={upgrading ? Loader2 : Download} spinning={upgrading} disabled={upgrading} onClick={() => void runUpgrade()}>
+              {upgrading ? tt("更新中…") : tt("确认更新")}
+            </Button>
+          </div>
+        </div>
+      )}
+    </Modal>
   </>;
 }

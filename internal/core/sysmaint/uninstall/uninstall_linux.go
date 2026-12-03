@@ -4,12 +4,15 @@ package uninstall
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
+
+	"github.com/HanoCode/CachePal/internal/core/executil"
 )
 
 // linuxAppImageRoots 只覆盖用户明确用于应用的常见目录，不遍历整个 home。
@@ -58,11 +61,12 @@ func InstalledApps() ([]App, error) {
 }
 
 func scanFlatpak(report *ScanReport) []App {
-	if _, err := exec.LookPath("flatpak"); err != nil {
+	// 固定系统目录查找：不读 PATH。
+	if _, err := executil.Lookup("flatpak"); err != nil {
 		report.Errors = append(report.Errors, "flatpak: command not found")
 		return nil
 	}
-	out, err := exec.Command("flatpak", "list", "--app", "--columns=application,name,version,installation").Output()
+	out, err := executil.Run(context.Background(), 20*time.Second, "flatpak", "list", "--app", "--columns=application,name,version,installation")
 	if err != nil {
 		report.Errors = append(report.Errors, "flatpak: "+err.Error())
 		return nil
@@ -96,11 +100,11 @@ func scanFlatpak(report *ScanReport) []App {
 }
 
 func scanSnap(report *ScanReport) []App {
-	if _, err := exec.LookPath("snap"); err != nil {
+	if _, err := executil.Lookup("snap"); err != nil {
 		report.Errors = append(report.Errors, "snap: command not found")
 		return nil
 	}
-	out, err := exec.Command("snap", "list").Output()
+	out, err := executil.Run(context.Background(), 20*time.Second, "snap", "list")
 	if err != nil {
 		report.Errors = append(report.Errors, "snap: "+err.Error())
 		return nil

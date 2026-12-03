@@ -8,14 +8,17 @@
 package process
 
 import (
+	"context"
 	"fmt"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/HanoCode/CachePal/internal/core/procmon"
+
+	"github.com/HanoCode/CachePal/internal/core/executil"
 )
 
 // Info 是一个正在运行的进程（字段对齐 dsh ProcessService.RunningProcess）。
@@ -60,7 +63,7 @@ func fillPorts(infos []Info, command []string) {
 	if len(command) == 0 {
 		return
 	}
-	out, err := exec.Command(command[0], command[1:]...).Output()
+	out, err := executil.Run(context.Background(), 15*time.Second, command[0], command[1:]...)
 	if err != nil {
 		return
 	}

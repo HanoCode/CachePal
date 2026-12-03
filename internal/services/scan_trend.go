@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/HanoCode/CachePal/internal/core/scan"
+	"github.com/HanoCode/CachePal/internal/core/state"
 )
 
 // ScanTrendDTO is a persistent per-source measurement used for growth ranking.
@@ -139,16 +140,13 @@ func (t *TaskService) recordTrend(summary SummaryDTO, started time.Time) {
 	if len(list) > 90 {
 		list = list[len(list)-90:]
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		log.Println("save scan trends:", err)
-		return
-	}
 	raw, err := json.MarshalIndent(list, "", "  ")
 	if err != nil {
 		log.Println("save scan trends:", err)
 		return
 	}
-	if err := os.WriteFile(path, raw, 0o644); err != nil {
+	// 趋势快照含来源名称与体量：0600 + 0700 目录。
+	if err := state.WritePrivate(path, raw); err != nil {
 		log.Println("save scan trends:", err)
 	}
 }

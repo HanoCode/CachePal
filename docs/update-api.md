@@ -11,7 +11,20 @@
 - 任何非 200 状态都会被客户端当作检查失败，并显示错误信息，用户可以重试。
 - 建议 `Cache-Control: no-cache` 或 `max-age=300`，让新版本能被及时发现。
 
-测试时可以用环境变量 `CACHEPAL_UPDATE_FEED` 把客户端指向其它地址。仅当显式指向本机回环地址（`127.0.0.1` / `localhost` / `::1`）时允许 `http`，供 `scripts/test-update.ps1` 做端到端验证；公网地址一律强制 HTTPS。
+测试时可以用环境变量 `CACHEPAL_UPDATE_FEED` 把客户端指向其它地址，**但该变量只在
+`-tags dev` 的开发构建里生效**（正式构建固定使用编译期常量，避免同机程序或父进程
+替换更新源）。仅当显式指向本机回环地址（`127.0.0.1` / `localhost` / `::1`）时允许
+`http`，供 `scripts/test-update.sh` / `scripts/test-update.ps1` 做端到端验证；
+公网地址一律强制 HTTPS。
+
+安装包校验链路（客户端侧，依次执行，任一失败即丢弃并拒绝安装）：
+
+1. 下载地址与重定向必须是 HTTPS（回环地址除外），重定向最多 5 次；
+2. `assets` 缺少 `sha256` 直接拒绝；下载后比对 SHA-256；
+3. 平台签名：Windows 用 Authenticode（`Get-AuthenticodeSignature` 必须为 `Valid`），
+   macOS 解压后用 `codesign --verify --deep --strict` 并要求带 TeamIdentifier；
+   发布方标识可通过构建参数钉住（`-X ...update.windowsPublisher` / `...update.macTeamID`），
+   未钉住时只要求签名有效。
 
 ## 2. 响应字段
 

@@ -3,18 +3,13 @@
 package diskanalysis
 
 import (
-	"fmt"
-	"os"
-	"os/exec"
+	"github.com/HanoCode/CachePal/internal/core/openpath"
 )
 
 func reveal(path string) string {
-	if _, err := os.Stat(path); err != nil {
-		return fmt.Sprintf("路径不存在: %s", path)
-	}
-	// explorer /select 定位父窗口并选中该项。
-	if err := exec.Command("explorer", "/select,"+path).Start(); err != nil {
-		return fmt.Sprintf("无法在资源管理器中显示: %v", err)
+	// ShellExecuteW + explorer /select,<path>：不经过 cmd，路径不会被解析成命令。
+	if err := openpath.Open(path, openpath.Reveal); err != nil {
+		return "无法在资源管理器中显示: " + err.Error()
 	}
 	return ""
 }

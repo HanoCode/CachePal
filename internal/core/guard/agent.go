@@ -9,8 +9,9 @@ package guard
 
 import (
 	"os"
-	"os/exec"
 	"strings"
+
+	"github.com/HanoCode/CachePal/internal/core/executil"
 )
 
 // Agent 描述一个 AI agent 的运行与安装特征。
@@ -41,7 +42,9 @@ type Env struct {
 	LookPath func(file string) (string, error)
 }
 
-// DefaultEnv 返回基于真实文件系统与 PATH 的环境。
+// DefaultEnv 返回基于真实文件系统的环境。可执行文件只在固定系统目录中查找
+// （executil.Lookup），不读 PATH：安装检测的结果会驱动后续的删除闸门，不能
+// 让用户可写目录里放一个同名程序就改变「这个 agent 装没装」的判断。
 func DefaultEnv() Env {
 	home, _ := os.UserHomeDir()
 	return Env{
@@ -50,7 +53,7 @@ func DefaultEnv() Env {
 			_, err := os.Stat(p)
 			return err == nil
 		},
-		LookPath: exec.LookPath,
+		LookPath: executil.Lookup,
 	}
 }
 

@@ -15,6 +15,7 @@ import (
 	"github.com/HanoCode/CachePal/internal/core/clean"
 	"github.com/HanoCode/CachePal/internal/core/identity"
 	"github.com/HanoCode/CachePal/internal/core/scan"
+	"github.com/HanoCode/CachePal/internal/core/state"
 	"github.com/HanoCode/CachePal/internal/core/trash"
 )
 
@@ -152,14 +153,7 @@ func saveFileCleanHistory(source string, history []HistoryDTO) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return state.WritePrivate(path, raw)
 }
 
 func loadFileCleanHistory(source string) []HistoryDTO {
@@ -192,14 +186,7 @@ func saveFileCleanUndo(source, taskID string, results []clean.Result) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return state.WritePrivate(path, raw)
 }
 
 func loadFileCleanUndo(source, taskID string) ([]clean.Result, error) {

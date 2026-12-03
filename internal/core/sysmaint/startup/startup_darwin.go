@@ -3,12 +3,15 @@
 package startup
 
 import (
+	"context"
 	"encoding/base64"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
+
+	"github.com/HanoCode/CachePal/internal/core/executil"
 )
 
 // systemProgramPrefixes 是视为系统程序的程序路径前缀：这些启动项只读。
@@ -158,7 +161,7 @@ func programIcon(program string) string {
 		}
 		path := tmp.Name()
 		_ = tmp.Close()
-		_, err = exec.Command("sips", "-s", "format", "png", "--resampleHeightWidth", "64", "64", filepath.Join(resources, e.Name()), "--out", path).CombinedOutput()
+		_, err = executil.Run(context.Background(), 15*time.Second, "sips", "-s", "format", "png", "--resampleHeightWidth", "64", "64", filepath.Join(resources, e.Name()), "--out", path)
 		data, readErr := os.ReadFile(path)
 		_ = os.Remove(path)
 		if err == nil && readErr == nil && len(data) > 0 && len(data) <= 128*1024 {
@@ -215,7 +218,7 @@ func firstArrayString(xml, key string) string {
 
 // loadedLabels 返回 launchctl list 里已加载的 label 集合；失败返回 nil。
 func loadedLabels() map[string]bool {
-	out, err := exec.Command("launchctl", "list").Output()
+	out, err := runLaunchctl("list")
 	if err != nil {
 		return nil
 	}
@@ -233,7 +236,7 @@ func loadedLabels() map[string]bool {
 // disabledLabels 返回 launchd disabled db 中被禁用的 label 集合；失败返回 nil。
 func disabledLabels() map[string]bool {
 	uid := os.Getuid()
-	out, err := exec.Command("launchctl", "print-disabled", fmt.Sprintf("gui/%d", uid)).Output()
+	out, err := runLaunchctl("print-disabled", fmt.Sprintf("gui/%d", uid))
 	if err != nil {
 		return nil
 	}
@@ -280,8 +283,8 @@ func Disable(item Item) ToggleResult {
 		return ToggleResult{Outcome: ToggleDenied, Message: "系统级启动项需要管理员权限，仅支持查看"}
 	}
 	target := fmt.Sprintf("gui/%d/%s", os.Getuid(), item.Label)
-	_ = exec.Command("launchctl", "bootout", target).Run()
-	if out, err := exec.Command("launchctl", "disable", target).CombinedOutput(); err != nil {
+	_, _ = runLaunchctl("bootout", target)
+	if out, err := runLaunchctl("disable", target); err != nil {
 		return ToggleResult{Outcome: ToggleFailed, Message: strings.TrimSpace(string(out))}
 	}
 	return ToggleResult{Outcome: ToggleOK, Message: fmt.Sprintf("已禁用 %s", item.Label)}
@@ -293,15 +296,20 @@ func Enable(item Item) ToggleResult {
 		return ToggleResult{Outcome: ToggleDenied, Message: "系统级启动项需要管理员权限，仅支持查看"}
 	}
 	uid := os.Getuid()
-	if out, err := exec.Command("launchctl", "enable", fmt.Sprintf("gui/%d/%s", uid, item.Label)).CombinedOutput(); err != nil {
+	if out, err := runLaunchctl("enable", fmt.Sprintf("gui/%d/%s", uid, item.Label)); err != nil {
 		return ToggleResult{Outcome: ToggleFailed, Message: strings.TrimSpace(string(out))}
 	}
 	// bootstrap 失败但输出含 already 视为成功（dsh 同款豁免）。
-	if out, err := exec.Command("launchctl", "bootstrap", fmt.Sprintf("gui/%d", uid), item.Path).CombinedOutput(); err != nil {
+	if out, err := runLaunchctl("bootstrap", fmt.Sprintf("gui/%d", uid), item.Path); err != nil {
 		msg := strings.TrimSpace(string(out))
 		if !strings.Contains(msg, "already") {
 			return ToggleResult{Outcome: ToggleFailed, Message: msg}
 		}
 	}
 	return ToggleResult{Outcome: ToggleOK, Message: fmt.Sprintf("已启用 %s", item.Label)}
+}
+
+// runLaunchctl 通过固定系统目录调用 launchctl（/bin/launchctl），不读 PATH。
+func runLaunchctl(args ...string) ([]byte, error) {
+	return executil.Run(context.Background(), 15*time.Second, "launchctl", args...)
 }

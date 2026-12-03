@@ -25,7 +25,10 @@ jobs:
       - name: 安装 Go
         uses: actions/setup-go@v5
         with:
+          # go.mod 的 toolchain 行（1.27.4）决定实际编译版本：比它旧的
+          # Go 标准库存在已披露漏洞（govulncheck 会拦截）。
           go-version-file: go.mod
+          check-latest: false
 
       - name: 安装 Node.js
         uses: actions/setup-node@v4
@@ -38,8 +41,17 @@ jobs:
       - name: 测试门槛（Go 全量 + 前端类型检查/构建，失败即中止发布）
         shell: bash
         run: |
+          go version
           go test ./...
           (cd frontend && npx tsc --noEmit && npm run build)
+
+      # 供应链门槛：标准库与依赖的已知漏洞。go.mod 的 toolchain 行保证用
+      # 打过补丁的 Go 版本构建；这里再确认当前编排器上确实没有漏洞。
+      - name: CVE 门槛（govulncheck）
+        shell: bash
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@latest
+          "$(go env GOPATH)/bin/govulncheck" ./...
 
       - name: 从 tag 取版本号
         shell: bash

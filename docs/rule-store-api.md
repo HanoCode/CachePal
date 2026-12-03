@@ -168,8 +168,11 @@ go run scripts/rulepack/rulepack.go sign -out rules -key ~/.cachepal/rulepack.ke
 - `signature.key` 是公钥指纹 `sha256(公钥)` 的前 16 位十六进制；
 - 客户端策略：
   - 清单带 `signature` → **必须验过**，否则整份清单丢弃并回退缓存；
-  - 清单不带 `signature` → 只在编译时钉住了公钥的构建上被拒绝；未钉公钥的构建
-    （社区自编译）照常使用。
+  - 清单不带 `signature` → 编译时钉住了公钥的构建**拒绝使用**；
+  - 未钉公钥的构建（社区自编译）只接受**官方默认地址**或**本机回环地址**上的
+    无签名清单；用户自填的任意地址必须带签名。理由：自填地址被篡改时，清单里的
+    `sha256` 会一起被篡改，签名是唯一能挡住投毒的机制。
+  - 钉住的公钥**格式错误**时 fail-closed（拒绝所有清单），不再退化为「不验签」。
 
 钉住公钥：`scripts/rulepack keygen -pin` 输出的
 `-X github.com/HanoCode/CachePal/internal/services.defaultRuleStorePublicKey=...`

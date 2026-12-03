@@ -1,17 +1,18 @@
 import { useState } from "react";
-import { Download, ShieldAlert, Trash2 } from "lucide-react";
+import { ShieldAlert, Trash2 } from "lucide-react";
 import { toolTabClass } from "@/components/ToolPageShell";
+import { useAppUpdates } from "@/hooks/useAppUpdates";
 import { useT } from "@/lib/i18n";
-import { AppUpdatesView } from "@/views/AppUpdatesView";
-import { UninstallView } from "@/views/UninstallView";
 import { ResiduesView } from "@/views/ResiduesView";
+import { UninstallView } from "@/views/UninstallView";
 
-type Tab = "uninstall" | "residues" | "updates";
+type Tab = "uninstall" | "residues";
 
-/** 应用管理：保留原有卸载能力，并新增「扫描应用 → 检查更新 → 更新」。 */
+/** 应用管理：卸载 / 残留两个页签；更新检查在容器内后台常驻订阅。 */
 export function AppManagementView() {
   const [tab, setTab] = useState<Tab>("uninstall");
   const t = useT();
+  const { updates, rescan } = useAppUpdates();
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -22,11 +23,8 @@ export function AppManagementView() {
         <button type="button" onClick={() => setTab("residues")} className={toolTabClass(tab === "residues")}>
           <ShieldAlert size={14} className="mr-1.5 inline" />{t("残留")}
         </button>
-        <button type="button" onClick={() => setTab("updates")} className={toolTabClass(tab === "updates")}>
-          <Download size={14} className="mr-1.5 inline" />{t("更新")}
-        </button>
       </div>
-      {tab === "uninstall" ? <UninstallView /> : tab === "residues" ? <ResiduesView /> : <AppUpdatesView />}
+      {tab === "uninstall" ? <UninstallView updates={updates} onRescanUpdates={rescan} /> : <ResiduesView />}
     </div>
   );
 }

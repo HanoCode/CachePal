@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
+	"net/url"
 	"strings"
 )
 
@@ -25,10 +27,17 @@ import (
 // 构建（例如社区自行编译）只在清单带签名时校验，不带签名则照常使用。
 //
 // 分阶段上线：
-//  1. 先让签名成为可选字段（当前状态：所有客户端都接受无签名清单）；
+//  1. 先让签名成为可选字段（已完成：未钉公钥的构建只校验格式）；
 //  2. 官方清单开始签名后，再用 scripts/rulepack keygen 生成**干净环境**下的
-//     密钥与各平台预编译二进制（init() 中钉住公钥）——一旦钉住就不能再换，
-//     任何私钥轮换都需要客户端发版。
+//     密钥与各平台预编译二进制（钉住公钥）——一旦钉住就不能再换，
+//     任何私钥轮换都需要客户端发版。（公钥已钉住；公钥无效时 fail-closed，
+//     见 defaultCatalogSigner。）
+//
+// 当前生效策略：
+//   - 已钉公钥 → 强制验签，无签名的清单直接拒绝；
+//   - 未钉公钥（社区自编译）→ 仍允许无签名清单，但**只在官方默认地址**上。
+//     用户自填的任意清单地址一旦被篡改，里面的 sha256 也随之被篡改，
+//     签名是唯一能挡住这种投毒的机制。
 
 // ruleStoreDevMode 由构建参数注入：-X github.com/HanoCode/CachePal/internal/services.ruleStoreDevMode=1
 // 仅用于本地端到端测试，允许清单与包走非回环的 http 地址。默认空。
@@ -118,6 +127,49 @@ func catalogSigningAssertion(b []byte) ([]byte, error) {
 	return json.Marshal(cat)
 }
 
+// verifyCatalogSignatureFor 是带来源信息的验签：与 verifyCatalogSignature 相同，
+// 但额外执行「未钉公钥的构建只能使用官方默认地址的无签名清单」这条策略。
+func verifyCatalogSignatureFor(b []byte, sourceURL string) error {
+	signer := defaultCatalogSigner()
+	if err := verifyCatalogSignature(b, signer); err != nil {
+		return err
+	}
+	if signer.Enforced() {
+		return nil
+	}
+	// 到这里说明本构建没有钉公钥（社区自编译）。
+	var probe struct {
+		Signature *RuleCatalogSignature `json:"signature"`
+	}
+	if err := json.Unmarshal(b, &probe); err == nil && probe.Signature != nil {
+		return nil // 带签名且已通过格式校验
+	}
+	// 本机回环地址（开发者自建源、端到端测试）与官方默认源同样放行：
+	// 能访问 127.0.0.1 的一方与本机用户等价，签名在这里不提供额外保护。
+	if u, err := url.Parse(sourceURL); err == nil && isLoopbackURL(u) {
+		return nil
+	}
+	if strings.TrimSpace(sourceURL) != "" && !strings.EqualFold(strings.TrimRight(sourceURL, "/"), strings.TrimRight(defaultRuleStoreURL, "/")) {
+		return errors.New("自定义规则清单必须带官方签名（未钉公钥的构建无法验证来源，拒绝使用）")
+	}
+	return nil
+}
+
+// isLoopbackURL 只对回环主机返回 true（与 ruleStoreAllowHTTP 同一判定口径）。
+func isLoopbackURL(u *url.URL) bool {
+	if u == nil {
+		return false
+	}
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	if host == "localhost" {
+		return true
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		return ip.IsLoopback()
+	}
+	return false
+}
+
 // verifyCatalogSignature 校验清单签名。signer 为 nil 时使用内置公钥。
 func verifyCatalogSignature(b []byte, signer catalogSigner) error {
 	if signer == nil {
@@ -143,19 +195,43 @@ func verifyCatalogSignature(b []byte, signer catalogSigner) error {
 // catalogSignatureEnforced 报告当前构建是否强制验签（供界面展示信任等级）。
 func catalogSignatureEnforced() bool { return defaultCatalogSigner().Enforced() }
 
+// pinnedPublicKeyProblem 是钉住的公钥配置错误时的原因（空串表示没问题）。
+// 用编译期常量而不是运行时回退：「公钥写错了」不能悄悄退化成「不验签」。
+func pinnedPublicKeyProblem() (pub []byte, problem string) {
+	raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(defaultRuleStorePublicKey))
+	if err != nil || len(raw) != ed25519.PublicKeySize {
+		return nil, "内置的规则商店公钥无效，已拒绝使用远程清单"
+	}
+	return raw, ""
+}
+
 // defaultCatalogSigner 按当前公钥构造验签器。不缓存：测试会覆盖公钥变量。
 func defaultCatalogSigner() catalogSigner {
-	pub := strings.TrimSpace(ruleStorePublicKey())
-	if pub == "" {
+	override := strings.TrimSpace(overrideRuleStorePublicKey)
+	if override != "" {
+		raw, err := base64.StdEncoding.DecodeString(override)
+		if err != nil || len(raw) != ed25519.PublicKeySize {
+			return invalidSigner{}
+		}
+		return ed25519Signer{pub: ed25519.PublicKey(raw), enforced: true}
+	}
+	if strings.TrimSpace(defaultRuleStorePublicKey) == "" {
+		// 未钉公钥的社区构建：不强制签名，但只接受官方默认地址（见 verifyCatalogSignatureFor）。
 		return ed25519Signer{enforced: false}
 	}
-	raw, err := base64.StdEncoding.DecodeString(pub)
-	if err != nil || len(raw) != ed25519.PublicKeySize {
-		// 公钥配置错误时按未强制处理，避免整条商店因一个配置失误而不可用；
-		// 发布检查清单要求对配置好的构建执行一次验签测试。
-		return ed25519Signer{enforced: false}
+	raw, problem := pinnedPublicKeyProblem()
+	if problem != "" {
+		return invalidSigner{problem: problem}
 	}
 	return ed25519Signer{pub: ed25519.PublicKey(raw), enforced: true}
+}
+
+// invalidSigner 让所有验签失败：配置错误时 fail-closed，而不是放行。
+type invalidSigner struct{ problem string }
+
+func (i invalidSigner) Enforced() bool { return true }
+func (i invalidSigner) Verify([]byte, *RuleCatalogSignature) error {
+	return errors.New(i.problem)
 }
 
 // 以下三个导出函数只给 scripts/test-rule-store.sh 的临时测试程序使用，

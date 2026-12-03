@@ -32,7 +32,8 @@ $base      = 'http://127.0.0.1:' + $Port
 function Build-Version($version, $target, $arch) {
     # 通过 -ldflags 注入版本号，构建产物在 bin 目录下
     Write-Host ('构建版本 ' + $version + ' (' + $arch + ') ...')
-    wails3 task windows:build ARCH=$arch CACHEPAL_VERSION=$version
+    # EXTRA_TAGS=dev：正式构建忽略 CACHEPAL_UPDATE_FEED，测试脚本必须用 dev 构建。
+    wails3 task windows:build ARCH=$arch CACHEPAL_VERSION=$version EXTRA_TAGS=dev
     if ($LASTEXITCODE -ne 0) { throw ('构建 ' + $version + ' 失败') }
     Copy-Item (Join-Path 'bin' 'cachepal.exe') $target -Force
 }

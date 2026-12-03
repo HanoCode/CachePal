@@ -3,10 +3,13 @@
 package process
 
 import (
+	"context"
 	"fmt"
-	"os/exec"
 	"strconv"
 	"strings"
+	"time"
+
+	"github.com/HanoCode/CachePal/internal/core/executil"
 )
 
 // TasklistLister 用 tasklist 枚举进程（无需管理员，仅当前会话可见性受限于权限）。
@@ -18,7 +21,7 @@ var portCommand = []string{"netstat", "-ano", "-p", "tcp"}
 // List 解析 tasklist /fo csv /v 输出。CSV 列（/v）：
 // "映像名","PID","会话名","会话号","内存","状态","用户名","CPU 时间","窗口标题"
 func (TasklistLister) List() ([]Info, error) {
-	out, err := exec.Command("tasklist", "/fo", "csv", "/v").Output()
+	out, err := executil.Run(context.Background(), 15*time.Second, "tasklist", "/fo", "csv", "/v")
 	if err != nil {
 		return nil, err
 	}
@@ -63,7 +66,7 @@ func KillUser(req KillRequest, currentUser string) KillResult {
 	if self, err := windowsSelfPID(); err == nil && req.PID == self {
 		return KillResult{Outcome: KillOwnCurrent, Message: "不能结束 CachePal 自身"}
 	}
-	out, err := exec.Command("taskkill", "/PID", strconv.Itoa(int(req.PID))).CombinedOutput()
+	out, err := executil.Run(context.Background(), 10*time.Second, "taskkill", "/PID", strconv.Itoa(int(req.PID)))
 	if err != nil {
 		msg := strings.TrimSpace(string(out))
 		if msg == "" {

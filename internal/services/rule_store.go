@@ -649,7 +649,12 @@ func (s *RuleStoreService) loadCatalog(force bool) (RuleCatalog, error) {
 		return fallbackCatalog(u, err.Error())
 	}
 	// 清单带签名时强制验签；签名无效等同于拉取失败，绝不落盘。
-	if err := verifyCatalogSignature(b, s.signer); err != nil {
+	// 测试注入 s.signer 时走可注入路径，生产走带来源策略的默认验签器。
+	if s.signer != nil {
+		if err := verifyCatalogSignature(b, s.signer); err != nil {
+			return fallbackCatalog(u, err.Error())
+		}
+	} else if err := verifyCatalogSignatureFor(b, u); err != nil {
 		return fallbackCatalog(u, err.Error())
 	}
 	saveCachedCatalog(cachedRuleCatalog{
@@ -945,7 +950,8 @@ func readRulePack(path string) (parsedRulePack, error) {
 		if name == "manifest.json" {
 			continue
 		}
-		partial, err := rule.Load(b)
+		// 与自定义规则目录同一条解析+补默认值路径，避免两处语义漂移。
+		partial, err := rule.Normalize(b)
 		if err != nil {
 			return parsedRulePack{}, fmt.Errorf("解析 %s 失败: %w", name, err)
 		}
